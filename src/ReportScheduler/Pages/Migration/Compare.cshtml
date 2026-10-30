@@ -1,0 +1,123 @@
+@page
+@{ ViewData["Title"] = "Compare databases"; }
+
+<div id="mg-root" data-mg-page>
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Migration/Index">← DB Migration</a></div>
+        <h3 class="mb-0">🔍 Compare databases</h3>
+        <div class="text-muted small">Compare a source and a destination database, find what is new or different, and get the scripts that bring the destination in line. Records are matched by business key (for example the user name), never by Id. Both databases are only read. Scripts are shown, never run.</div>
+    </div>
+
+    <div class="card p-3 mb-3" id="mg-pick">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="fw-semibold mb-1">Source <span class="text-muted small">(where the data comes from)</span></div>
+                <div class="row g-2">
+                    <div class="col-md-7"><select id="mg-s-srv" class="form-select form-select-sm" aria-label="Source server"></select></div>
+                    <div class="col-md-5"><select id="mg-s-db" class="form-select form-select-sm" aria-label="Source database"></select></div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="fw-semibold mb-1">Destination <span class="text-muted small">(where it must end up)</span></div>
+                <div class="row g-2">
+                    <div class="col-md-7"><select id="mg-d-srv" class="form-select form-select-sm" aria-label="Destination server"></select></div>
+                    <div class="col-md-5"><select id="mg-d-db" class="form-select form-select-sm" aria-label="Destination database"></select></div>
+                </div>
+            </div>
+        </div>
+        <div class="small text-muted mt-2" id="mg-pick-note">Choose both sides first. The source and the destination must be different databases.</div>
+    </div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#mg-records" type="button">Records</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#mg-schema" type="button">Schema &amp; procedures</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#mg-counts" type="button">Row counts &amp; clean-up</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#mg-diagram" type="button">Diagram</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#mg-modules" type="button">Modules</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <!-- ============ records -->
+        <div class="tab-pane fade show active" id="mg-records">
+            <div class="card p-3 mb-3">
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-6"><label class="form-label small mb-1" for="mg-mod">Module</label><select id="mg-mod" class="form-select form-select-sm"></select></div>
+                    <div class="col-md-6 d-flex gap-2"><button class="btn btn-primary btn-sm" id="mg-run" type="button">Compare records</button><button class="btn btn-outline-secondary btn-sm no-busy" id="mg-edit-mod" type="button">Edit this module</button></div>
+                </div>
+                <div class="small text-muted mt-2" id="mg-mod-desc"></div>
+            </div>
+            <div id="mg-rec-out"></div>
+        </div>
+
+        <!-- ============ schema -->
+        <div class="tab-pane fade" id="mg-schema">
+            <div class="card p-3 mb-3 d-flex flex-row gap-3 align-items-center flex-wrap">
+                <button class="btn btn-primary btn-sm" id="mg-schema-run" type="button">Compare structure</button>
+                <label class="small"><input type="checkbox" id="mg-routines" checked> include stored procedures, views, functions and triggers</label>
+                <input type="search" id="mg-schema-filter" class="form-control form-control-sm ms-auto" style="max-width:260px" placeholder="Filter the differences…" aria-label="Filter differences">
+            </div>
+            <div id="mg-schema-out"></div>
+        </div>
+
+        <!-- ============ counts -->
+        <div class="tab-pane fade" id="mg-counts">
+            <div class="card p-3 mb-3 d-flex flex-row gap-3 align-items-center flex-wrap">
+                <button class="btn btn-primary btn-sm" id="mg-counts-run" type="button">Count rows in every table</button>
+                <label class="small"><input type="checkbox" id="mg-only-diff" checked> only tables that differ or look like leftovers</label>
+                <label class="small" title="Reads every table. Slower, but exact."><input type="checkbox" id="mg-exact"> exact counts (slow)</label>
+            </div>
+            <div id="mg-counts-out"></div>
+        </div>
+
+        <!-- ============ diagram -->
+        <div class="tab-pane fade" id="mg-diagram">
+            <div class="card p-3 mb-3 d-flex flex-row gap-3 align-items-center flex-wrap">
+                <button class="btn btn-primary btn-sm" id="mg-dia-run" type="button">Draw the database</button>
+                <label class="small">Database <select id="mg-dia-side" class="form-select form-select-sm d-inline-block w-auto"><option value="s">Source</option><option value="d">Destination</option></select></label>
+                <span class="small text-muted">Tables are grouped into modules by name and by how they are linked. Your saved modules take priority.</span>
+            </div>
+            <div id="mg-dia-out"></div>
+        </div>
+
+        <!-- ============ modules -->
+        <div class="tab-pane fade" id="mg-modules">
+            <div class="card p-3 mb-3">
+                <div class="small text-muted mb-2">A module is a set of tables and the business key that identifies a row in both databases. Znode starting points are provided. They are guesses from the usual table names: when a table or column is not found the comparison says so and lists the real column names, so you can correct it here.</div>
+                <div id="mg-mod-list"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- script viewer -->
+<div class="modal fade" id="mg-script-modal" tabindex="-1" aria-labelledby="mg-script-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="mg-script-title">Script</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body">
+            <div class="alert alert-warning small py-2">VishAi does not run this. Review it, back up the destination, then run it yourself (for example in the Query console, with Allow changes on) and finish with COMMIT only when the counts are what you expect.</div>
+            <textarea id="mg-script-text" class="form-control font-monospace small" rows="18" readonly aria-label="Script text"></textarea>
+        </div>
+        <div class="modal-footer"><button class="btn btn-outline-secondary no-busy" data-bs-dismiss="modal" type="button">Close</button><button class="btn btn-outline-primary no-busy" id="mg-script-dl" type="button">Download .sql</button><button class="btn btn-primary no-busy" id="mg-script-copy" type="button">Copy</button></div>
+    </div></div>
+</div>
+
+<!-- module editor -->
+<div class="modal fade" id="mg-edit-modal" tabindex="-1" aria-labelledby="mg-edit-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="mg-edit-title">Module</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body">
+            <div class="row g-2 mb-2">
+                <div class="col-md-5"><label class="form-label small mb-1" for="mg-e-name">Name</label><input id="mg-e-name" class="form-control form-control-sm" maxlength="80"></div>
+                <div class="col-md-7"><label class="form-label small mb-1" for="mg-e-desc">What it covers</label><input id="mg-e-desc" class="form-control form-control-sm" maxlength="300"></div>
+            </div>
+            <div class="small text-muted mb-2">One row per table. <b>Business key</b>: the column(s) that identify a row in both databases (UserName, OrderNumber…). For a child table (addresses of a user) leave its own key empty, say which column points at the parent, and name the <b>parent's business key</b>: rows are then matched through the parent, not through its Id.</div>
+            <div class="table-responsive"><table class="table table-sm align-middle" id="mg-e-table"><thead><tr><th>Name</th><th>Table</th><th>Business key (comma separated)</th><th>Parent table</th><th>Column pointing at parent</th><th>Parent's business key</th><th>Ignore columns</th><th></th></tr></thead><tbody></tbody></table></div>
+            <button class="btn btn-sm btn-outline-secondary no-busy" id="mg-e-add" type="button">+ Add a table</button>
+            <datalist id="mg-tables"></datalist>
+            <div class="text-danger small mt-2 d-none" id="mg-e-err"></div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-outline-secondary no-busy" data-bs-dismiss="modal" type="button">Cancel</button><button class="btn btn-outline-primary no-busy" id="mg-e-use" type="button">Use without saving</button><button class="btn btn-primary no-busy" id="mg-e-save" type="button">Save</button></div>
+    </div></div>
+</div>
+
+@section Scripts { <script src="~/js/migration.js" asp-append-version="true"></script> }

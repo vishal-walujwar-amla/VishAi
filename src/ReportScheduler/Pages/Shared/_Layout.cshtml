@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>@ViewData["Title"] · VishAi Console</title>
+    <link rel="icon" type="image/svg+xml" href="~/img/vishai-logo.svg" />
+    <link rel="manifest" href="~/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="~/img/icon-192.png" />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="VishAi" />
+    <script src="~/js/theme-init.js" asp-append-version="true"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/shell.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/vishai.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/sage.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/toolkit.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/migration.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/dock.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/progress.css" asp-append-version="true" />
+</head>
+@{
+    var path = Context.Request.Path.Value ?? "";
+    var authed = User.Identity?.IsAuthenticated == true;
+    var title = ViewData["Title"] as string ?? "";
+    var here = NavCatalog.Locate(path);
+    var display = User.FindFirst("display")?.Value is { Length: > 0 } d ? d : User.Identity?.Name;
+    var roleName = User.FindFirst("kind")?.Value == "custom" ? (User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Custom role")
+        : User.IsInRole("Admin") ? "Administrator" : User.IsInRole("Operator") ? "DBA Operator" : "Viewer";
+    var isDashboard = here?.Tile == NavCatalog.Home;
+}
+<body class="@(authed ? "va-app" : "va-public")">
+<a class="va-skip" href="#va-content">Skip to content</a>
+@if (authed)
+{
+    <script>try { if (localStorage.getItem('va-side-collapsed') === '1') document.body.classList.add('va-side-collapsed'); } catch (e) {}</script>
+    <div class="va-shell">
+        <aside class="va-side" id="va-side" aria-label="Main menu">
+            <div class="va-side-top">
+                <a class="va-side-brand" href="/Dashboard" title="VishAi Console">
+                    <img src="~/img/vishai-logo.svg" alt="" />
+                    <span class="va-side-name">Vish<b>Ai</b><small>Console</small></span>
+                </a>
+                <button type="button" class="va-icon-btn va-side-pin no-busy" id="va-side-collapse" aria-label="Collapse menu" aria-pressed="false" title="Collapse menu">«</button>
+                <button type="button" class="va-icon-btn va-side-close no-busy" id="va-side-close" aria-label="Close menu">✕</button>
+            </div>
+            <div class="va-side-search"><input type="search" class="form-control form-control-sm" id="va-side-q" placeholder="Search menu…" aria-label="Search menu" autocomplete="off" /></div>
+            <nav class="va-side-nav">
+                <a class="va-side-link va-side-home @(isDashboard ? "active" : "")" href="/Dashboard" data-label="dashboard" aria-current="@(isDashboard ? "page" : null)"><span class="ico" aria-hidden="true">📊</span><span class="lbl">Dashboard</span></a>
+                @foreach (var t in NavCatalog.TopLevelFor(User))
+                {
+                    var on = here?.Group == t.Group && !isDashboard;
+                    <a class="va-side-link va-side-top @(on ? "active" : "")" data-label="@t.Title.ToLowerInvariant() sp diagnostics fix review fix history" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.Url == "/Profiler"){<span class="va-side-badge d-none" id="va-fix-badge" aria-label="fixes awaiting review"></span>}</a>
+                }
+                @foreach (var g in NavCatalog.SidebarFor(User))
+                {
+                    var open = here?.Group == g.Key && !isDashboard;
+                    var gid = "va-g-" + System.Text.RegularExpressions.Regex.Replace(g.Key.ToLowerInvariant(), "[^a-z0-9]+", "-");
+                    <div class="va-side-group" data-group="@gid">
+                        <button type="button" class="va-side-head @(open ? "has-active" : "")" aria-expanded="@(open ? "true" : "false")" aria-controls="@gid" title="@g.Key">
+                            <span class="ico" aria-hidden="true">@NavCatalog.GroupIcon.GetValueOrDefault(g.Key)</span><span class="lbl">@g.Key</span><span class="chev" aria-hidden="true">▾</span>
+                        </button>
+                        <div class="va-side-items @(open ? "show" : "")" id="@gid" role="group" aria-label="@g.Key">
+                            @foreach (var t in g)
+                            {
+                                var on = here?.Tile == t;
+                                <a class="va-side-link @(on ? "active" : "")" data-label="@t.Title.ToLowerInvariant()" href="@t.Url" aria-current="@(on ? "page" : null)" target="@(t.External ? "_blank" : null)" rel="@(t.External ? "noopener" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.External){<span class="va-ext" aria-label="opens in a new tab">↗</span>}</a>
+                            }
+                        </div>
+                    </div>
+                }
+                <div class="va-side-empty text-muted small d-none" id="va-side-none">No menu entry matches.</div>
+            </nav>
+        </aside>
+        <div class="va-backdrop" id="va-backdrop" hidden></div>
+
+        <div class="va-main-col">
+            <header class="va-top">
+                <button type="button" class="va-icon-btn va-menu-btn no-busy" id="va-side-toggle" aria-controls="va-side" aria-expanded="false" aria-label="Open menu">☰</button>
+                <div class="va-top-title">
+                    <nav aria-label="Breadcrumb">
+                        <ol class="va-crumbs">
+                            @if (isDashboard)
+                            {
+                                <li aria-current="page">Dashboard</li>
+                            }
+                            else
+                            {
+                                <li><a href="/Dashboard">Dashboard</a></li>
+                                @if (here is not null)
+                                {
+                                    <li>@here.Group</li>
+                                    @if (!string.Equals(here.Tile.Title, title, StringComparison.OrdinalIgnoreCase) && !path.Equals(here.Tile.Url, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        <li><a href="@here.Tile.Url">@here.Tile.Title</a></li>
+                                    }
+                                }
+                                <li aria-current="page">@title</li>
+                            }
+                        </ol>
+                    </nav>
+                    <h1 class="va-page-title">@(string.IsNullOrEmpty(title) ? "VishAi Console" : title)</h1>
+                </div>
+                <div class="va-top-actions">
+                    <a id="va-bell" class="va-icon-btn alert-bell no-busy" href="/Monitor/Alerts" title="Alerts" aria-label="Alerts">🔔<span class="badge rounded-pill bg-danger d-none">0</span></a>
+                    <button type="button" class="va-icon-btn no-busy" data-theme-toggle aria-label="Switch colour theme">🌙</button>
+                    <div class="dropdown">
+                        <button type="button" class="va-user no-busy" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu">
+                            <span class="va-avatar" aria-hidden="true">@((display ?? "?")[..1].ToUpperInvariant())</span>
+                            <span class="va-user-text"><span class="va-user-name">@display</span><span class="va-user-role">@roleName</span></span>
+                            <span class="chev" aria-hidden="true">▾</span>
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                            <li class="dropdown-header">Signed in as <b>@User.Identity?.Name</b><br /><span class="small">@roleName</span></li>
+                            <li><a class="dropdown-item" href="/Account">🙋 My profile</a></li>
+                            <li><a class="dropdown-item" href="/Account#password">🔑 Change password</a></li>
+                            <li><hr class="dropdown-divider" /></li>
+                            <li>
+                                <form method="post" action="/Logout" class="m-0">
+                                    @Html.AntiForgeryToken()
+                                    <button class="dropdown-item text-danger no-busy" type="submit">⎋ Sign out</button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </header>
+
+            <main class="va-main" id="va-content" tabindex="-1">
+                @if (TempData["Ok"] is string ok)
+                {
+                    <div class="alert alert-success alert-dismissible fade show" role="status">@ok<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button></div>
+                }
+                @if (TempData["Err"] is string err)
+                {
+                    <div class="alert alert-danger alert-dismissible fade show" role="alert" style="white-space:pre-wrap">@err<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button></div>
+                }
+                @RenderBody()
+            </main>
+            <footer class="va-footer"><img src="~/img/vishai-logo.svg" alt="" />Powered by <strong>VishAi</strong></footer>
+        </div>
+    </div>
+}
+else
+{
+    <div class="va-public-top">
+        <span class="va-public-brand"><img src="~/img/vishai-logo.svg" alt="" />Vish<b>Ai</b> Console</span>
+        <button type="button" class="va-icon-btn no-busy" data-theme-toggle aria-label="Switch colour theme">🌙</button>
+    </div>
+    <main class="va-public-main" id="va-content" tabindex="-1">
+        @RenderBody()
+    </main>
+}
+
+<script>window.VA = { role: "@(User.IsInRole("Admin") ? "Admin" : User.IsInRole("Operator") ? "Operator" : User.IsInRole("Viewer") ? "Viewer" : authed ? "Custom" : "Anonymous")" };</script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="~/js/site.js" asp-append-version="true"></script>
+@if (authed)
+{
+    <script src="~/js/session.js" asp-append-version="true"></script>
+    <script src="~/js/va-nav.js" asp-append-version="true"></script>
+    <script src="~/js/table-sort.js" asp-append-version="true"></script>
+    <script src="~/js/tile-layout.js" asp-append-version="true"></script>
+    <script src="~/js/sidebar.js" asp-append-version="true"></script>
+    <div id="va-toasts" aria-live="assertive"></div>
+    <script src="~/js/alerts.js" asp-append-version="true"></script>
+    <script src="~/js/vishai-chat.js" asp-append-version="true"></script>
+    <script src="~/js/vishai-widget.js" asp-append-version="true"></script>
+    <script src="~/js/sage.js" asp-append-version="true"></script>
+    <script src="~/js/toolkit-fab.js" asp-append-version="true"></script>
+    <script src="~/js/dock.js" asp-append-version="true"></script>
+    <script src="~/js/progress.js" asp-append-version="true"></script>
+}
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

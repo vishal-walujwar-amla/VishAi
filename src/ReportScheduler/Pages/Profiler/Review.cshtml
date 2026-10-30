@@ -1,0 +1,24 @@
+@page
+@{ ViewData["Title"] = "Fix Review"; }
+
+<div id="pr-root">
+    <partial name="_ProfilerTabs" />
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <div>
+            <h3 class="mb-0">✅ Fix Review</h3>
+            <div class="text-muted small">Candidates waiting for a decision, approved fixes waiting to be applied, and deployments waiting for verification. Approval never changes a database by itself.</div>
+        </div>
+   </div>
+    <section class="card p-3 mb-3" aria-label="Review queue">
+        <div class="d-flex flex-wrap gap-2 align-items-end mb-2">
+            <div><label class="form-label small mb-0" for="pr-state">State</label>
+                <select id="pr-state" class="form-select form-select-sm"><option value="">Everything needing action</option><option>Awaiting Review</option><option>Approved</option><option>Verifying</option><option>Verification Failed</option><option>Deployment Failed</option></select></div>
+            <div><label class="form-label small mb-0" for="pr-q">Search</label><input id="pr-q" type="search" class="form-control form-control-sm" placeholder="procedure or issue" /></div>
+            <button type="button" id="pr-refresh" class="btn btn-sm btn-outline-secondary no-busy">Refresh</button>
+        </div>
+        <div id="pr-list" class="table-responsive"><div class="text-muted small">Loading…</div></div>
+    </section>
+    <div id="pr-detail"></div>
+</div>
+
+@section Scripts { <link rel="stylesheet" href="~/css/profiler.css" asp-append-version="true" /><script src="~/js/profiler-common.js" asp-append-version="true"></script><script src="~/js/profiler-fix.js" asp-append-version="true"></script><script src="~/js/profiler-review.js" asp-append-version="true"></script> }

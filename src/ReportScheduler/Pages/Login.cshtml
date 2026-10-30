@@ -1,0 +1,53 @@
+@page
+@model LoginModel
+@{ ViewData["Title"] = "Sign in"; }
+
+<div class="va-login">
+    <div class="va-login-card">
+        <div class="card p-4 p-md-5">
+            <div class="text-center mb-4">
+                <img src="~/img/vishai-logo.svg" alt="VishAi" class="va-login-logo mb-3" />
+                <h4 class="mb-1 fw-bold">Welcome to Vish<span style="color:var(--va-1)">Ai</span></h4>
+                <div class="text-muted small">Report Scheduler · sign in to continue</div>
+            </div>
+            @if (!string.IsNullOrEmpty(Model.Error))
+            {
+                <div class="alert alert-danger py-2" role="alert" id="login-error">@Model.Error</div>
+            }
+            else if (!string.IsNullOrEmpty(Model.Notice))
+            {
+                <div class="alert alert-info py-2" role="status">@Model.Notice</div>
+            }
+            <form method="post" novalidate id="login-form">
+                <div class="mb-3">
+                    <label asp-for="Username" class="form-label">Username</label>
+                    <input asp-for="Username" class="form-control form-control-lg" autocomplete="username" autofocus required maxlength="100" aria-describedby="@(string.IsNullOrEmpty(Model.Error) ? null : "login-error")" />
+                    <div class="invalid-feedback">Enter your username.</div>
+                </div>
+                <div class="mb-4">
+                    <label asp-for="Password" class="form-label">Password</label>
+                    <div class="input-group has-validation">
+                        <input asp-for="Password" type="password" id="pw" class="form-control form-control-lg" autocomplete="current-password" required maxlength="200" />
+                        <button type="button" class="btn btn-outline-secondary no-busy" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button>
+                        <div class="invalid-feedback">Enter your password.</div>
+                    </div>
+                </div>
+                <button class="btn btn-primary btn-lg w-100" type="submit">Sign in</button>
+                <div class="text-center mt-3"><a asp-page="/Account/Forgot" class="small">Forgot your password?</a></div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+    document.getElementById('pwToggle').addEventListener('click', function () {
+        var i = document.getElementById('pw'), show = i.type === 'password';
+        i.type = show ? 'text' : 'password';
+        this.setAttribute('aria-pressed', show ? 'true' : 'false'); this.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+    document.getElementById('login-form').addEventListener('submit', function (e) {
+        if (!this.checkValidity()) { e.preventDefault(); e.stopImmediatePropagation(); this.classList.add('was-validated'); var bad = this.querySelector(':invalid'); if (bad) bad.focus(); }
+    }, true);
+</script>
+}

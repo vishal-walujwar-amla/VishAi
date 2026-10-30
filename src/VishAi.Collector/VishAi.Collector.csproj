@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- A collector-only process: no pages, no API. It runs the DBA collectors for the pools it is told to serve and reports a heartbeat. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VishAi.Collector</RootNamespace>
+    <AssemblyName>VishAi.Collector</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ReportScheduler\ReportScheduler.csproj" />
+  </ItemGroup>
+
+</Project>

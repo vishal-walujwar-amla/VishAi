@@ -1,0 +1,126 @@
+@page
+@{ ViewData["Title"] = "SQL Profiler"; }
+
+<div id="pf-root">
+    <partial name="_ProfilerTabs" />
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <div>
+            <h3 class="mb-0">🔬 SQL Profiler</h3>
+            <div class="text-muted small">Pick a database and start tracing: every stored procedure call of that database with its execution path, duration, CPU, reads and errors. SQL Server and Azure SQL Database. This application's own queries are never captured.</div>
+        </div>
+   </div>
+
+    <section class="card p-3 mb-3" aria-label="Database and tracing">
+        <div class="row g-2 align-items-end">
+            <div class="col-lg-5">
+                <label class="form-label small mb-1" for="pf-target">Database</label>
+                <select id="pf-target" class="form-select"><option value="">Choose a database…</option></select>
+            </div>
+            <div class="col-lg-7 d-flex flex-wrap gap-2 align-items-end">
+                <button type="button" id="pf-start" class="btn btn-success" disabled>▶ Start tracing</button>
+                <button type="button" id="pf-stop" class="btn btn-danger" disabled data-confirm="Stop the trace on the server? The calls captured so far are kept.">■ Stop</button>
+                <button type="button" id="pf-pause" class="btn btn-outline-secondary no-busy" disabled aria-pressed="false">⏸ Pause Display</button>
+                <button type="button" id="pf-clear" class="btn btn-outline-secondary no-busy" disabled>Clear View</button>
+                <button type="button" id="pf-save" class="btn btn-outline-primary" disabled>Save</button>
+                <label class="visually-hidden" for="pf-open">Open a saved trace</label>
+                <select id="pf-open" class="form-select w-auto"><option value="">Open trace…</option></select>
+            </div>
+        </div>
+        <div id="pf-ready" class="mt-2" aria-live="polite"></div>
+        <div id="pf-scope-note" class="small text-muted mt-2">Traces every stored procedure of the selected database. Narrow it down under Options (optional).</div>
+        <div id="pf-status" class="small mt-2" aria-live="polite"></div>
+
+        <details id="pf-add" class="mt-2">
+            <summary class="small">Add a database (any registered server, SQL Server or Azure SQL Database)</summary>
+            <div class="row g-2 mt-1 align-items-end">
+                <div class="col-md-4"><label class="form-label small mb-1" for="pf-conn">Server / connection</label><select id="pf-conn" class="form-select form-select-sm"><option value="">Loading…</option></select></div>
+                <div class="col-md-3"><label class="form-label small mb-1" for="pf-db">Database (type to search)</label><input id="pf-db" class="form-control form-control-sm" list="pf-db-list" autocomplete="off" placeholder="Choose a server first" /><datalist id="pf-db-list"></datalist></div>
+                <div class="col-md-3"><label class="form-label small mb-1" for="pf-env">Environment</label>
+                    <select id="pf-env" class="form-select form-select-sm"><option>Production</option><option>Staging</option><option>Test</option><option>Development</option></select></div>
+                <div class="col-md-2"><button type="button" id="pf-add-btn" class="btn btn-sm btn-primary w-100">Add</button></div>
+            </div>
+            <div class="form-text">Azure SQL Database: the profiler connects to that database itself. The environment label decides where fixes may be tested (never Production).</div>
+        </details>
+
+        <details id="pf-opts" class="mt-2">
+            <summary class="small">Options (optional): procedures, ad-hoc SQL, entity calls, filters, limits, connection check</summary>
+            <div class="row g-3 mt-1">
+                <div class="col-lg-4">
+                    <label class="form-label small mb-1" for="pf-proc-q">Only these stored procedures (leave empty for all)</label>
+                    <input id="pf-proc-q" type="search" class="form-control form-control-sm" placeholder="Search procedures…" autocomplete="off" disabled />
+                    <div id="pf-proc-list" class="pf-pick small" role="listbox" aria-label="Procedures" aria-multiselectable="true"></div>
+                    <div id="pf-proc-sel" class="mt-1"></div>
+                    <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="pf-sql" /><label class="form-check-label small" for="pf-sql">Also trace ad-hoc and parameterised SQL sent to this database</label></div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="d-flex justify-content-between align-items-center"><span class="small fw-semibold">Entity calls</span><button type="button" class="btn btn-link btn-sm p-0" id="pf-map-toggle" aria-expanded="false" aria-controls="pf-map-form">Add mapping</button></div>
+                    <div id="pf-maps" class="small"></div>
+                    <div id="pf-map-form" class="border rounded p-2 mt-1 d-none">
+                        <div class="row g-1">
+                            <div class="col-6"><label class="form-label small mb-0" for="pf-m-e">Entity</label><input id="pf-m-e" class="form-control form-control-sm" placeholder="Order" /></div>
+                            <div class="col-6"><label class="form-label small mb-0" for="pf-m-o">Operation</label><input id="pf-m-o" class="form-control form-control-sm" placeholder="Load" /></div>
+                            <div class="col-12"><label class="form-label small mb-0" for="pf-m-k">Identified by</label>
+                                <select id="pf-m-k" class="form-select form-select-sm"><option value="procedure">Stored procedure (schema.name)</option><option value="text">Parameterised SQL containing this text</option><option value="fingerprint">Query fingerprint (from a captured call)</option></select></div>
+                            <div class="col-12"><label class="form-label small mb-0" for="pf-m-p">Pattern</label><input id="pf-m-p" class="form-control form-control-sm" /></div>
+                            <div class="col-12"><button type="button" id="pf-m-add" class="btn btn-sm btn-outline-primary mt-1">Save mapping</button></div>
+                        </div>
+                        <div class="form-text">An entity call is only what you map here or what the application tags itself (<code>/*vishai:entity=Order;op=Load;corr=…*/</code>, see docs/profiler).</div>
+                    </div>
+                    <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="pf-tags" /><label class="form-check-label small" for="pf-tags">Capture calls the application tags itself (instrumentation)</label></div>
+                    <div class="row g-2 mt-1">
+                        <div class="col-6"><label class="form-label small mb-0" for="pf-app">Application name (LIKE)</label><input id="pf-app" class="form-control form-control-sm" placeholder="e.g. Znode%" /></div>
+                        <div class="col-6"><label class="form-label small mb-0" for="pf-login">Login (LIKE)</label><input id="pf-login" class="form-control form-control-sm" /></div>
+                        <div class="col-6"><label class="form-label small mb-0" for="pf-spid">Session ID</label><input id="pf-spid" type="number" min="1" class="form-control form-control-sm" /></div>
+                        <div class="col-6"><label class="form-label small mb-0" for="pf-corr">Correlation (view filter)</label><input id="pf-corr" class="form-control form-control-sm" /></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="form-check"><input class="form-check-input" type="radio" name="pf-mode" id="pf-mode-std" value="standard" checked /><label class="form-check-label small" for="pf-mode-std"><b>Standard</b>: calls with duration, CPU, reads, writes, errors (low overhead)</label></div>
+                    <div class="form-check"><input class="form-check-input" type="radio" name="pf-mode" id="pf-mode-foc" value="focused" /><label class="form-check-label small" for="pf-mode-foc"><b>Statement detail</b> inside the selected procedures (short, bounded; select procedures first)</label></div>
+                    <div class="form-check ms-3"><input class="form-check-input" type="checkbox" id="pf-plans" disabled /><label class="form-check-label small" for="pf-plans">Record plan handles (open cached plans afterwards)</label></div>
+                    <div class="row g-2 mt-1">
+                        <div class="col-4"><label class="form-label small mb-0" for="pf-min">Minutes</label><input id="pf-min" type="number" min="1" max="120" value="15" class="form-control form-control-sm" /></div>
+                        <div class="col-4"><label class="form-label small mb-0" for="pf-max">Max events</label><input id="pf-max" type="number" min="100" max="50000" value="20000" class="form-control form-control-sm" /></div>
+                        <div class="col-4"><label class="form-label small mb-0" for="pf-thr">Hide fast (ms)</label><input id="pf-thr" type="number" min="0" value="0" class="form-control form-control-sm" title="Only hides successful calls faster than this from the view; nothing is discarded" /></div>
+                    </div>
+                    <label class="form-label small mb-0 mt-2" for="pf-name">Trace name</label>
+                    <input id="pf-name" class="form-control form-control-sm" placeholder="optional" />
+                    <div class="d-flex gap-2 align-items-center mt-2">
+                        <button type="button" id="pf-check" class="btn btn-sm btn-outline-secondary" disabled>Test connection and permissions</button>
+                        <button type="button" id="pf-cleanup" class="btn btn-sm btn-outline-secondary" disabled title="Removes only VishAi_Prof_* sessions this application is not running" data-confirm="Remove leftover VishAi_Prof_* trace sessions on this server/database? Other event sessions are never touched.">Clean up</button>
+                    </div>
+                </div>
+            </div>
+            <div id="pf-cap" class="small mt-2" aria-live="polite"></div>
+        </details>
+    </section>
+
+    <section class="card p-3" aria-label="Captured calls">
+        <div class="d-flex flex-wrap gap-2 align-items-end mb-2">
+            <div><label class="form-label small mb-0" for="pf-q">Search</label><input id="pf-q" type="search" class="form-control form-control-sm" placeholder="procedure, path, app, error…" /></div>
+            <div><label class="form-label small mb-0" for="pf-fs">Status</label>
+                <select id="pf-fs" class="form-select form-select-sm"><option value="">All</option><option>Completed</option><option>Failed</option><option>Cancelled</option><option value="TimedOut">Timed out</option><option>Running</option><option>Incomplete</option></select></div>
+            <div><label class="form-label small mb-0" for="pf-fsrc">Kind</label>
+                <select id="pf-fsrc" class="form-select form-select-sm"><option value="">All</option><option value="procedure">Procedure calls</option><option value="sql">Ad-hoc SQL</option><option value="entity-sql">Entity SQL calls</option></select></div>
+            <div class="btn-group btn-group-sm" role="group" aria-label="View">
+                <input type="radio" class="btn-check" name="pf-view" id="pf-v-calls" checked /><label class="btn btn-outline-secondary" for="pf-v-calls">Calls</label>
+                <input type="radio" class="btn-check" name="pf-view" id="pf-v-groups" /><label class="btn btn-outline-secondary" for="pf-v-groups">Grouped by procedure / entity</label>
+            </div>
+            <div class="ms-auto d-flex gap-1">
+                <button type="button" id="pf-csv" class="btn btn-sm btn-outline-secondary no-busy" disabled>Export CSV</button>
+                <button type="button" id="pf-json" class="btn btn-sm btn-outline-secondary no-busy" disabled>Export JSON</button>
+            </div>
+        </div>
+        <div id="pf-summary"></div>
+        <div id="pf-counts" class="small mb-2"></div>
+        <div id="pf-table" class="table-responsive"><div class="text-muted small">Choose a database and press Start tracing, or open a saved trace.</div></div>
+        <div id="pf-pager" class="d-flex justify-content-between align-items-center small mt-2"></div>
+    </section>
+
+    <div class="offcanvas offcanvas-end pf-detail" tabindex="-1" id="pf-detail" aria-labelledby="pf-detail-h" data-no-filter>
+        <div class="offcanvas-header"><h2 class="h5 offcanvas-title" id="pf-detail-h">Call</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div>
+        <div class="offcanvas-body" id="pf-detail-body"></div>
+    </div>
+</div>
+
+@section Scripts { <link rel="stylesheet" href="~/css/profiler.css" asp-append-version="true" /><script src="~/js/profiler-common.js" asp-append-version="true"></script><script src="~/js/profiler.js" asp-append-version="true"></script> }

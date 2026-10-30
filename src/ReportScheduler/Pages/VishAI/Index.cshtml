@@ -1,0 +1,63 @@
+@page
+@{ ViewData["Title"] = "VishAI"; }
+
+<div data-vishai-page>
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h3 class="mb-0">🤖 <span id="vp-name">VishAI</span></h3>
+            <div class="text-muted small">Your organisation's own AI assistant. Built on Claude, owned by you: it knows your servers and alerts, learns from the notes and web pages you give it, and remembers what you teach it. Everything it learns is stored in your database.</div>
+        </div>
+        <div class="small text-muted" id="vp-stats"></div>
+    </div>
+    <div id="vp-msg"></div>
+
+    <ul class="nav nav-tabs mb-3">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#vp-chat" type="button">Chat</button></li>
+        <li class="nav-item d-none" data-teach><button class="nav-link" data-bs-toggle="tab" data-bs-target="#vp-know" type="button">Knowledge</button></li>
+        <li class="nav-item d-none" data-teach><button class="nav-link" data-bs-toggle="tab" data-bs-target="#vp-mem" type="button">Memory</button></li>
+        <li class="nav-item d-none" data-teach><button class="nav-link" data-bs-toggle="tab" data-bs-target="#vp-set" type="button">Settings</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="vp-chat">
+            <div class="row g-3">
+                <div class="col-lg-3 order-2 order-lg-1">
+                    <div class="card p-2"><button class="btn btn-sm btn-primary mb-2" id="vp-new">＋ New chat</button><div id="vp-convs" class="vp-convs"><div class="text-muted small p-2">Loading…</div></div></div>
+                </div>
+                <div class="col-lg-9 order-1 order-lg-2"><div class="card vp-chatcard"><div id="vp-host"></div></div></div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="vp-know" data-no-filter>
+            <div class="row g-3">
+                <div class="col-lg-5">
+                    <div class="card p-3 mb-3">
+                        <div class="fw-semibold mb-1">Learn from a web page</div>
+                        <div class="small text-muted mb-2">VishAI fetches the page from the public internet, reads its text and keeps it. Internal addresses are refused.</div>
+                        <div class="input-group"><input id="k-url" class="form-control" placeholder="https://learn.microsoft.com/…" autocomplete="off"><button class="btn btn-primary no-busy" id="k-url-go">Learn</button></div>
+                    </div>
+                    <div class="card p-3">
+                        <div class="fw-semibold mb-1">Teach it a note or paste a document</div>
+                        <input id="k-title" class="form-control form-control-sm mb-2" placeholder="Title (e.g. Billing database runbook)" maxlength="300">
+                        <textarea id="k-text" class="form-control mb-2" rows="7" placeholder="Paste a runbook, an SOP, a policy, an incident write-up…"></textarea>
+                        <div class="d-flex flex-wrap gap-2 align-items-center"><button class="btn btn-primary btn-sm no-busy" id="k-note-go">Save to knowledge</button>
+                            <label class="btn btn-outline-secondary btn-sm mb-0">Upload a text file<input type="file" id="k-file" accept=".txt,.md,.sql,.csv,.log,.json,.xml,.html,.htm" hidden></label></div>
+                    </div>
+                </div>
+                <div class="col-lg-7"><div class="card"><div class="card-header bg-transparent fw-semibold">What VishAI knows <span class="text-muted small" id="k-count"></span></div><div id="k-list"><div class="p-3 text-muted">Loading…</div></div></div></div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="vp-mem" data-no-filter>
+            <div class="card p-3 mb-3"><div class="fw-semibold mb-1">Facts to remember</div><div class="small text-muted mb-2">Short facts that are always in VishAI's mind. You can also just tell it in the chat: <i>“remember that the billing server is ACL-417”</i>.</div>
+                <div class="input-group"><input id="m-text" class="form-control" maxlength="600" placeholder="e.g. Maintenance window is Sunday 02:00–04:00 IST"><button class="btn btn-primary no-busy" id="m-add">Remember</button></div></div>
+            <div class="card"><div id="m-list"><div class="p-3 text-muted">Loading…</div></div></div>
+        </div>
+
+        <div class="tab-pane fade" id="vp-set"><div class="card p-3" id="s-form" data-no-filter>Loading…</div></div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/vishai-page.js" asp-append-version="true"></script>
+}

@@ -1,0 +1,32 @@
+@page
+@{ ViewData["Title"] = "Site24x7"; }
+
+<div data-mon-page="site24x7" data-admin="@(User.IsInRole("Admin") || User.FindFirst("perm")?.Value?.Contains("monitor.settings") == true ? "1" : "0")">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <div class="small"><a asp-page="/Monitor/Index">← Command center</a></div>
+            <h3 class="mb-0">🌐 Site24x7</h3>
+            <div class="text-muted small">Uptime and web-transaction monitors from your Site24x7 account, collected on a schedule through its REST API. Click a monitor for everything Site24x7 has on it (configuration, status per location, availability, response-time trend, outages, poll logs); the Account tab shows outages of every monitor, groups, maintenance and alert logs. Read-only: nothing is changed in Site24x7.</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center" id="s7-actions"></div>
+    </div>
+    <div id="s7-msg"></div>
+
+    <ul class="nav nav-tabs mb-3">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#s7-report" type="button">Report</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#s7-account" type="button">Account (outages, groups, alerts…)</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#s7-history" type="button">History</button></li>
+        <li class="nav-item" id="s7-settings-tab"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#s7-settings" type="button">Connect &amp; schedule</button></li>
+    </ul>
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="s7-report"><div id="s7-body" class="text-muted">Loading…</div></div>
+        <div class="tab-pane fade" id="s7-account"><div id="s7-acct" class="card p-3"></div></div>
+        <div class="tab-pane fade" id="s7-history"><div id="s7-hist" class="card"></div></div>
+        <div class="tab-pane fade" id="s7-settings"><div id="s7-form"></div></div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/site24x7.js" asp-append-version="true"></script>
+}

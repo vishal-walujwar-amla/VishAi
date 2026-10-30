@@ -1,0 +1,68 @@
+@page
+@model ReportScheduler.Pages.Monitor.SettingsModel
+@{ ViewData["Title"] = "Monitoring settings"; }
+
+<div data-mon-page="settings">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a></div>
+        <h3 class="mb-0">Monitoring settings</h3>
+        <div class="text-muted small">Alert thresholds and notifications for the <a asp-page="/Monitor/Index">command center</a>, and the key for <a asp-page="/Monitor/Tuning">AI performance tuning</a>.</div>
+    </div>
+
+    <div class="card p-4 mb-4"><h5 class="mb-0">Alerts</h5><div class="text-muted small">When a number crosses a threshold for a few polls, the bell, a popup and (optionally) an e-mail tell you.</div><div id="al-form"><div class="text-muted pt-2">Loading…</div></div></div>
+
+    <h5>AI tuning</h5>
+    <div class="row"><div class="col-lg-8">
+        <div class="card p-4">
+            <form method="post">
+                <div class="mb-3">
+                    <label class="form-label">Anthropic API key</label>
+                    @if (Model.HasKey)
+                    {
+                        <div class="alert alert-info py-2 small mb-2">A key is set (<b>@Model.KeySource</b>). It is stored encrypted and never shown again. Leave the field blank to keep it.</div>
+                    }
+                    <input asp-for="Input.ApiKey" type="password" class="form-control" autocomplete="off" placeholder="sk-ant-..." />
+                    <span asp-validation-for="Input.ApiKey" class="text-danger small"></span>
+                    <div class="form-text">Create one in the Anthropic Console. You can also set it outside the database with the <code>Ai__ApiKey</code> environment variable / app setting (it then takes precedence).</div>
+                    @if (Model.HasKey)
+                    {
+                        <div class="form-check mt-2"><input asp-for="Input.ClearKey" class="form-check-input" /><label asp-for="Input.ClearKey" class="form-check-label small">Remove the saved key</label></div>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Model</label>
+                    <input asp-for="Input.Model" class="form-control" list="models" />
+                    <datalist id="models"><option>claude-sonnet-5-5</option><option>claude-opus-5-5</option><option>claude-fable-5-1</option><option>claude-haiku-5-5</option></datalist>
+                    <div class="form-text">Sonnet is a good default for tuning. Use Opus for the hardest workloads.</div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Workspace ID <span class="text-muted small">(only if Anthropic asks for it)</span></label>
+                    <input asp-for="Input.WorkspaceId" class="form-control" placeholder="wrkspc_..." autocomplete="off" />
+                    <span asp-validation-for="Input.WorkspaceId" class="text-danger small"></span>
+                    <div class="form-text">If <b>Test connection</b> says <i>"This API key is not scoped to a workspace… must include the anthropic-workspace-id header"</i>, paste the workspace id here: Anthropic console → Settings → Workspaces → open the workspace → copy its id (<code>wrkspc_…</code>). Leave empty when your key is scoped to a workspace. The same setting is used by VishAI and the Query Assistant.</div>
+                </div>
+
+                <div class="form-check mb-3">
+                    <input asp-for="Input.RedactLiterals" class="form-check-input" />
+                    <label asp-for="Input.RedactLiterals" class="form-check-label">Replace string and number literals in query text with <code>?</code> before sending (recommended)</label>
+                    <div class="form-text">Query text can contain customer values. With this on, only the shape of each query leaves your network. Table and column names are still sent, because tuning needs them.</div>
+                </div>
+
+                <div class="d-flex gap-2 align-items-center">
+                    <button class="btn btn-primary" type="submit">Save</button>
+                    <button class="btn btn-outline-secondary no-busy" type="button" id="ai-test">Test connection</button>
+                    <span id="ai-test-out" class="small"></span>
+                </div>
+            </form>
+        </div>
+    </div></div>
+</div>
+
+@section Scripts {
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/alerts-page.js" asp-append-version="true"></script>
+}
+

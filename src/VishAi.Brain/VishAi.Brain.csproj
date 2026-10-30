@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    VishAI: the organisation's own assistant. A standalone library with no dependency on the console app: knowledge chunking and search, learning from
+    web pages (with an SSRF-safe fetcher), the persona / prompt builder and the answer engine. The language model sits behind IVishAiModel, so the
+    brain can be hosted anywhere (the console, a mobile API, a bot) and tested without the network.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VishAi.Brain</RootNamespace>
+    <AssemblyName>VishAi.Brain</AssemblyName>
+  </PropertyGroup>
+
+</Project>

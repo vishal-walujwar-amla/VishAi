@@ -1,0 +1,129 @@
+@page
+@model ReportScheduler.Pages.Backups.SettingsModel
+@{ ViewData["Title"] = "Storage & access"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h3 class="mb-0">Storage &amp; access</h3>
+        <div class="text-muted small">Where backups are written, and the credentials needed to create them. Secrets are encrypted at rest.</div>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" asp-page="Index">← Back to backups</a>
+</div>
+
+<div asp-validation-summary="ModelOnly" class="alert alert-danger py-2" style="display:@(ViewData.ModelState.ErrorCount > 0 && ModelState[""]?.Errors.Count > 0 ? "block" : "none")"></div>
+
+<div class="card mb-4">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <span class="fw-semibold">Storage accounts <span class="text-muted fw-normal small">· Azure Blob Storage destinations</span></span>
+        <a class="btn btn-sm btn-primary" asp-page="Settings" asp-route-add="true">+ Add storage account</a>
+    </div>
+    <div class="table-responsive">    <table class="table mb-0 align-middle">
+        <thead><tr><th>Name</th><th>Storage account</th><th>Container</th><th>Link lifetime</th><th>Used by</th><th class="text-end">Actions</th></tr></thead>
+        <tbody>
+        @if (!Model.Accounts.Any())
+        {
+            <tr><td colspan="6" class="text-muted p-4">No storage accounts yet. Add one below. Backups need at least one.</td></tr>
+        }
+        @foreach (var r in Model.Accounts)
+        {
+            <tr>
+                <td><b>@r.Account.Name</b></td>
+                <td class="font-monospace small">@r.AccountName</td>
+                <td class="font-monospace small">@r.Account.Container</td>
+                <td>@r.Account.LinkExpiryHours h</td>
+                <td>@r.JobCount job@(r.JobCount == 1 ? "" : "s")</td>
+                <td class="text-end text-nowrap">
+                    <form method="post" asp-page-handler="TestSaved" asp-route-id="@r.Account.Id" class="d-inline"><button type="submit" class="btn btn-sm btn-outline-secondary">Test</button></form>
+                    <a class="btn btn-sm btn-outline-primary" asp-page="Settings" asp-route-edit="@r.Account.Id">Edit</a>
+                    <form method="post" asp-page-handler="DeleteAccount" asp-route-id="@r.Account.Id" class="d-inline" onsubmit="return confirm('Remove this storage account? Files already in it are kept.');"><button type="submit" class="btn btn-sm btn-outline-danger">Delete</button></form>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>    </div>
+
+    @if (Model.EditingAccount)
+    {
+        <form method="post" class="p-4 border-top" id="account-form">
+            <button type="submit" asp-page-handler="SaveAccount" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
+            <input type="hidden" asp-for="Account.Id" />
+            <h5 class="mb-3">@(Model.Account.Id > 0 ? "Edit storage account" : "Add storage account")</h5>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">Name</label>
+                    <input asp-for="Account.Name" class="form-control" placeholder="e.g. Production backups" />
+                    <span asp-validation-for="Account.Name" class="text-danger small"></span>
+                </div>
+                <div class="col-md-8">
+                    <label class="form-label">Connection string</label>
+                    <input asp-for="Account.Connection" type="password" autocomplete="new-password" class="form-control font-monospace"
+                           placeholder="@(Model.HasSavedConnection ? "•••• saved - leave blank to keep" : "DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...;EndpointSuffix=core.windows.net")" />
+                    <span asp-validation-for="Account.Connection" class="text-danger small"></span>
+                    @if (!ViewData.ModelState.IsValid) { <div class="form-text text-warning-emphasis">For security the browser clears this field after an error. Paste the connection string again.</div> }
+                    <div class="form-text">Portal → Storage account → <b>Access keys</b> → Connection string. It must include the <code>AccountKey</code> (needed to write backups and create download links).</div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Container</label>
+                    <input asp-for="Account.Container" class="form-control" />
+                    <span asp-validation-for="Account.Container" class="text-danger small"></span>
+                    <div class="form-text">Created automatically if missing.</div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Download link lifetime (hours)</label>
+                    <input asp-for="Account.LinkExpiryHours" class="form-control" />
+                    <span asp-validation-for="Account.LinkExpiryHours" class="text-danger small"></span>
+                </div>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <button type="submit" asp-page-handler="SaveAccount" class="btn btn-primary px-4">Save storage account</button>
+                <button type="submit" asp-page-handler="TestAccount" formnovalidate class="btn btn-outline-primary">Test connection</button>
+                <a class="btn btn-link" asp-page="Settings">Cancel</a>
+            </div>
+        </form>
+    }
+</div>
+
+<form method="post" class="card p-4 mb-4">
+    <button type="submit" asp-page-handler="SaveStaging" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
+    <h5 class="mb-1">Staging SQL Server <span class="text-muted fs-6">(for a real .bak from Azure SQL Database)</span></h5>
+    <div class="small text-muted mb-3">
+        Azure SQL Database cannot create <code>.bak</code> files, and neither can another Azure SQL Database used as a helper. To produce one, the app exports a BACPAC,
+        restores it as a temporary database on a <b>staging SQL Server</b> you control, takes a native <code>COPY_ONLY</code> backup to your Blob Storage, then drops the
+        temporary database. The staging server can be SQL Server on a VM, a container, an on-premises server, or an Azure SQL Managed Instance. It must reach Blob Storage
+        over the internet, have free disk space for the restored database, and the login needs <b>CREATE ANY DATABASE</b> and <b>ALTER ANY CREDENTIAL</b>.
+    </div>
+    <label class="form-label">Staging connection string</label>
+    <input asp-for="Staging.Connection" type="password" autocomplete="new-password" class="form-control font-monospace"
+           placeholder="@(Model.HasStaging ? "•••• saved - leave blank to keep" : "Server=myhost,1433;User ID=sa;Password=...;TrustServerCertificate=True")" />
+    <div class="mt-3 d-flex gap-2 flex-wrap">
+        <button type="submit" asp-page-handler="SaveStaging" class="btn btn-primary px-4">Save staging server</button>
+        <button type="submit" asp-page-handler="TestStaging" class="btn btn-outline-primary">Test</button>
+        @if (Model.HasStaging) { <button type="submit" asp-page-handler="ClearStaging" class="btn btn-outline-danger" onclick="return confirm('Remove the staging server?');">Remove</button> }
+    </div>
+</form>
+
+<form method="post" class="card p-4">
+    <button type="submit" asp-page-handler="SaveAccess" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
+    <h5 class="mb-1">Azure management access <span class="text-muted fs-6">(optional: only for the "via Azure export API" .bacpac type)</span></h5>
+    <div class="small text-muted mb-3">
+        <b>You can skip this.</b> Without it, use the <i>direct</i> .bacpac type (or the staging .bak type), which connect to the database with the SQL login only. Azure-side exports run through the Azure Resource Manager API. Register an app (service principal) and give it the
+        <b>SQL DB Contributor</b> role on the SQL server or its resource group. Not needed for the Managed Instance .bak type.
+    </div>
+    <div class="row g-3">
+        <div class="col-md-6"><label class="form-label">Tenant ID</label><input asp-for="Access.TenantId" class="form-control font-monospace" /></div>
+        <div class="col-md-6"><label class="form-label">Client (application) ID</label><input asp-for="Access.ClientId" class="form-control font-monospace" /></div>
+        <div class="col-md-6">
+            <label class="form-label">Client secret</label>
+            <input asp-for="Access.ClientSecret" type="password" autocomplete="new-password" class="form-control"
+                   placeholder="@(Model.HasClientSecret ? "•••• saved - leave blank to keep" : "")" />
+        </div>
+        <div class="col-md-3"><label class="form-label">Subscription ID</label><input asp-for="Access.SubscriptionId" class="form-control font-monospace" /></div>
+        <div class="col-md-3"><label class="form-label">Resource group</label><input asp-for="Access.ResourceGroup" class="form-control" /></div>
+    </div>
+    <div class="small text-muted mt-3">The SQL server must allow Azure services through its firewall (the export runs inside Azure), and the registered connection needs a SQL login (User ID + Password).</div>
+    <div class="mt-3"><button type="submit" asp-page-handler="SaveAccess" class="btn btn-primary px-4">Save Azure access</button></div>
+</form>
+
+
+
+

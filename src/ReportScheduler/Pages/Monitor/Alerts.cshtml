@@ -1,0 +1,46 @@
+@page
+@{ ViewData["Title"] = "Alerts"; }
+
+<div data-mon-page="alerts">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <div class="small"><a asp-page="/Monitor/Index">← Command center</a></div>
+            <h3 class="mb-0">Alerts</h3>
+            <div class="text-muted small">CPU, memory, disk, log space, blocking, offline servers and more. An alert opens when a condition lasts a few polls and resolves by itself when it stops.</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-secondary no-busy" id="al-ack-all" type="button" title="Mark every active alert as seen: they move to Acknowledged and stop popping up">Acknowledge all</button>
+            <button class="btn btn-outline-danger no-busy" id="al-clear-open" type="button" title="Dismiss every open alert from the list, the bell and the pop-ups. They close by themselves when the problem ends; a worse state brings one back.">Clear all alerts</button>
+            <button class="btn btn-outline-secondary no-busy" id="al-clear" type="button" title="Permanently delete the resolved alerts (the history)">Delete history</button>
+            <a class="btn btn-outline-primary" asp-page="/Monitor/Settings">Alert settings</a>
+        </div>
+    </div>
+
+    <div class="card p-2 mb-3">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <div class="btn-group btn-group-sm" id="al-state">
+                <button class="btn btn-outline-secondary active" data-state="active" title="Open alerts that nobody has acknowledged or cleared">Active</button>
+                <button class="btn btn-outline-secondary" data-state="acked" title="Open, but someone has seen them">Acknowledged</button>
+                <button class="btn btn-outline-secondary" data-state="cleared" title="Dismissed by a person">Cleared</button>
+                <button class="btn btn-outline-secondary" data-state="resolved" title="The problem ended by itself">Resolved</button>
+                <button class="btn btn-outline-secondary" data-state="all">All</button>
+            </div>
+            <select id="al-target" class="form-select form-select-sm w-auto"></select>
+            <select id="al-kind" class="form-select form-select-sm w-auto">
+                <option value="">All kinds</option><option value="cpu">CPU</option><option value="memory">Memory</option><option value="disk">Disk</option><option value="log">Transaction log</option>
+                <option value="blocking">Blocking</option><option value="longrunning">Long-running</option><option value="opentran">Open transaction</option><option value="io">Azure limits</option>
+                <option value="backup">Backups</option><option value="jobs">Agent jobs</option><option value="database">Database state</option><option value="deadlock">Deadlocks</option><option value="offline">Offline</option>
+            </select>
+            <span class="small text-muted ms-auto" id="al-count"></span>
+        </div>
+    </div>
+    <div class="card"><div id="al-body"><div class="p-3 text-muted">Loading…</div></div></div>
+</div>
+
+@section Scripts {
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/alert-fix.js" asp-append-version="true"></script>
+    <script src="~/js/alerts-page.js" asp-append-version="true"></script>
+}
+

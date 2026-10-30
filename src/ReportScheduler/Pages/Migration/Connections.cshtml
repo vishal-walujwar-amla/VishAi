@@ -1,0 +1,46 @@
+@page
+@{ ViewData["Title"] = "Migration connections"; }
+
+<div id="mgc-root">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Migration/Index">← DB Migration</a></div>
+        <h3 class="mb-0">🔌 Migration connections</h3>
+        <div class="text-muted small">Add SQL Server, Azure SQL Database or Managed Instance endpoints and test them before a migration. Passwords are stored encrypted and are never shown again. TLS is on by default. The tool does not bypass firewalls: Azure SQL must allow this machine's address, or be reached through a VPN or private endpoint.</div>
+    </div>
+    <div class="row g-3">
+        <div class="col-lg-5">
+            <div class="card p-3">
+                <h6>Add a connection</h6>
+                <div class="row g-2">
+                    <div class="col-12"><label class="form-label small mb-1" for="mgc-name">Name</label><input id="mgc-name" class="form-control form-control-sm" maxlength="100" placeholder="for example: Azure SQL production"></div>
+                    <div class="col-md-8"><label class="form-label small mb-1" for="mgc-host">Server</label><input id="mgc-host" class="form-control form-control-sm" placeholder="myserver.database.windows.net or SQL01\INSTANCE"></div>
+                    <div class="col-md-4"><label class="form-label small mb-1" for="mgc-port">Port</label><input id="mgc-port" class="form-control form-control-sm" type="number" placeholder="1433"></div>
+                    <div class="col-12"><label class="form-label small mb-1" for="mgc-db">Database (optional here, chosen again in the wizard)</label><input id="mgc-db" class="form-control form-control-sm"></div>
+                    <div class="col-12"><label class="form-label small mb-1" for="mgc-auth">Sign in with</label>
+                        <select id="mgc-auth" class="form-select form-select-sm">
+                            <option value="sql">SQL login (user and password)</option>
+                            <option value="entra-password">Microsoft Entra password</option>
+                            <option value="entra-default">Microsoft Entra default (managed identity, Azure CLI, environment…)</option>
+                            <option value="entra-msi">Managed identity of this host</option>
+                            <option value="windows">Windows login of the application's account</option>
+                        </select></div>
+                    <div class="col-md-6" id="mgc-user-wrap"><label class="form-label small mb-1" for="mgc-user">User</label><input id="mgc-user" class="form-control form-control-sm" autocomplete="off"></div>
+                    <div class="col-md-6" id="mgc-pw-wrap"><label class="form-label small mb-1" for="mgc-pw">Password</label><input id="mgc-pw" class="form-control form-control-sm" type="password" autocomplete="new-password"></div>
+                    <div class="col-12 small"><label><input type="checkbox" id="mgc-enc" checked> encrypt the connection (TLS)</label> &nbsp; <label title="Only for a server you control with a self-signed certificate"><input type="checkbox" id="mgc-trust"> trust the server certificate</label></div>
+                    <div class="col-12"><label class="form-label small mb-1" for="mgc-note">Note</label><input id="mgc-note" class="form-control form-control-sm" maxlength="500"></div>
+                </div>
+                <div class="d-flex gap-2 mt-3"><button class="btn btn-sm btn-outline-primary" id="mgc-test" type="button">Test connection</button><button class="btn btn-sm btn-primary" id="mgc-save" type="button">Save</button></div>
+                <div id="mgc-out" class="mt-3"></div>
+            </div>
+        </div>
+        <div class="col-lg-7">
+            <div class="card p-3 mb-3"><h6>Saved connections</h6><div id="mgc-list"></div></div>
+            <div class="card p-3"><h6>Test a registered server or Server Vault entry</h6>
+                <div class="row g-2"><div class="col-md-5"><select id="mgc-t-srv" class="form-select form-select-sm" aria-label="Server"></select></div><div class="col-md-4"><select id="mgc-t-db" class="form-select form-select-sm" aria-label="Database"><option value="">Database…</option></select></div><div class="col-md-3"><button class="btn btn-sm btn-outline-primary w-100" id="mgc-t-go" type="button">Test</button></div></div>
+                <div id="mgc-t-out" class="mt-3"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts { <script src="~/js/migration-run.js" asp-append-version="true"></script><script src="~/js/migration-connections.js" asp-append-version="true"></script> }

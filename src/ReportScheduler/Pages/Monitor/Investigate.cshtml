@@ -1,0 +1,13 @@
+@page
+@{ ViewData["Title"] = "Security investigation"; }
+
+<div data-iv-page>
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a> · <a asp-page="/Monitor/Changes">Change &amp; delete audit</a></div>
+        <h3 class="mb-0">🛡️ Security investigation</h3>
+        <div class="text-muted small">Find what an attacker did in a database during a time frame: created tables, changed or dropped objects, SQL injection, scripts, accounts, jobs and sign-ins. Who and from where, wherever the server recorded it.</div>
+    </div>
+    <partial name="_Investigate" />
+</div>
+
+@section Scripts { <script src="~/js/investigate.js" asp-append-version="true"></script> }

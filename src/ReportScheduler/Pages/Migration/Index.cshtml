@@ -1,0 +1,9 @@
+@page
+@{ ViewData["Title"] = "DB Migration"; }
+
+<div class="mb-3">
+    <h3 class="mb-0">🚚 DB Migration</h3>
+    <div class="text-muted small">Move data between SQL Server, Azure SQL Database and Managed Instance without linked servers. Two independent connections, durable checkpoints, nothing written to a destination without your approval. Administrators only.</div>
+</div>
+
+@await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).Where(g => g.Key == NavCatalog.Migrate), new ViewDataDictionary(ViewData) { { "layoutKey", "migration" } })

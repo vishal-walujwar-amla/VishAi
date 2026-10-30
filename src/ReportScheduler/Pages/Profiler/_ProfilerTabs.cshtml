@@ -1,0 +1,17 @@
+@using ReportScheduler.Pages
+@{
+    var path = (ViewContext.HttpContext.Request.Path.Value ?? "/Profiler").TrimEnd('/');
+    var labels = new Dictionary<string, string> { ["/Profiler"] = "Trace", ["/Profiler/Diagnostics"] = "SP Diagnostics", ["/Profiler/Review"] = "Fix Review", ["/Profiler/History"] = "Fix History" };
+}
+@* The SQL Profiler module: one menu entry, four tabs. *@
+<nav class="pf-tabs mb-3" aria-label="SQL Profiler">
+    <ul class="nav nav-tabs">
+        @foreach (var t in NavCatalog.TabsFor(User, NavCatalog.Profiling))
+        {
+            var on = string.Equals(path, t.Url, StringComparison.OrdinalIgnoreCase) || (t.Url == "/Profiler" && string.Equals(path, "/Profiler/Index", StringComparison.OrdinalIgnoreCase));
+            <li class="nav-item">
+                <a class="nav-link @(on ? "active" : "")" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description">@t.Icon @labels.GetValueOrDefault(t.Url, t.Title)@if (t.Url == "/Profiler/Review"){<span class="badge text-bg-danger ms-1 d-none" id="pf-tab-badge" aria-label="fixes awaiting review"></span>}</a>
+            </li>
+        }
+    </ul>
+</nav>

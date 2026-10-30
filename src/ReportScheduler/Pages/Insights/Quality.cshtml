@@ -1,0 +1,72 @@
+@page
+@{ ViewData["Title"] = "Data Quality Monitor"; }
+
+<div data-mon-page="quality">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Insights/Index">← Insights</a></div>
+        <h3 class="mb-0">🛡️ Data Quality Monitor</h3>
+        <div class="text-muted small">Scans the schema for broken relationships, duplicates, empty and padded values, impossible dates and stale feeds, then runs your own rules. Rule-based: nothing is sent to AI and findings carry counts, not data.</div>
+    </div>
+
+    <div id="r-msg"></div>
+
+    <div class="card p-3 mb-3">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4"><label class="form-label small mb-1">Server</label><select id="ins-target" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><label class="form-label small mb-1">Database</label><select id="ins-db" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4 d-flex align-items-end gap-2"><button class="btn btn-primary no-busy" id="r-run" type="button">▶ Run scan</button><span class="small text-muted">Read-only. Large tables are sampled.</span></div>
+        </div>
+    </div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-results" type="button">Results</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-rules" type="button">Your rules</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="tab-results">
+            <div class="row g-3">
+                <div class="col-lg-9"><div id="r-out"><div class="text-muted small p-2">Run a scan, or pick an earlier one from the history.</div></div></div>
+                <div class="col-lg-3">
+                    <div class="card p-3 mb-3"><div class="fw-semibold mb-2">Score trend</div><div id="r-trend"></div></div>
+                    <div class="card p-3"><div class="fw-semibold mb-2">History</div><div id="r-history"></div></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="tab-rules">
+            <div class="row g-3">
+                <div class="col-lg-6">
+                    <div class="card p-3 mb-3"><div class="fw-semibold mb-2">Rules for this database</div><div id="q-rules"></div></div>
+                    <div class="card p-3">
+                        <div class="fw-semibold mb-1">Your decisions about repeated values</div>
+                        <div class="small text-muted mb-2">The scan works out for itself whether a repeat is a real duplicate (a SKU repeated per price list is not). When it cannot know, tell it here: from a finding use <b>This repeat is fine</b> or <b>Declare the real key</b>. The next scan follows these.</div>
+                        <div id="q-hints"></div>
+                    </div>
+                </div>
+                <div class="col-lg-6">
+                    <div class="card p-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2"><div class="fw-semibold" id="q-r-title">New rule</div><button class="btn btn-sm btn-link no-busy" id="q-r-new" type="button">+ New</button></div>
+                        <select id="q-r-ex" class="form-select form-select-sm mb-2"></select>
+                        <input id="q-r-name" class="form-control form-control-sm mb-2" placeholder="Rule name" maxlength="150">
+                        <input id="q-r-desc" class="form-control form-control-sm mb-2" placeholder="What should be true? (optional)" maxlength="500">
+                        <textarea id="q-r-sql" class="form-control sql-editor mb-1" style="min-height:130px" spellcheck="false" placeholder="One read-only SELECT. Return a single number (the violations), or the offending rows."></textarea>
+                        <div class="form-text mb-2">A single numeric cell is the violation count; otherwise the number of rows returned is. Rules run read-only and are rolled back.</div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-4"><label class="form-label small mb-1">Severity</label><select id="q-r-sev" class="form-select form-select-sm"><option value="crit">Critical</option><option value="warn" selected>Warning</option><option value="info">Note</option></select></div>
+                            <div class="col-4"><label class="form-label small mb-1">Allowed violations</label><input id="q-r-max" type="number" min="0" value="0" class="form-control form-control-sm"></div>
+                            <div class="col-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="q-r-on" checked><label class="form-check-label small" for="q-r-on">Enabled</label></div></div>
+                        </div>
+                        <div class="d-flex gap-2"><button class="btn btn-outline-secondary btn-sm no-busy" id="q-r-test" type="button">Test</button><button class="btn btn-primary btn-sm no-busy" id="q-r-save" type="button">Save rule</button></div>
+                        <div id="q-rule-msg" class="mt-2"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/insights.js" asp-append-version="true"></script>
+}

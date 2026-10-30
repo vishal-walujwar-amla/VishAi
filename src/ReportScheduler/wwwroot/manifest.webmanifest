@@ -1,0 +1,13 @@
+{
+  "name": "VishAi Console",
+  "short_name": "VishAi",
+  "description": "Schedule reports and automate Azure SQL backups.",
+  "start_url": "/Dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d1020",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "/img/vishai-logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

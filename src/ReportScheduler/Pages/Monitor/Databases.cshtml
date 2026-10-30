@@ -1,0 +1,19 @@
+@page
+@{ ViewData["Title"] = "Database health"; }
+
+<div data-mon-page="databases">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <div class="small"><a asp-page="/Monitor/Index">← Command center</a></div>
+            <h3 class="mb-0">🗄️ Database health</h3>
+            <div class="text-muted small">Every database with its size, backups, log, CHECKDB and a health verdict. SQL Server, Managed Instance and Azure SQL (the whole logical server is listed when the login can open master). Databases matching the <a asp-page="/Monitor/Settings">ignore list</a> are shown greyed and left out of alerts.</div>
+        </div>
+        <div class="d-flex align-items-center gap-2"><label class="small text-muted mb-0" for="dbp-target">Server</label><select id="dbp-target" class="form-select form-select-sm w-auto"></select></div>
+    </div>
+    <div class="card"><div id="dbp-body"></div></div>
+</div>
+
+@section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/databases.js" asp-append-version="true"></script>
+}

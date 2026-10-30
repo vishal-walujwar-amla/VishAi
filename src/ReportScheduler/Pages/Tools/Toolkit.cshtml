@@ -1,0 +1,175 @@
+@page
+@{ ViewData["Title"] = "Query Toolkit"; }
+
+<div id="tk-root" data-tk-page>
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a></div>
+        <h3 class="mb-0">🧰 Query Toolkit</h3>
+        <div class="text-muted small">Everyday DBA queries, your server credential sheets (9x and 10x) and one query window for any server, or for all of them at once. Every run is audited.</div>
+    </div>
+
+    <div id="tk-denied" class="alert alert-warning d-none">You do not have access to the Query Toolkit. Ask an administrator to give you access.</div>
+
+    <div id="tk-main" class="d-none">
+        <ul class="nav nav-tabs mb-3" id="tk-tabs" role="tablist">
+            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tk-win" type="button" id="tk-tab-win">Query window</button></li>
+            <li class="nav-item d-none" id="tk-libtabs-anchor"></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tk-vault" type="button" id="tk-tab-vault">Server vault</button></li>
+            <li class="nav-item d-none" id="tk-access-li"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tk-access" type="button" id="tk-tab-access">Access</button></li>
+        </ul>
+
+        <div class="tab-content">
+            <!-- ============ query window -->
+            <div class="tab-pane fade show active" id="tk-win">
+                <div class="row g-3">
+                    <div class="col-lg-4">
+                        <div class="card p-3">
+                            <div class="d-flex align-items-center gap-2 mb-2">
+                                <b>Servers</b><span class="badge text-bg-secondary" id="tk-sel-count">0 selected</span>
+                                <button class="btn btn-sm btn-outline-secondary ms-auto no-busy" id="tk-sel-all" type="button">All</button>
+                                <button class="btn btn-sm btn-outline-secondary no-busy" id="tk-sel-none" type="button">None</button>
+                            </div>
+                            <input type="search" id="tk-srv-filter" class="form-control form-control-sm mb-2" placeholder="Filter servers…" aria-label="Filter servers">
+                            <div id="tk-srv-list" class="tk-srv-list"></div>
+                        </div>
+                    </div>
+                    <div class="col-lg-8">
+                        <div class="card p-3 mb-3">
+                            <div class="row g-2 align-items-end mb-2">
+                                <div class="col-md-5"><label class="form-label small mb-1" for="tk-db">Database (optional, applies to every selected server)</label><input id="tk-db" class="form-control form-control-sm" placeholder="the server's default" maxlength="128"></div>
+                                <div class="col-md-7"><label class="form-label small mb-1" for="tk-pick">Insert from the library</label><select id="tk-pick" class="form-select form-select-sm"></select></div>
+                            </div>
+                            <textarea id="tk-sql" class="form-control sql-editor" spellcheck="false" placeholder="SELECT @@SERVERNAME, @@VERSION;   -- Ctrl+Enter runs"></textarea>
+                            <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                                <button class="btn btn-primary no-busy" id="tk-run" type="button">▶ Run (Ctrl+Enter)</button>
+                                <button class="btn btn-outline-secondary no-busy" id="tk-copy" type="button">Copy SQL</button>
+                                <div class="form-check mb-0" id="tk-allow-wrap">
+                                    <input class="form-check-input" type="checkbox" id="tk-allow">
+                                    <label class="form-check-label small text-warning-emphasis" for="tk-allow"><b>Allow changes</b> (one server only; INSERT / UPDATE / DDL / EXEC)</label>
+                                </div>
+                            </div>
+                            <div class="small text-muted mt-2" id="tk-mode-note"></div>
+                        </div>
+                        <div id="tk-out"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============ library -->
+            <div class="tab-pane fade" id="tk-lib">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <h5 class="mb-0 me-2" id="tk-lib-title"></h5>
+                    <input type="search" id="tk-lib-filter" class="form-control form-control-sm w-auto" style="min-width:240px" placeholder="Search this tab…" aria-label="Search this tab">
+                    <div class="ms-auto d-none d-flex flex-wrap gap-2" id="tk-lib-admin">
+                        <button class="btn btn-sm btn-primary no-busy" id="tk-add-entry" type="button">+ Add entry</button>
+                        <button class="btn btn-sm btn-outline-primary no-busy" id="tk-import" type="button" title="Import scripts from an Excel or CSV file">⬆ Import spreadsheet</button>
+                        <button class="btn btn-sm btn-outline-secondary no-busy" id="tk-tab-new" type="button">+ New tab</button>
+                        <button class="btn btn-sm btn-outline-secondary no-busy" id="tk-tab-rename" type="button">✎ Rename tab</button>
+                        <button class="btn btn-sm btn-outline-danger no-busy" id="tk-tab-del" type="button">🗑 Remove tab</button>
+                    </div>
+                </div>
+                <div id="tk-lib-cats" class="d-flex flex-wrap gap-1 mb-3"></div>
+                <div id="tk-lib-list" class="row g-3"></div>
+            </div>
+
+            <!-- ============ vault -->
+            <div class="tab-pane fade" id="tk-vault">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <ul class="nav nav-pills" id="tk-sheets"></ul>
+                    <input type="search" id="tk-v-filter" class="form-control form-control-sm w-auto ms-2" placeholder="Search servers…" aria-label="Search servers">
+                    <button class="btn btn-sm btn-primary ms-auto d-none no-busy" id="tk-v-add" type="button">+ Add server</button>
+                </div>
+                <div class="table-responsive card">
+                    <table class="table table-sm align-middle mb-0" id="tk-v-table">
+                        <thead><tr><th>Server</th><th>Host</th><th>Database</th><th>Login</th><th>Environment</th><th class="text-end">Actions</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div class="small text-muted mt-2">Passwords are stored encrypted and only shown when you press 👁; each time is written to the audit log.</div>
+            </div>
+
+            <!-- ============ access -->
+            <div class="tab-pane fade" id="tk-access">
+                <div class="card p-3 mb-3">
+                    <div class="fw-semibold mb-2">Give someone access</div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-3"><label class="form-label small mb-1" for="tk-g-user">User</label><select id="tk-g-user" class="form-select form-select-sm"></select></div>
+                        <div class="col-md-3"><label class="form-label small mb-1" for="tk-g-sheets">Sheets (blank = all)</label><input id="tk-g-sheets" class="form-control form-control-sm" placeholder="9x, 10x" maxlength="300"></div>
+                        <div class="col-md-4 d-flex gap-3 pb-1">
+                            <div class="form-check"><input class="form-check-input" type="checkbox" id="tk-g-run"><label class="form-check-label small" for="tk-g-run">Can run queries</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" id="tk-g-reveal"><label class="form-check-label small" for="tk-g-reveal">Can show passwords</label></div>
+                        </div>
+                        <div class="col-md-2"><button class="btn btn-sm btn-primary w-100 no-busy" id="tk-g-save" type="button">Save access</button></div>
+                    </div>
+                    <div class="small text-muted mt-2">Anyone listed below can open the Server vault for their sheets. Administrators always have full access. Removing a row removes the access immediately.</div>
+                </div>
+                <div class="table-responsive card">
+                    <table class="table table-sm align-middle mb-0" id="tk-g-table">
+                        <thead><tr><th>User</th><th>Sheets</th><th>Run queries</th><th>Show passwords</th><th>Granted by</th><th></th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- add / edit server -->
+<div class="modal fade" id="tk-modal" tabindex="-1" aria-labelledby="tk-modal-title" aria-hidden="true">
+    <div class="modal-dialog"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="tk-modal-title">Server</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body">
+            <div class="row g-2">
+                <div class="col-4"><label class="form-label small mb-1" for="m-sheet">Sheet</label><input id="m-sheet" class="form-control form-control-sm" list="m-sheet-list" maxlength="30" placeholder="9x or 10x"><datalist id="m-sheet-list"></datalist></div>
+                <div class="col-8"><label class="form-label small mb-1" for="m-name">Name</label><input id="m-name" class="form-control form-control-sm" maxlength="100"></div>
+                <div class="col-8"><label class="form-label small mb-1" for="m-host">Host (name\instance or name,port)</label><input id="m-host" class="form-control form-control-sm" maxlength="200" autocomplete="off"></div>
+                <div class="col-4"><label class="form-label small mb-1" for="m-db">Database</label><input id="m-db" class="form-control form-control-sm" maxlength="128"></div>
+                <div class="col-6"><label class="form-label small mb-1" for="m-user">SQL login</label><input id="m-user" class="form-control form-control-sm" maxlength="128" autocomplete="off"></div>
+                <div class="col-6"><label class="form-label small mb-1" for="m-pass">Password <span class="text-muted" id="m-pass-hint"></span></label><input id="m-pass" type="password" class="form-control form-control-sm" autocomplete="new-password"></div>
+                <div class="col-6"><label class="form-label small mb-1" for="m-env">Environment</label><input id="m-env" class="form-control form-control-sm" maxlength="40" placeholder="Production, QA…"></div>
+                <div class="col-6 d-flex flex-column justify-content-end gap-1">
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="m-allow"><label class="form-check-label small" for="m-allow">Allow changes from the Query window</label></div>
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="m-trust" checked><label class="form-check-label small" for="m-trust">Trust the server certificate</label></div>
+                </div>
+                <div class="col-12"><label class="form-label small mb-1" for="m-notes">Notes</label><textarea id="m-notes" class="form-control form-control-sm" rows="2" maxlength="2000"></textarea></div>
+            </div>
+            <div class="text-danger small mt-2 d-none" id="m-err"></div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-outline-secondary no-busy" data-bs-dismiss="modal" type="button">Cancel</button><button class="btn btn-primary no-busy" id="m-save" type="button">Save</button></div>
+    </div></div>
+</div>
+
+<!-- add / edit a script or link -->
+<div class="modal fade" id="tk-entry-modal" tabindex="-1" aria-labelledby="tk-entry-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="tk-entry-title">Entry</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body">
+            <div class="row g-2">
+                <div class="col-md-5"><label class="form-label small mb-1" for="e-tab">Tab</label><select id="e-tab" class="form-select form-select-sm"></select></div>
+                <div class="col-md-7"><label class="form-label small mb-1" for="e-cat">Category <span class="text-muted">(groups the entries inside a tab)</span></label><input id="e-cat" class="form-control form-control-sm" maxlength="80"></div>
+                <div class="col-12"><label class="form-label small mb-1" for="e-title">Title</label><input id="e-title" class="form-control form-control-sm" maxlength="200"></div>
+                <div class="col-12"><label class="form-label small mb-1" for="e-desc">Description</label><input id="e-desc" class="form-control form-control-sm" maxlength="1000"></div>
+                <div class="col-12"><label class="form-label small mb-1" for="e-sql">Script</label><textarea id="e-sql" class="form-control sql-editor" style="min-height:220px" spellcheck="false"></textarea></div>
+                <div class="col-12"><label class="form-label small mb-1" for="e-url">Or a link (a document, a shared file)</label><input id="e-url" class="form-control form-control-sm" maxlength="1000" placeholder="https://"></div>
+            </div>
+            <div class="text-danger small mt-2 d-none" id="e-err"></div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-outline-secondary no-busy" data-bs-dismiss="modal" type="button">Cancel</button><button class="btn btn-primary no-busy" id="e-save" type="button">Save</button></div>
+    </div></div>
+</div>
+
+<!-- import a spreadsheet -->
+<div class="modal fade" id="tk-import-modal" tabindex="-1" aria-labelledby="tk-import-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="tk-import-title">Import scripts from a spreadsheet</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body">
+            <p class="small text-muted mb-2">Choose an Excel (.xlsx) or CSV file. Each sheet becomes a tab (you can rename it below). A row is <b>title, then the script or a link, then a remark</b>. Passwords, keys and tokens found in the cells are removed and replaced by a marker; rows that are only a login are not imported. The file is read here and is not kept.</p>
+            <input type="file" id="i-file" accept=".xlsx,.csv,.tsv,.txt" class="form-control form-control-sm mb-3" aria-label="Spreadsheet file">
+            <div id="i-preview"></div>
+            <div class="text-danger small mt-2 d-none" id="i-err"></div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-outline-secondary no-busy" data-bs-dismiss="modal" type="button">Close</button><button class="btn btn-primary no-busy" id="i-go" type="button" disabled>Import</button></div>
+    </div></div>
+</div>
+
+@section Scripts { <script src="~/js/toolkit.js" asp-append-version="true"></script> }

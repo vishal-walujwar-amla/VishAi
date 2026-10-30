@@ -1,0 +1,78 @@
+@page
+@model ReportScheduler.Pages.Databases.IndexModel
+@{ ViewData["Title"] = "Databases"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h3 class="mb-0">Target databases</h3>
+        <div class="text-muted small">Azure SQL databases that reports can query. Connection strings are encrypted at rest.</div>
+    </div>
+    <a class="btn btn-primary" asp-page="Edit">+ Add database</a>
+</div>
+
+<ul class="nav nav-tabs mb-3">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-servers" type="button">Servers</button></li>
+    @if (User.IsInRole("Admin") || User.FindFirst("perm")?.Value?.Contains("servers.manage") == true)
+    {
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-check" type="button">Connection check</button></li>
+    }
+</ul>
+<div class="tab-content">
+<div class="tab-pane fade show active" id="tab-servers">
+<div class="card">
+    <div class="table-responsive">    <table class="table mb-0">
+        <thead><tr><th>Name</th><th>Server / database</th><th>Reports</th><th>Monitoring</th><th title="Enabled = the connection is switched on. Connection = what the last real connection attempt said.">Status</th><th class="text-end">Actions</th></tr></thead>
+        <tbody>
+        @if (!Model.Rows.Any())
+        {
+            <tr><td colspan="6" class="text-muted p-4">No databases yet. Click <b>Add database</b> to register your first Azure SQL database.</td></tr>
+        }
+        @foreach (var row in Model.Rows)
+        {
+            <tr>
+                <td><b>@row.Db.Name</b><div class="small text-muted">@row.Db.Description</div></td>
+                <td class="small">@row.Summary</td>
+                <td>@row.ReportCount</td>
+                <td class="small">
+                    @if (row.Db.MonitorEnabled)
+                    {
+                        <a asp-page="/Monitor/Instance" asp-route-id="@row.Db.Id" class="badge bg-primary text-decoration-none">Monitored</a>
+                        <span class="text-muted">@(row.Db.MonitorGroup ?? "Other")</span>
+                        @if (row.Db.AllowChanges) { <span class="badge bg-warning text-dark" title="The DBA tools may change this server">changes allowed</span> }
+                    }
+                    else { <span class="text-muted">off</span> }
+                </td>
+                <td class="small">
+                    @if (row.Db.IsActive) { <span class="badge bg-success-subtle text-success-emphasis border" title="The connection is switched on for reports and monitoring">Enabled</span> } else { <span class="badge bg-secondary">Disabled</span> }
+                    @if (row.LiveState == "offline")
+                    { <span class="badge bg-danger" title="@row.LiveError">Unreachable</span><div class="text-danger" style="font-size:.72rem;max-width:230px">@row.LiveError</div> }
+                    else if (row.LiveState is not null)
+                    { <span class="badge bg-success" title="Seen by the monitoring poll @(row.LivePolledUtc?.ToString("HH:mm:ss")) UTC">Connected</span> }
+                    else if (row.Db.LastCheckOk == true)
+                    { <span class="badge bg-success" title="@row.Db.LastCheckMessage">Connected</span><span class="text-muted" style="font-size:.72rem"> @(row.Db.LastCheckMs) ms · checked @(row.Db.LastCheckUtc?.ToString("dd MMM HH:mm")) UTC</span> }
+                    else if (row.Db.LastCheckOk == false)
+                    { <span class="badge bg-danger">Failed</span><div class="text-danger" style="font-size:.72rem;max-width:230px">@row.Db.LastCheckMessage</div> }
+                    else { <span class="badge bg-light text-muted border" title="Use the Connection check tab or Test">Not checked</span> }
+                </td>
+                <td class="text-end text-nowrap">
+                    <form method="post" asp-page-handler="Test" asp-route-id="@row.Db.Id" class="d-inline"><button class="btn btn-sm btn-outline-secondary">Test</button></form>
+                    <a class="btn btn-sm btn-outline-primary" asp-page="Edit" asp-route-id="@row.Db.Id">Edit</a>
+                    <form method="post" asp-page-handler="Delete" asp-route-id="@row.Db.Id" class="d-inline" onsubmit="return confirm('Remove this database?');"><button class="btn btn-sm btn-outline-danger">Delete</button></form>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>    </div>
+</div>
+</div>
+@if (User.IsInRole("Admin") || User.FindFirst("perm")?.Value?.Contains("servers.manage") == true)
+{
+    <div class="tab-pane fade" id="tab-check" data-no-filter><div id="cc-root" class="card"><div class="p-3 text-muted">Loading…</div></div></div>
+}
+</div>
+
+@section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/connections.js" asp-append-version="true"></script>
+}
+

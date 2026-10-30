@@ -1,0 +1,50 @@
+@* Friendly schedule builder. It writes a cron expression into the input named by data-cron and shows the next run times.
+   Usage: <partial name="_ScheduleBuilder" model="@(("#cron", "#Input_TimeZoneId"))" /> *@
+@model (string CronSelector, string TimezoneSelector)
+
+<div class="sched" data-schedule-builder data-cron="@Model.CronSelector" data-tz="@Model.TimezoneSelector">
+    <label class="form-label">Repeat</label>
+    <select class="form-select sb-freq" aria-label="How often">
+        <option value="minutes">Every few minutes</option>
+        <option value="hourly">Every few hours</option>
+        <option value="daily">Every day</option>
+        <option value="weekly">On selected weekdays</option>
+        <option value="monthly">Once a month</option>
+        <option value="custom">Custom (cron expression)</option>
+    </select>
+
+    <div class="sb-group mt-2" data-for="minutes">
+        <div class="input-group"><span class="input-group-text">Every</span><input type="number" min="1" max="59" value="15" class="form-control sb-n" /><span class="input-group-text">minutes</span></div>
+    </div>
+    <div class="sb-group mt-2" data-for="hourly">
+        <div class="input-group"><span class="input-group-text">Every</span><input type="number" min="1" max="23" value="6" class="form-control sb-n" /><span class="input-group-text">hours, at minute</span><input type="number" min="0" max="59" value="0" class="form-control sb-min" /></div>
+    </div>
+    <div class="sb-group mt-2" data-for="daily">
+        <div class="input-group"><span class="input-group-text">At</span><input type="time" value="02:00" class="form-control sb-time" /></div>
+    </div>
+    <div class="sb-group mt-2" data-for="weekly">
+        <div class="d-flex flex-wrap gap-2 mb-2">
+            @foreach (var (d, label) in new[] { (1, "Mon"), (2, "Tue"), (3, "Wed"), (4, "Thu"), (5, "Fri"), (6, "Sat"), (0, "Sun") })
+            {
+                <label class="btn btn-sm btn-outline-secondary sb-day mb-0"><input type="checkbox" class="d-none" value="@d" /> @label</label>
+            }
+        </div>
+        <div class="input-group"><span class="input-group-text">At</span><input type="time" value="02:00" class="form-control sb-time" /></div>
+    </div>
+    <div class="sb-group mt-2" data-for="monthly">
+        <div class="input-group">
+            <span class="input-group-text">On</span>
+            <select class="form-select sb-dom">
+                @for (var i = 1; i <= 31; i++) { <option value="@i">day @i</option> }
+                <option value="L">the last day</option>
+            </select>
+            <span class="input-group-text">at</span><input type="time" value="02:00" class="form-control sb-time" />
+        </div>
+    </div>
+    <div class="sb-group mt-2" data-for="custom">
+        <div class="form-text">Type any 5-field cron expression in the box below, e.g. <code>30 8 * * 1-5</code> (minute hour day month weekday).</div>
+    </div>
+
+    <div class="sb-summary small mt-2 fw-semibold"></div>
+    <div class="sb-preview small mt-1"></div>
+</div>

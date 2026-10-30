@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.Build.Sql/2.3.0">
+  <!--
+    Schema of the VishAi application database (schema [rpt]): one file per table under rpt/Tables.
+    The application creates and upgrades this schema itself on startup (Data/DbBootstrapper.cs + versioned migrations in Data/DbaMigrations.cs),
+    so this project is for review, schema compare, CI validation and DBA-managed deployments. Hangfire creates its own [HangFire] schema at startup.
+    Build:   dotnet build database/VishAiDb  -> bin/Debug/VishAiDb.dacpac
+  -->
+  <PropertyGroup>
+    <Name>VishAiDb</Name>
+    <DSP>Microsoft.Data.Tools.Schema.Sql.Sql130DatabaseSchemaProvider</DSP>
+    <ModelCollation>1033, CI</ModelCollation>
+    <TargetFramework>netstandard2.1</TargetFramework>
+  </PropertyGroup>
+</Project>

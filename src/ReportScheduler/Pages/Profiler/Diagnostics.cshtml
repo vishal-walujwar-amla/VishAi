@@ -1,0 +1,30 @@
+@page
+@{ ViewData["Title"] = "SP Diagnostics"; }
+
+<div id="pd-root">
+    <partial name="_ProfilerTabs" />
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <div>
+            <h3 class="mb-0">🩻 SP Diagnostics</h3>
+            <div class="text-muted small">Deterministic rules over the procedure's definition (Microsoft ScriptDom), database metadata and execution evidence. No AI and no network calls. A finding is a confirmed fact or a labelled hypothesis, never a guess presented as fact.</div>
+        </div>
+        <div class="small"><a href="#" id="pd-rules-link">Rule catalog</a></div>
+    </div>
+
+    <section class="card p-3 mb-3" aria-labelledby="pd-h1">
+        <h2 class="h6" id="pd-h1">Analyze a procedure</h2>
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4"><label class="form-label small mb-1" for="pd-target">Database</label><select id="pd-target" class="form-select form-select-sm"><option value="">Choose…</option></select></div>
+            <div class="col-md-4"><label class="form-label small mb-1" for="pd-proc">Procedure (schema.name)</label><input id="pd-proc" class="form-control form-control-sm" list="pd-proc-list" autocomplete="off" /><datalist id="pd-proc-list"></datalist></div>
+            <div class="col-md-3"><label class="form-label small mb-1" for="pd-session">Captured evidence (optional)</label><select id="pd-session" class="form-select form-select-sm"><option value="">None</option></select></div>
+            <div class="col-md-1"><button type="button" id="pd-run" class="btn btn-sm btn-primary w-100">Analyze</button></div>
+        </div>
+        <details class="mt-2"><summary class="small">Earlier analyses</summary><div id="pd-history" class="small mt-1"></div></details>
+    </section>
+
+    <div id="pd-rules" class="card p-3 mb-3 d-none"></div>
+    <div id="pd-out"></div>
+    <div id="pd-fix"></div>
+</div>
+
+@section Scripts { <link rel="stylesheet" href="~/css/profiler.css" asp-append-version="true" /><script src="~/js/profiler-common.js" asp-append-version="true"></script><script src="~/js/profiler-fix.js" asp-append-version="true"></script><script src="~/js/profiler-diag.js" asp-append-version="true"></script> }

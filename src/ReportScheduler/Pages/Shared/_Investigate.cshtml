@@ -1,0 +1,33 @@
+<div id="iv-root">
+    <div class="card p-3 mb-3">
+        <div class="fw-semibold mb-1">One-click security investigation</div>
+        <div class="text-muted small mb-2">Pick the server, database and the time of the incident. It looks for tables created, code changed or dropped, SQL injection and abuse in executed statements, new accounts and permissions, risky settings, Agent jobs, failed sign-ins and who is connected, then gives you a report you can download.</div>
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4"><label class="form-label small mb-1" for="iv-target">Server</label><select id="iv-target" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><label class="form-label small mb-1" for="iv-db">Database</label><select id="iv-db" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><div class="small text-muted" id="iv-now"></div></div>
+        </div>
+        <div class="row g-2 align-items-end mt-1">
+            <div class="col-md-3"><label class="form-label small mb-1" for="iv-from">From <span class="text-muted">(server time)</span></label><input id="iv-from" type="datetime-local" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-1" for="iv-to">To <span class="text-muted">(server time)</span></label><input id="iv-to" type="datetime-local" class="form-control form-control-sm"></div>
+            <div class="col-md-6 d-flex flex-wrap gap-1 align-items-center">
+                <span class="small text-muted me-1">Quick:</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-range="1">last hour</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-range="24">last 24 h</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-range="72">last 3 days</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-range="168">last 7 days</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-range="720">last 30 days</button>
+            </div>
+        </div>
+        <div class="row g-2 mt-1">
+            <div class="col-md-8"><label class="form-label small mb-1" for="iv-kw">Look for these too <span class="text-muted">(optional, comma separated: an attacker's IP address, a login, a table name, text from the incident ticket)</span></label><input id="iv-kw" class="form-control form-control-sm" maxlength="400" placeholder="203.0.113.7, evil_login, ZnodeBackup2"></div>
+            <div class="col-md-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="iv-data" checked><label class="form-check-label small" for="iv-data">Also start the data audit (deleted / inserted rows from the transaction log)</label></div></div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+            <button class="btn btn-danger no-busy" id="iv-run" type="button">🛡️ Investigate</button>
+            <span id="iv-msg" class="small"></span>
+            <span class="small text-muted ms-auto">Read-only: nothing is changed on the server. The report is not stored; download it to keep it.</span>
+        </div>
+    </div>
+    <div id="iv-out"></div>
+</div>

@@ -1,0 +1,28 @@
+@page
+@model ReportScheduler.Pages.ForgotModel
+@{ ViewData["Title"] = "Forgot password"; }
+
+<div class="va-login">
+    <div class="va-login-card">
+        <div class="card p-4 p-md-5">
+            <div class="text-center mb-4">
+                <img src="~/img/vishai-logo.svg" alt="VishAi" class="va-login-logo mb-3" />
+                <h4 class="mb-1 fw-bold">Reset your password</h4>
+                <div class="text-muted small">Enter your user name or e-mail. If an account matches, we e-mail a single-use link that works for one hour.</div>
+            </div>
+            @if (Model.Sent)
+            {
+                <div class="alert alert-success" role="status">If an account matches, an e-mail is on its way. Check your inbox (and spam).</div>
+                <a asp-page="/Login" class="btn btn-outline-secondary w-100">Back to sign in</a>
+            }
+            else
+            {
+                <form method="post">
+                    <div class="mb-3"><label class="form-label">User name or e-mail</label><input name="identifier" class="form-control form-control-lg" autocomplete="username" autofocus required maxlength="200" /></div>
+                    <button class="btn btn-primary btn-lg w-100">Send reset link</button>
+                    <div class="text-center mt-3"><a asp-page="/Login" class="small">Back to sign in</a></div>
+                </form>
+            }
+        </div>
+    </div>
+</div>

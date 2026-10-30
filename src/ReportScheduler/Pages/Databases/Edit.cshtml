@@ -1,0 +1,147 @@
+@page "{id:int?}"
+@model ReportScheduler.Pages.Databases.EditModel
+@{ ViewData["Title"] = Model.Input.Id > 0 ? "Edit database" : "Add database"; }
+
+<h3 class="mb-3">@ViewData["Title"]</h3>
+
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card p-4">
+            <form method="post" asp-page="/Databases/Edit" asp-route-id="@(Model.Input.Id > 0 ? Model.Input.Id : null)">
+                <input type="hidden" asp-for="Input.Id" />
+                <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+                <div class="mb-3">
+                    <label class="form-label">Display name</label>
+                    <input asp-for="Input.Name" class="form-control" placeholder="e.g. Sales-Prod" />
+                    <span asp-validation-for="Input.Name" class="text-danger small"></span>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Description <span class="text-muted">(optional)</span></label>
+                    <input asp-for="Input.Description" class="form-control" />
+                </div>
+
+                <div class="border rounded-3 p-3 mb-3">
+                    <div class="fw-semibold mb-2">Connection</div>
+                    @if (Model.CurrentSummary is not null)
+                    {
+                        <div class="alert alert-info py-2 small mb-2">
+                            Saved connection: <code>@Model.CurrentSummary</code>. The password is never shown again; leave the password box empty to keep it.
+                        </div>
+                    }
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-8">
+                            <label class="form-label small mb-1">Server</label>
+                            <input asp-for="Input.Connection.Server" class="form-control" placeholder="myserver.database.windows.net   or   PRODSQL01\INSTANCE" autocomplete="off" />
+                            <span asp-validation-for="Input.Connection.Server" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small mb-1">Port <span class="text-muted">(optional)</span></label>
+                            <input asp-for="Input.Connection.Port" class="form-control" placeholder="1433" min="1" max="65535" />
+                            <span asp-validation-for="Input.Connection.Port" class="text-danger small"></span>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-6">
+                            <label class="form-label small mb-1">Database</label>
+                            <input asp-for="Input.Connection.Database" class="form-control" placeholder="SalesDb   (or master for the whole server)" autocomplete="off" />
+                            <span asp-validation-for="Input.Connection.Database" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small mb-1">Authentication</label>
+                            <select asp-for="Input.Connection.AuthType" class="form-select" id="cf-auth">
+                                @foreach (var (value, label) in ReportScheduler.Services.ConnectionFormMapper.AuthTypes)
+                                {
+                                    <option value="@value" selected="@(Model.Input.Connection.AuthType == value)">@label</option>
+                                }
+                            </select>
+                            <span asp-validation-for="Input.Connection.AuthType" class="text-danger small"></span>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2" id="cf-creds">
+                        <div class="col-md-6" id="cf-user-col">
+                            <label class="form-label small mb-1" id="cf-user-label">User name</label>
+                            <input asp-for="Input.Connection.UserName" class="form-control" autocomplete="off" />
+                            <span asp-validation-for="Input.Connection.UserName" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-6" id="cf-pass-col">
+                            <label class="form-label small mb-1">Password</label>
+                            <input asp-for="Input.Connection.Password" type="password" class="form-control" autocomplete="new-password"
+                                   placeholder="@(Model.HasSavedPassword ? "(unchanged: leave empty to keep the saved password)" : "")" />
+                            <span asp-validation-for="Input.Connection.Password" class="text-danger small"></span>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-4 small mt-2">
+                        <span class="form-check mb-0"><input asp-for="Input.Connection.Encrypt" class="form-check-input" /><label asp-for="Input.Connection.Encrypt" class="form-check-label">Encrypt the connection <span class="text-muted">(required for Azure SQL)</span></label></span>
+                        <span class="form-check mb-0"><input asp-for="Input.Connection.TrustServerCertificate" class="form-check-input" /><label asp-for="Input.Connection.TrustServerCertificate" class="form-check-label">Trust the server certificate <span class="text-muted">(self-signed certificates only)</span></label></span>
+                        <span class="d-flex align-items-center gap-1">Timeout <input asp-for="Input.Connection.TimeoutSeconds" class="form-control form-control-sm" style="width:80px" min="5" max="300" /> s</span>
+                    </div>
+                    <span asp-validation-for="Input.Connection.TimeoutSeconds" class="text-danger small"></span>
+                    <div class="form-text mt-2">
+                        For reports use a <b>read-only</b> login (db_datareader). For monitoring give the login <code>VIEW SERVER STATE</code> (Azure SQL Database: <code>VIEW DATABASE PERFORMANCE STATE</code>),
+                        see <code>sql/create-monitoring-login.sql</code>. The details are encrypted and stored in the scheduler database.
+                    </div>
+                </div>
+                <div class="form-check mb-4">
+                    <input asp-for="Input.IsActive" class="form-check-input" />
+                    <label asp-for="Input.IsActive" class="form-check-label">Active (reports can run against it)</label>
+                </div>
+
+                <div class="border rounded-3 p-3 mb-4">
+                    <div class="fw-semibold mb-2">📈 Monitoring &amp; DBA tools</div>
+                    <div class="form-check mb-2">
+                        <input asp-for="Input.MonitorEnabled" class="form-check-input" />
+                        <label asp-for="Input.MonitorEnabled" class="form-check-label">Monitor this server (show it on the Monitoring tiles and poll its health)</label>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-6">
+                            <label class="form-label small mb-1">Group</label>
+                            <input asp-for="Input.MonitorGroup" class="form-control form-control-sm" list="va-groups" placeholder="Production" maxlength="50" />
+                            <datalist id="va-groups"><option>Production</option><option>Staging</option><option>Development</option><option>Test</option></datalist>
+                            <div class="form-text">Servers in the group <b>Production</b> appear on the "Production servers" tile.</div>
+                        </div>
+                    </div>
+                    <div class="form-check">
+                        <input asp-for="Input.AllowChanges" class="form-check-input" />
+                        <label asp-for="Input.AllowChanges" class="form-check-label">Allow changes from the DBA tools</label>
+                    </div>
+                    <div class="form-text">
+                        Off (recommended): the query console is read-only and AI fixes can only be copied. On: the console can run changes (behind a second confirmation),
+                        sessions can be killed, and AI recommendations can be applied with one click. Every change is written to the audit log.
+                        Monitoring itself only runs read-only DMV queries; give it a login with <code>VIEW SERVER STATE</code> (Azure SQL Database: <code>VIEW DATABASE PERFORMANCE STATE</code>).
+                    </div>
+                </div>
+
+                @if (Model.TestResult is not null)
+                {
+                    <div class="alert @(Model.TestOk ? "alert-success" : "alert-danger") py-2">@Model.TestResult</div>
+                }
+
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">Save</button>
+                    <button type="submit" class="btn btn-outline-secondary" asp-page-handler="Test" formnovalidate>Test connection</button>
+                    <a class="btn btn-link" asp-page="Index">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(function () {
+  var auth = document.getElementById('cf-auth'); if (!auth) return;
+  function paint() {
+    var v = auth.value;
+    var user = v === 'Sql' || v === 'EntraPassword' || v === 'EntraManagedIdentity';
+    var pass = v === 'Sql' || v === 'EntraPassword';
+    document.getElementById('cf-user-col').classList.toggle('d-none', !user);
+    document.getElementById('cf-pass-col').classList.toggle('d-none', !pass);
+    document.getElementById('cf-creds').classList.toggle('d-none', !user);
+    document.getElementById('cf-user-label').textContent = v === 'EntraManagedIdentity' ? 'Client ID of the managed identity (optional)' : 'User name';
+  }
+  auth.addEventListener('change', paint); paint();
+})();
+</script>
+}

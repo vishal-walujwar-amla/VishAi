@@ -1,0 +1,13 @@
+@page
+@{ ViewData["Title"] = "Monitoring audit"; }
+
+<div data-mon-page="audit">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a></div>
+        <h3 class="mb-0">Audit log</h3>
+        <div class="text-muted small">Every console run, session kill and AI analysis / apply, newest first (last 300). Refused statements are recorded too.</div>
+    </div>
+    <div class="card"><div id="audit-body"><div class="p-3 text-muted">Loading…</div></div></div>
+</div>
+
+@section Scripts { <script src="~/js/monitor.js" asp-append-version="true"></script> }

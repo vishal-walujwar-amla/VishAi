@@ -1,0 +1,13 @@
+@page
+@{
+    ViewData["Title"] = "Access denied";
+    ViewContext.HttpContext.Response.StatusCode = 403;
+}
+<div class="card p-4 mx-auto mt-4" style="max-width:560px" role="alert">
+    <h2 class="h4 mb-2">🔒 You do not have access to this page</h2>
+    <p class="text-muted mb-3">Your role does not include this page or action, so it was not opened and nothing was changed. If you need it, ask an administrator to adjust your role.</p>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-primary" href="/Dashboard">Go to the dashboard</a>
+        <a class="btn btn-outline-secondary" href="/Account">My account</a>
+    </div>
+</div>

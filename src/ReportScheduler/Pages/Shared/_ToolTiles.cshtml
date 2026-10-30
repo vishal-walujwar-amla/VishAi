@@ -1,0 +1,20 @@
+@model IEnumerable<IGrouping<string, ReportScheduler.Pages.Tile>>
+@{ var compact = ViewData["compact"] is true; var layoutKey = ViewData["layoutKey"] as string; }
+@foreach (var g in Model)
+{
+    <section class="va-tile-section @(compact ? "va-tile-section-compact" : "")">
+        <div class="va-tile-head"><h5>@g.Key</h5>@if (!compact){<span class="text-muted small">@NavCatalog.GroupBlurb.GetValueOrDefault(g.Key)</span>}</div>
+        <div class="va-tiles" data-layout-key="@(compact ? null : layoutKey)">
+            @foreach (var t in g)
+            {
+                <a class="va-tile" data-tile-id="@t.Title" href="@t.Url" target="@(t.External ? "_blank" : null)" rel="@(t.External ? "noopener" : null)">
+                    <span class="va-tile-ico" aria-hidden="true">@t.Icon</span>
+                    <span class="va-tile-body">
+                        <span class="va-tile-title">@t.Title@if (t.Tag is not null){<span class="va-tile-tag">@t.Tag</span>}@if (t.External){<span class="va-tile-ext" title="Opens in a new tab">↗</span>}</span>
+                        @if (!compact){<span class="va-tile-desc va-hide-s">@t.Description</span>}
+                    </span>
+                </a>
+            }
+        </div>
+    </section>
+}

@@ -1,0 +1,33 @@
+@page
+@{ ViewData["Title"] = "Performance Advisor"; }
+
+<div data-mon-page="advisor">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Insights/Index">← Insights</a></div>
+        <h3 class="mb-0">📈 Performance Advisor</h3>
+        <div class="text-muted small">Reviews indexes, statistics, heavy queries, waits, storage IO, Query Store and settings of one database. Scores it, ranks the fixes and gives you scripts to review. The advisor never changes anything itself. For a deeper, AI-written analysis use <a asp-page="/Monitor/Tuning">AI tuning</a>.</div>
+    </div>
+
+    <div id="r-msg"></div>
+
+    <div class="card p-3 mb-3">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4"><label class="form-label small mb-1">Server</label><select id="ins-target" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><label class="form-label small mb-1">Database</label><select id="ins-db" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4 d-flex align-items-end gap-2"><button class="btn btn-primary no-busy" id="r-run" type="button">▶ Run review</button><span class="small text-muted">Light read-only DMV queries.</span></div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-9"><div id="r-out"><div class="text-muted small p-2">Run a review, or pick an earlier one from the history.</div></div></div>
+        <div class="col-lg-3">
+            <div class="card p-3 mb-3"><div class="fw-semibold mb-2">Score trend</div><div id="r-trend"></div></div>
+            <div class="card p-3"><div class="fw-semibold mb-2">History</div><div id="r-history"></div></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/insights.js" asp-append-version="true"></script>
+}

@@ -1,0 +1,129 @@
+@page
+@model ReportScheduler.Pages.Backups.RunNowModel
+@{ ViewData["Title"] = "One-time backup"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h3 class="mb-0">One-time backup</h3>
+        <div class="text-muted small">Back up a database once, right now or at a time you choose. No recurring schedule is created.</div>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" asp-page="Index">← Back to backups</a>
+</div>
+
+@if (!Model.DatabaseOptions.Any())
+{
+    <div class="alert alert-warning">No connections registered yet. <a asp-page="/Databases/Edit">Add an Azure SQL connection</a> first.</div>
+}
+@if (!Model.StorageOptions.Any())
+{
+    <div class="alert alert-warning">No backup storage account yet. <a asp-page="Settings" asp-route-add="true">Add one</a> first.</div>
+}
+
+<form method="post" data-backup-form>
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger py-2" style="display:@(ViewData.ModelState.ErrorCount > 0 ? "block" : "none")"></div>
+    <div class="row g-3">
+        <div class="col-xl-7">
+            <div class="card p-4 h-100">
+                <h5 class="mb-3">1 · What to back up</h5>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label">Server connection</label>
+                        <select asp-for="Input.TargetDatabaseId" asp-items="Model.DatabaseOptions" class="form-select" data-target><option value="">— choose —</option></select>
+                        <span asp-validation-for="Input.TargetDatabaseId" class="text-danger small"></span>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">Database to back up</label>
+                        <input asp-for="Input.DatabaseName" class="form-control" list="db-options" autocomplete="off" placeholder="loading…" data-db />
+                        <datalist id="db-options"></datalist>
+                        <span asp-validation-for="Input.DatabaseName" class="text-danger small"></span>
+                    </div>
+                    <div class="col-12"><div class="form-text mt-0" data-db-hint>Choose a connection to list its databases.</div></div>
+                </div>
+
+                <label class="form-label mt-3">Backup type</label>
+                <select asp-for="Input.Mode" class="form-select" id="mode" data-mode>
+                    <option value="@BackupModes.BacpacDirect">Azure SQL Database → .bacpac, direct (no Azure tenant needed)</option>
+                    <option value="@BackupModes.Bacpac">Azure SQL Database → .bacpac via Azure export API</option>
+                    <option value="@BackupModes.BakViaStaging">Azure SQL Database → real .bak via a staging SQL Server</option>
+                    <option value="@BackupModes.CopyOnlyBak">Managed Instance / SQL Server → .bak (COPY_ONLY)</option>
+                </select>
+                <span asp-validation-for="Input.Mode" class="text-danger small"></span>
+                <div class="form-text">Azure SQL Database can only export a <b>.bacpac</b>. A real <b>.bak</b> needs Managed Instance / SQL Server, or the <b>staging SQL Server</b> option (slowest; set up under Storage &amp; access).</div>
+
+                <div class="border rounded p-3 mt-3 small" data-estimate style="background: var(--bs-tertiary-bg)">Choose a connection and database to see an estimate.</div>
+
+                <h6 class="mt-4 mb-2">Where to store it</h6>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label">Storage account</label>
+                        <select asp-for="Input.StorageAccountId" asp-items="Model.StorageOptions" class="form-select"><option value="">First storage account (default)</option></select>
+                        <span asp-validation-for="Input.StorageAccountId" class="text-danger small"></span>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Folder <span class="text-muted">(optional)</span></label>
+                        <input asp-for="Input.BlobFolder" class="form-control" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label">Timeout (min)</label>
+                        <input asp-for="Input.TimeoutMinutes" class="form-control" />
+                        <span asp-validation-for="Input.TimeoutMinutes" class="text-danger small"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-5">
+            <div class="card p-4 mb-3">
+                <h5 class="mb-3">2 · When</h5>
+                <div class="form-check"><input class="form-check-input" type="radio" asp-for="Input.When" value="now" id="when-now" /><label class="form-check-label" for="when-now">Start now</label></div>
+                <div class="form-check"><input class="form-check-input" type="radio" asp-for="Input.When" value="later" id="when-later" /><label class="form-check-label" for="when-later">Start later, once, at…</label></div>
+                <div id="later" class="mt-2 d-none">
+                    <input asp-for="Input.RunAt" type="datetime-local" class="form-control" />
+                    <span asp-validation-for="Input.RunAt" class="text-danger small"></span>
+                    <label class="form-label mt-2">Time zone</label>
+                    <select asp-for="Input.TimeZoneId" asp-items="Model.TimeZoneOptions" class="form-select"></select>
+                    <span asp-validation-for="Input.TimeZoneId" class="text-danger small"></span>
+                </div>
+            </div>
+
+            <div class="card p-4">
+                <h5 class="mb-3">3 · Who gets the download link</h5>
+                <label class="form-label">Send to <span class="text-danger">*</span></label>
+                <textarea asp-for="Input.Recipients" class="form-control" rows="2" placeholder="dba@company.com; ops@company.com"></textarea>
+                <span asp-validation-for="Input.Recipients" class="text-danger small"></span>
+                <div class="form-text">When the backup (.bacpac or .bak) finishes, these people get an email with a secure download link to that file.</div>
+                <label class="form-label mt-2">Cc <span class="text-muted">(optional)</span></label>
+                <input asp-for="Input.Cc" class="form-control" />
+                <span asp-validation-for="Input.Cc" class="text-danger small"></span>
+                <label class="form-label mt-2">Subject</label>
+                <input asp-for="Input.Subject" class="form-control" />
+                <div class="form-text">Tokens: <code>{Database}</code> <code>{Date}</code> <code>{DateTime}</code></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="d-flex gap-2 mt-4 align-items-center">
+        <button type="submit" class="btn btn-primary px-4" id="go">⚡ Start backup</button>
+        <a class="btn btn-link" asp-page="Index">Cancel</a>
+    </div>
+</form>
+
+@section Scripts {
+<script src="~/js/backup-form.js" asp-append-version="true"></script>
+<script>
+(function () {
+  var later = document.getElementById('later'), go = document.getElementById('go');
+  var radios = document.querySelectorAll('input[name="Input.When"]');
+  function sync() {
+    var l = document.getElementById('when-later').checked;
+    later.classList.toggle('d-none', !l);
+    go.textContent = l ? '🕒 Schedule backup' : '⚡ Start backup';
+  }
+  radios.forEach(function (r) { r.addEventListener('change', sync); }); sync();
+})();
+</script>
+}
+
+
+
+

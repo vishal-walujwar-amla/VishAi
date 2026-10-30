@@ -1,0 +1,77 @@
+@page
+@model ReportScheduler.Pages.Admin.RolesModel
+@using ReportScheduler.Services.Users
+@{ ViewData["Title"] = "Roles & permissions"; }
+
+@functions {
+    void Boxes(HashSet<string> on, string idp)
+    {
+        foreach (var grp in Permissions.All.GroupBy(p => p.Group))
+        {
+            <div class="col-md-6">
+                <div class="small fw-semibold text-uppercase text-muted mb-1">@grp.Key</div>
+                @foreach (var p in grp)
+                {
+                    <div class="form-check mb-1">
+                        <input class="form-check-input" type="checkbox" name="permissions" value="@p.Key" id="@(idp + p.Key)" checked="@on.Contains(p.Key)" />
+                        <label class="form-check-label" for="@(idp + p.Key)"><b>@p.Label</b><span class="d-block small text-muted">@p.Description</span></label>
+                    </div>
+                }
+            </div>
+        }
+    }
+}
+
+<div class="mb-3">
+    <div class="small"><a asp-page="/Admin/Users">← Users &amp; roles</a></div>
+    <h3 class="mb-0">🔐 Roles &amp; permissions</h3>
+    <div class="text-muted small">A custom role is read-only by default and limited to the areas you tick. Add the specific actions the person needs. Administration (users, roles, Hangfire) can never be granted: only administrators have it.</div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">Administrator <span class="badge text-bg-primary">built in</span></div><div class="small text-muted">Everything, including users, roles and settings.</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">DBA Operator <span class="badge text-bg-info">built in</span></div><div class="small text-muted">Read-only plus the DBA incident desk.</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">Viewer <span class="badge text-bg-secondary">built in</span></div><div class="small text-muted">Read-only dashboards, health, alerts and scores.</div></div></div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header bg-transparent fw-semibold">Custom roles (@Model.Roles.Count)</div>
+    @if (!Model.Roles.Any())
+    {
+        <div class="p-3 text-muted">No custom roles yet. Create one below, for example <i>Report author</i>, <i>Backup operator</i> or <i>Support analyst</i>.</div>
+    }
+    @foreach (var r in Model.Roles)
+    {
+        var on = Permissions.Split(r.Permissions).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        <div class="border-top p-3">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="fw-semibold">@r.Name</div>
+                <span class="badge text-bg-light border">@(Model.Members.GetValueOrDefault(r.Name)) account(s)</span>
+                <span class="small text-muted">@r.Description</span>
+                <button class="btn btn-sm btn-outline-secondary ms-auto no-busy" type="button" data-bs-toggle="collapse" data-bs-target="#r@(r.Id)">Edit permissions</button>
+            </div>
+            <div class="small text-muted mt-1">@string.Join(" · ", Permissions.All.Where(p => on.Contains(p.Key)).Select(p => p.Label))</div>
+            <div class="collapse mt-3" id="r@(r.Id)">
+                <form method="post" asp-page-handler="Save" class="row g-3">
+                    <input type="hidden" name="id" value="@r.Id" />
+                    <div class="col-12"><label class="form-label small mb-1">Description</label><input name="description" class="form-control form-control-sm" value="@r.Description" maxlength="300" /></div>
+                    @{ Boxes(on, "e" + r.Id + "-"); }
+                    <div class="col-12 d-flex gap-2"><button class="btn btn-primary btn-sm">Save role</button></div>
+                </form>
+                <form method="post" asp-page-handler="Delete" class="mt-2" onsubmit="return confirm('Delete the role @r.Name?');">
+                    <input type="hidden" name="id" value="@r.Id" /><button class="btn btn-sm btn-outline-danger">Delete role</button>
+                </form>
+            </div>
+        </div>
+    }
+</div>
+
+<div class="card p-3">
+    <div class="fw-semibold mb-2">Create a role</div>
+    <form method="post" asp-page-handler="Save" class="row g-3">
+        <div class="col-md-4"><label class="form-label small mb-1">Role name</label><input name="name" class="form-control form-control-sm" maxlength="40" required placeholder="e.g. Report author" /></div>
+        <div class="col-md-8"><label class="form-label small mb-1">Description</label><input name="description" class="form-control form-control-sm" maxlength="300" placeholder="Who is this for?" /></div>
+        @{ Boxes(new HashSet<string> { "view.reports" }, "n-"); }
+        <div class="col-12"><button class="btn btn-primary btn-sm">Create role</button></div>
+    </form>
+</div>

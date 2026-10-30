@@ -1,0 +1,98 @@
+@page
+@model ReportScheduler.Pages.Admin.UsersModel
+@using ReportScheduler.Services.Users
+@{ ViewData["Title"] = "Users & roles"; }
+
+<div class="mb-3">
+    <div class="small"><a asp-page="/Dashboard">← Dashboard</a></div>
+    <h3 class="mb-0">👥 Users &amp; roles</h3>
+    <div class="text-muted small">Accounts are stored in the application database. Passwords are kept only as salted hashes.</div>
+</div>
+
+<div class="mb-2"><a class="btn btn-sm btn-outline-primary" asp-page="/Admin/Roles">🔐 Manage custom roles &amp; permissions</a></div>
+<div class="row g-3 mb-3">
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">Administrator</div><div class="small text-muted">Full access: servers, reports, backups, query console, Agent jobs, DBA actions, users and settings.</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">DBA Operator</div><div class="small text-muted">Read-only like a Viewer, plus the DBA incident desk: acknowledge, comment and suppress incidents, maintenance windows, retry notifications, run collectors. Cannot change policies, channels, routing, servers or users.</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">Viewer (read-only)</div><div class="small text-muted">Dashboards, server and database health, alerts, quality and advisor scores, report history. Cannot change anything, run queries, or open the console, audit log, job dashboard or administration.</div></div></div>
+</div>
+
+@if (!Model.Users.Any(u => u.IsActive && u.Role == Roles.Admin))
+{
+    <div class="alert alert-danger small">There is no active administrator account. On the server run <code>dotnet ReportScheduler.dll admin provision --user admin</code> (see <code>sql/admin/README.md</code>).</div>
+}
+else if (Model.Users.Count(u => u.IsActive && u.Role == Roles.Admin) == 1)
+{
+    <div class="alert alert-warning small">There is only one active administrator. It cannot be disabled, demoted or deleted until another administrator exists.</div>
+}
+
+<div class="card mb-4">
+    <div class="card-header bg-transparent fw-semibold">Accounts (@Model.Users.Count)</div>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>User</th><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in (UTC)</th><th></th></tr></thead>
+            <tbody>
+            @if (!Model.Users.Any())
+            {
+                <tr><td colspan="6" class="text-muted p-3">No personal accounts yet. Add one below.</td></tr>
+            }
+            @foreach (var u in Model.Users)
+            {
+                var locked = u.LockedUntilUtc is { } l && l > DateTime.UtcNow;
+                <tr>
+                    <td class="fw-semibold">@u.UserName</td>
+                    <td>@u.DisplayName<div class="small text-muted">@u.Email</div></td>
+                    <td><span class="badge @(u.Role == Roles.Admin ? "text-bg-primary" : u.Role == Roles.Operator ? "text-bg-info" : u.Role == Roles.Viewer ? "text-bg-secondary" : "text-bg-warning")">@u.Role</span></td>
+                    <td>@if (!u.IsActive){<span class="badge text-bg-danger">disabled</span>}else if (locked){<span class="badge text-bg-warning">locked</span>}else{<span class="badge text-bg-success">active</span>}</td>
+                    <td class="small">@(u.LastLoginUtc?.ToString("dd MMM yyyy HH:mm") ?? "never")</td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-secondary no-busy" type="button" data-bs-toggle="collapse" data-bs-target="#u@(u.Id)">Manage</button></td>
+                </tr>
+                <tr class="collapse" id="u@(u.Id)">
+                    <td colspan="6" class="bg-body-tertiary">
+                        <div class="row g-3 p-2">
+                            <div class="col-lg-7">
+                                <form method="post" asp-page-handler="Update" class="row g-2">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <div class="col-md-6"><label class="form-label small mb-1">Display name</label><input name="displayName" class="form-control form-control-sm" value="@u.DisplayName" maxlength="150" /></div>
+                                    <div class="col-md-6"><label class="form-label small mb-1">E-mail</label><input name="email" class="form-control form-control-sm" value="@u.Email" maxlength="200" /></div>
+                                    <div class="col-md-4"><label class="form-label small mb-1">Role</label>
+                                        <select name="role" class="form-select form-select-sm"><option selected="@(u.Role == Roles.Admin)" value="Admin">Administrator</option><option selected="@(u.Role == Roles.Operator)" value="Operator">DBA Operator</option><option selected="@(u.Role == Roles.Viewer)" value="Viewer">Viewer (read-only)</option>@foreach (var cr in Model.CustomRoles){<option selected="@(u.Role == cr)" value="@cr">@cr (custom)</option>}</select></div>
+                                    <div class="col-md-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="isActive" value="true" id="act@(u.Id)" checked="@u.IsActive" /><input type="hidden" name="isActive" value="false" /><label class="form-check-label small" for="act@(u.Id)">Account is active</label></div></div>
+                                    <div class="col-md-4 d-flex align-items-end"><button class="btn btn-sm btn-primary">Save changes</button></div>
+                                </form>
+                            </div>
+                            <div class="col-lg-5">
+                                <form method="post" asp-page-handler="Reset" class="d-flex gap-2 align-items-end mb-2">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <div class="flex-grow-1"><label class="form-label small mb-1">Reset password</label><input name="newPassword" type="password" class="form-control form-control-sm" autocomplete="new-password" placeholder="Or set a password now (10+ characters)" /></div>
+                                    <button class="btn btn-sm btn-outline-warning">Reset</button>
+                                </form>
+                                <form method="post" asp-page-handler="SendLink" class="mb-2">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <button class="btn btn-sm btn-outline-primary" name="kind" value="reset" disabled="@string.IsNullOrEmpty(u.Email)" title="@(string.IsNullOrEmpty(u.Email) ? "Add an e-mail address first" : "E-mail a single-use link (valid 1 hour)")">✉ E-mail a password reset link</button>
+                                    <button class="btn btn-sm btn-outline-secondary" name="kind" value="invite" disabled="@string.IsNullOrEmpty(u.Email)" title="Send the welcome e-mail again (valid 3 days)">Resend invitation</button>
+                                </form>
+                                <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Delete the account @u.UserName? This cannot be undone.');">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <button class="btn btn-sm btn-outline-danger">Delete account</button>
+                                </form>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card p-3">
+    <div class="fw-semibold mb-2">Add an account</div>
+    <form method="post" asp-page-handler="Create" class="row g-2">
+        <div class="col-md-3"><label class="form-label small mb-1">User name</label><input name="userName" class="form-control form-control-sm" maxlength="50" autocomplete="off" required /></div>
+        <div class="col-md-3"><label class="form-label small mb-1">Display name</label><input name="displayName" class="form-control form-control-sm" maxlength="150" /></div>
+        <div class="col-md-3"><label class="form-label small mb-1">E-mail</label><input name="email" class="form-control form-control-sm" maxlength="200" /></div>
+        <div class="col-md-3"><label class="form-label small mb-1">Role</label><select name="role" class="form-select form-select-sm"><option value="Viewer">Viewer (read-only)</option><option value="Operator">DBA Operator</option><option value="Admin">Administrator</option>@foreach (var cr in Model.CustomRoles){<option value="@cr">@cr (custom)</option>}</select></div>
+        <div class="col-md-4"><label class="form-label small mb-1">Initial password (optional)</label><input name="password" type="password" class="form-control form-control-sm" autocomplete="new-password" placeholder="Leave empty to e-mail an invitation link" /><div class="form-text">Empty = the person gets an e-mail to choose their own password (e-mail address required).</div></div>
+        <div class="col-md-8 d-flex align-items-end"><button class="btn btn-primary btn-sm">Create account &amp; send invitation</button><span class="small text-muted ms-3">After five wrong passwords an account is locked for ten minutes.</span></div>
+    </form>
+</div>

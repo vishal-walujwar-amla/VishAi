@@ -1,0 +1,44 @@
+@page
+@model ReportScheduler.Pages.AccountModel
+@{ ViewData["Title"] = "My account"; }
+
+<div class="mb-3">
+    <h3 class="mb-0">🙋 My account</h3>
+    <div class="text-muted small">Signed in as <b>@(User.FindFirst("display")?.Value ?? User.Identity?.Name)</b> (@User.Identity?.Name) · @Model.Role</div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5" id="password">
+        <div class="card p-3">
+            <div class="fw-semibold mb-2">Change password</div>
+                <form method="post" data-once>
+                    <div class="mb-2"><label class="form-label small mb-1">Current password</label><input name="current" type="password" class="form-control" autocomplete="current-password" required /></div>
+                    <div class="mb-2"><label class="form-label small mb-1">New password</label><input name="newPassword" type="password" class="form-control" autocomplete="new-password" required /><div class="form-text">At least 10 characters with a letter and a digit.</div></div>
+                    <div class="mb-3"><label class="form-label small mb-1">Repeat new password</label><input name="confirm" type="password" class="form-control" autocomplete="new-password" required /></div>
+                    <button class="btn btn-primary">Change password</button>
+                    <div class="form-text">Changing your password signs out your other sessions.</div>
+                </form>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card p-3">
+            <div class="fw-semibold mb-1">Your role</div>
+            @if (User.IsInRole("Admin")) { <div class="small text-muted">Administrators have full access, including Agent jobs, DBA actions, the query console, users and settings.</div> }
+            else if (User.FindFirst("kind")?.Value == "custom") { <div class="small text-muted">Your role gives you the areas and actions an administrator ticked for it. Tiles you cannot use are hidden. Ask an administrator if you need more.</div> }
+            else { <div class="small text-muted">Viewers are read-only: dashboards, health, alerts and scores. Ask an administrator if you need to change something.</div> }
+            <div class="fw-semibold mt-3 mb-1">Your layout</div>
+            <div class="small text-muted">Tile order and size are saved per user. Use <b>Customize layout</b> on any tile page; <button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="reset-all-layouts">reset all my layouts</button>.</div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+document.getElementById('reset-all-layouts').addEventListener('click', async function () {
+  if (!confirm('Reset every tile layout to the default?')) return;
+  var keys = ['home', 'dashboard', 'command-cards', 'command-servers', 'insights', 'monitor-hub', 'databases'];
+  for (var i = 0; i < keys.length; i++) { try { localStorage.removeItem('va-layout-' + keys[i]); await fetch('/api/prefs/layout-' + keys[i], { method: 'DELETE', headers: { 'X-VishAi-Request': '1' }, credentials: 'same-origin' }); } catch (e) {} }
+  this.textContent = 'done ✔';
+});
+</script>
+}

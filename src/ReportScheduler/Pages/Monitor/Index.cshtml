@@ -1,0 +1,43 @@
+@page
+@{ ViewData["Title"] = "DBA command center"; }
+
+<div data-mon-page="command">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h3 class="mb-0">DBA command center</h3>
+            <div class="text-muted small">Every production server on one page: live health, graphs and alerts. Click a tile for the full server dashboard and the DBA toolbox. <span id="cc-updated"></span></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-secondary no-busy" id="btn-refresh" type="button">↻ Refresh now</button>
+            <a class="btn btn-outline-primary" asp-page="/Monitor/Databases">🗄 Databases</a>
+            @if (User.IsInRole("Admin")) { <a class="btn btn-outline-primary" asp-page="/Monitor/Agents">🗓 Agent jobs</a> }
+            @if (User.IsInRole("Admin")) { <a class="btn btn-primary" asp-page="/Databases/Edit">+ Add server</a> }
+            <a class="btn btn-outline-primary" asp-page="/Monitor/Alerts">🔔 Alerts</a>
+            <a class="btn btn-outline-secondary" asp-page="/Monitor/Settings">Settings</a>
+        </div>
+    </div>
+
+    <div id="cc-disabled" class="alert alert-warning d-none">Monitoring is switched off (<code>Monitor:Enabled = false</code>), so nothing is being polled.</div>
+
+    <div data-layout-host="command-cards"></div>
+    <div id="cc-top"></div>
+
+    @await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).Where(g => g.Key == NavCatalog.Monitor || g.Key == NavCatalog.Intelligence), new ViewDataDictionary(ViewData) { { "compact", true } })
+
+    <div id="cc-filters"></div>
+    <div data-layout-host="command-servers"></div>
+    <div id="cc-tiles"><div class="text-muted p-3">Loading…</div></div>
+
+    <div class="text-muted small mt-3">
+        Polls every few seconds with light read-only DMV queries. Add a server with a group name (for example <b>Production</b>) and it gets its own tile and joins that group's page.
+        Give each monitoring login <code>VIEW SERVER STATE</code> (Azure SQL Database: <code>VIEW DATABASE PERFORMANCE STATE</code>); <code>sql/create-monitoring-login.sql</code> has the exact grants.
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/alert-fix.js" asp-append-version="true"></script>
+    <script src="~/js/command.js" asp-append-version="true"></script>
+    <script src="~/js/dbload.js" asp-append-version="true"></script>
+}

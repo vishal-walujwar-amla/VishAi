@@ -1,0 +1,116 @@
+@page
+@model ReportScheduler.Pages.ConfigureModel
+@{ ViewData["Title"] = "Configure"; }
+
+<h3 class="mb-3">Scheduler configuration</h3>
+<div class="row">
+    <div class="col-xl-8">
+        <div class="card p-4">
+            <h5>Email delivery</h5>
+            <p class="text-muted">One shared sender is used by every report. Settings are saved in the scheduler database and secrets are encrypted, so you only enter them once.</p>
+            <p class="form-text">Scheduler database: <code>@Model.SchedulerDatabaseLocation</code>. All app instances must use the same scheduler database.</p>
+
+            <form method="post">
+                <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+                <div class="row g-3">
+                    <div class="col-12">
+                        <label asp-for="Input.Provider" class="form-label">Delivery method</label>
+                        <select asp-for="Input.Provider" class="form-select" id="provider">
+                            <option value="Smtp">SMTP server (Office 365, SendGrid SMTP, any relay)</option>
+                            <option value="SendGridApi">SendGrid API key (HTTPS Web API)</option>
+                        </select>
+                        <span asp-validation-for="Input.Provider" class="text-danger small"></span>
+                    </div>
+
+                    <div class="col-12 smtp-only"><div class="row g-3">
+                        <div class="col-md-8">
+                            <label asp-for="Input.Host" class="form-label">SMTP host</label>
+                            <input asp-for="Input.Host" class="form-control" placeholder="smtp.office365.com" />
+                            <span asp-validation-for="Input.Host" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-4">
+                            <label asp-for="Input.Port" class="form-label">Port</label>
+                            <input asp-for="Input.Port" class="form-control" />
+                            <span asp-validation-for="Input.Port" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-6">
+                            <label asp-for="Input.Security" class="form-label">Transport security</label>
+                            <select asp-for="Input.Security" class="form-select">
+                                <option value="StartTls">STARTTLS</option>
+                                <option value="SslOnConnect">SSL on connect</option>
+                                <option value="Auto">Automatic</option>
+                                <option value="None">None (not recommended)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label asp-for="Input.Username" class="form-label">SMTP username</label>
+                            <input asp-for="Input.Username" class="form-control" autocomplete="off" />
+                            <span asp-validation-for="Input.Username" class="text-danger small"></span>
+                        </div>
+                    </div></div>
+
+                    <div class="col-12">
+                        <label asp-for="Input.Password" class="form-label"><span class="smtp-only">SMTP password</span><span class="api-only">SendGrid API key</span></label>
+                        <input asp-for="Input.Password" class="form-control" type="password" autocomplete="new-password"
+                               placeholder="@(Model.PasswordConfigured ? "Saved. Leave blank to keep the current secret" : "Enter the password or API key")" />
+                        <span asp-validation-for="Input.Password" class="text-danger small"></span>
+                        @if (Model.PasswordConfigured)
+                        {
+                            <div class="form-text">A secret is saved. It is never shown again; leave blank to keep it.</div>
+                        }
+                        <div class="form-text smtp-only">SendGrid over SMTP: host <code>smtp.sendgrid.net</code>, port <code>587</code>, STARTTLS, username <code>apikey</code>, password = your API key.</div>
+                        <div class="form-text api-only">The API key needs the <em>Mail Send</em> permission. The From address must be a verified sender or domain in SendGrid.</div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label asp-for="Input.FromAddress" class="form-label">From email address</label>
+                        <input asp-for="Input.FromAddress" class="form-control" />
+                        <span asp-validation-for="Input.FromAddress" class="text-danger small"></span>
+                    </div>
+                    <div class="col-md-6">
+                        <label asp-for="Input.FromName" class="form-label">From display name</label>
+                        <input asp-for="Input.FromName" class="form-control" />
+                        <span asp-validation-for="Input.FromName" class="text-danger small"></span>
+                    </div>
+                    <div class="col-12">
+                        <label asp-for="Input.FailureNotificationEmail" class="form-label">Failure alert email (optional)</label>
+                        <input asp-for="Input.FailureNotificationEmail" class="form-control" placeholder="dba@company.com" />
+                        <span asp-validation-for="Input.FailureNotificationEmail" class="text-danger small"></span>
+                        <div class="form-text">Receives an email whenever a scheduled report fails.</div>
+                    </div>
+                    <div class="col-12">
+                        <label asp-for="Input.TestRecipient" class="form-label">Test recipient</label>
+                        <input asp-for="Input.TestRecipient" class="form-control" placeholder="you@company.com" />
+                        <span asp-validation-for="Input.TestRecipient" class="text-danger small"></span>
+                        <div class="form-text">Used only by <em>Send test email</em>; the test uses the values currently in this form.</div>
+                    </div>
+                </div>
+
+                @if (Model.TestResult is not null)
+                {
+                    <div class="alert @(Model.TestOk ? "alert-success" : "alert-danger") mt-3 mb-0" style="white-space:pre-wrap">@Model.TestResult</div>
+                }
+
+                <div class="d-flex gap-2 mt-4">
+                    <button type="submit" class="btn btn-primary">Save configuration</button>
+                    <button type="submit" asp-page-handler="Test" formnovalidate class="btn btn-outline-secondary">Send test email</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+    (function () {
+        var sel = document.getElementById('provider');
+        function apply() {
+            var api = sel.value === 'SendGridApi';
+            document.querySelectorAll('.smtp-only').forEach(function (e) { e.hidden = api; });
+            document.querySelectorAll('.api-only').forEach(function (e) { e.hidden = !api; });
+        }
+        sel.addEventListener('change', apply);
+        apply();
+    })();
+</script>
+}

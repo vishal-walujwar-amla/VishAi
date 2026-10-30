@@ -1,0 +1,90 @@
+@page
+@{ ViewData["Title"] = "Change audit"; }
+
+<div data-mon-page="changes">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a></div>
+        <h3 class="mb-0">Change &amp; delete audit</h3>
+        <div class="text-muted small">Who deleted or changed what in a database during a time range. Reads the transaction log (SQL Server), SQL Audit files, Query Store, schema history and Znode Created/Modified columns.</div>
+    </div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-data" type="button" id="tab-data-btn">Data changes &amp; deletes</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-sec" type="button" id="tab-sec-btn">🛡️ Security investigation</button></li>
+    </ul>
+    <div class="tab-content">
+    <div class="tab-pane fade show active" id="tab-data">
+    <div class="card p-3 mb-3">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4"><label class="form-label small mb-1">Server</label><select id="a-target" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><label class="form-label small mb-1">Database</label><select id="a-db" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><button class="btn btn-sm btn-outline-secondary no-busy" id="a-probe-btn" type="button">Check what is available</button></div>
+        </div>
+        <div id="a-probe" class="mt-2"></div>
+
+        <hr class="my-3">
+
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3"><label class="form-label small mb-1">From <span class="text-muted">(server time)</span></label><input id="a-from" type="datetime-local" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-1">To <span class="text-muted">(server time)</span></label><input id="a-to" type="datetime-local" class="form-control form-control-sm"></div>
+            <div class="col-md-6 d-flex flex-wrap gap-1 align-items-center">
+                <span class="small text-muted me-1">Quick:</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-range="1">last hour</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-range="24">last 24 h</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-range="today">today</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-range="168">last 7 days</button>
+            </div>
+        </div>
+
+        <div class="row g-2 mt-1">
+            <div class="col-md-4">
+                <label class="form-label small mb-1">Table filter <span class="text-muted">(SQL LIKE)</span></label>
+                <div class="input-group input-group-sm">
+                    <input id="a-table" class="form-control" placeholder="all tables, or e.g. dbo.Znode% / ZnodeOrder%" maxlength="300">
+                    <button class="btn btn-outline-secondary no-busy" type="button" id="a-znode" title="Only tables whose name starts with Znode">Znode tables</button>
+                </div>
+            </div>
+            <div class="col-md-4"><label class="form-label small mb-1">User filter <span class="text-muted">(SQL LIKE)</span></label><input id="a-user" class="form-control form-control-sm" placeholder="everyone, or e.g. app_user% / DOMAIN\jane" maxlength="256"></div>
+            <div class="col-md-4 d-flex flex-column justify-content-end">
+                <div class="d-flex flex-wrap gap-3 small">
+                    <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-del" checked disabled><label class="form-check-label" for="a-del">Deletes</label></span>
+                    <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-upd" checked><label class="form-check-label" for="a-upd">Updates</label></span>
+                    <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-ins"><label class="form-check-label" for="a-ins">Inserts</label></span>
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap gap-3 small mt-2">
+            <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-values" checked><label class="form-check-label" for="a-values">Show the values of deleted rows</label></span>
+            <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-schema" checked><label class="form-check-label" for="a-schema">Schema changes</label></span>
+            <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-stmts" checked><label class="form-check-label" for="a-stmts">Statements (Query Store)</label></span>
+            <span class="form-check mb-0"><input class="form-check-input" type="checkbox" id="a-rows"><label class="form-check-label" for="a-rows">Znode row activity (CreatedBy / ModifiedBy)</label></span>
+        </div>
+
+        <details class="mt-2">
+            <summary class="small">Audit file location (Azure SQL Auditing or SQL Server Audit) <span class="text-muted">- the way to learn WHO on Azure SQL</span></summary>
+            <input id="a-file" class="form-control form-control-sm mt-1" maxlength="1000"
+                   placeholder="https://<storage>.blob.core.windows.net/sqldbauditlogs/<server>/<database>/SqlDbAuditing_Audit/  or  D:\Audit\*.sqlaudit">
+            <div class="form-text">Read with <code>sys.fn_get_audit_file</code>. The login needs CONTROL on the database (Azure) or CONTROL SERVER (SQL Server).</div>
+        </details>
+
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+            <button class="btn btn-primary no-busy" id="a-run" type="button">Run audit</button>
+            <span id="a-msg" class="small"></span>
+            <span class="small text-muted ms-auto">Reading a big transaction log can take minutes and adds disk load: run it off-peak on production. The report is stored encrypted because it contains deleted row values.</span>
+        </div>
+    </div>
+
+    <div id="a-detail" class="mb-4"></div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="mb-0">Audits</h5>
+        <select id="a-filter" class="form-select form-select-sm w-auto"></select>
+    </div>
+    <div id="a-runs"><div class="text-muted p-3">Loading…</div></div>
+    </div>
+    <div class="tab-pane fade" id="tab-sec"><partial name="_Investigate" /></div>
+    </div>
+</div>
+
+@section Scripts { <script src="~/js/monitor.js" asp-append-version="true"></script><script src="~/js/investigate.js" asp-append-version="true"></script> }

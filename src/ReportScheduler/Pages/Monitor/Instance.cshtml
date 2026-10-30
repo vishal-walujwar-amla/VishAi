@@ -1,0 +1,50 @@
+@page
+@{ ViewData["Title"] = "Server"; }
+
+<div data-mon-page="instance" data-id="@Request.Query["id"]">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <div class="small"><a asp-page="/Monitor/Index">← Command center</a></div>
+            <h3 class="mb-0"><span id="inst-name">Server</span> <span id="changes-badge" class="badge bg-warning text-dark fs-6 d-none" title="The DBA tools may change this server">changes allowed</span></h3>
+            <div class="text-muted small" id="inst-sub"></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <label class="small text-muted mb-0" for="db-pick">Database</label>
+            <select id="db-pick" class="form-select form-select-sm w-auto"></select>
+            <a id="console-link" class="btn btn-sm btn-outline-primary" href="#">Query console</a>
+            <a id="audit-link" class="btn btn-sm btn-outline-primary" href="#">Change audit</a>
+            <a id="tune-link" class="btn btn-sm btn-primary" href="#">AI tuning</a>
+        </div>
+    </div>
+    <div id="inst-error"></div>
+    <div id="inst-attention"></div>
+
+    <div class="card">
+        <div class="card-header pb-0">
+            <ul class="nav nav-tabs card-header-tabs" id="group-tabs"></ul>
+        </div>
+        <div class="p-3 border-bottom d-flex flex-wrap gap-2 align-items-center" id="panel-toolbar">
+            <div class="d-flex flex-wrap gap-1" id="panel-pills"></div>
+            <div class="d-flex flex-wrap gap-2 align-items-center ms-lg-3" id="panel-controls"></div>
+            <div class="ms-auto d-flex gap-2 align-items-center">
+                <span id="panel-meta"></span>
+                <button class="btn btn-sm btn-outline-secondary no-busy" id="btn-auto" type="button">Live: off</button>
+                <button class="btn btn-sm btn-outline-secondary no-busy" id="btn-reload" type="button">↻</button>
+            </div>
+        </div>
+        <div id="panel-body"></div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/alert-fix.js" asp-append-version="true"></script>
+    <script src="~/js/command.js" asp-append-version="true"></script>
+    <script src="~/js/dbload.js" asp-append-version="true"></script>
+    <script src="~/js/dba.js" asp-append-version="true"></script>
+    <script src="~/js/databases.js" asp-append-version="true"></script>
+    <script src="~/js/agent.js" asp-append-version="true"></script>
+    <script src="~/js/alerts-page.js" asp-append-version="true"></script>
+}
+

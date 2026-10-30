@@ -1,0 +1,65 @@
+@page
+@{ ViewData["Title"] = "AI Query Assistant"; }
+
+<div data-mon-page="assistant">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Insights/Index">← Insights</a></div>
+        <h3 class="mb-0">🧠 AI Query Assistant</h3>
+        <div class="text-muted small">Describe what you need in plain English. The assistant sees table and column names only (never row data), writes a read-only query, and checks it compiles on your database before you run it.</div>
+    </div>
+
+    <div id="as-banner"></div>
+    <div id="as-msg"></div>
+
+    <div class="row g-3">
+        <div class="col-lg-8">
+            <div class="card p-3 mb-3">
+                <div class="row g-2 mb-2">
+                    <div class="col-md-6"><label class="form-label small mb-1">Server</label><select id="ins-target" class="form-select form-select-sm"></select></div>
+                    <div class="col-md-6"><label class="form-label small mb-1">Database</label><select id="ins-db" class="form-select form-select-sm"></select></div>
+                </div>
+                <label class="form-label small mb-1" for="as-q">What do you want to find out?</label>
+                <textarea id="as-q" class="form-control" rows="3" maxlength="4000" placeholder="e.g. Top 10 customers by revenue in the last 30 days, with their order counts   (Ctrl+Enter to generate)"></textarea>
+                <div id="as-examples" class="mt-2"></div>
+                <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                    <button class="btn btn-primary no-busy" id="as-go" type="button">✨ Generate SQL</button>
+                    <button class="btn btn-outline-primary no-busy" id="as-browser" type="button" title="Copies a prompt (table and column names only) and opens Claude in your browser: claude.ai or your Claude extension. No API key needed.">🌐 Ask Claude in browser</button>
+                    <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="as-refine-mode"><label class="form-check-label small" for="as-refine-mode">Treat this as a change to the query below (refine)</label></div>
+                </div>
+            </div>
+
+            <div id="as-result" class="card p-3 mb-3 d-none">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="as-badges"></div>
+                <div id="as-notes" class="mb-2"></div>
+                <textarea id="as-sql" class="form-control assist-sql" spellcheck="false" aria-label="Generated SQL"></textarea>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button class="btn btn-primary no-busy" id="as-run" type="button">▶ Run (read-only)</button>
+                    <button class="btn btn-outline-secondary no-busy" id="as-copy" type="button">Copy</button>
+                    <button class="btn btn-outline-secondary no-busy" id="as-explain" type="button">Explain this query</button>
+                    <button class="btn btn-outline-warning no-busy d-none" id="as-fix" type="button">🔧 Fix with AI</button>
+                    <button class="btn btn-outline-primary no-busy" id="as-save" type="button">🗓️ Save as scheduled report</button>
+                    <button class="btn btn-outline-secondary no-busy" id="as-console" type="button">Open in console</button>
+                </div>
+                <div class="small text-muted mt-2">Edit the SQL freely before running. Runs use the guarded console: read-only, row limit and timeout, written to the audit log.</div>
+            </div>
+            <div id="as-out"></div>
+        </div>
+
+        <div class="col-lg-4">
+            <div class="card p-3 mb-3">
+                <div class="fw-semibold mb-2">Schema explorer</div>
+                <input id="as-filter" class="form-control form-control-sm mb-2" placeholder="Filter tables or columns" autocomplete="off">
+                <div id="as-schema" class="schema-list"></div>
+            </div>
+            <div class="card p-3">
+                <div class="fw-semibold mb-2">Recent questions</div>
+                <div id="as-recent"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/insights.js" asp-append-version="true"></script>
+}

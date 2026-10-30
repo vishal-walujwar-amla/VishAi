@@ -1,0 +1,44 @@
+@page
+@model ReportScheduler.Pages.Admin.DatabaseModel
+@{ ViewData["Title"] = "Application database"; }
+
+<div class="mb-3">
+    <div class="small"><a asp-page="/Dashboard">← Dashboard</a></div>
+    <h3 class="mb-0">🧱 Application database</h3>
+    <div class="text-muted small">Everything the console stores lives here: accounts, settings, reports, backup jobs, alerts, history and your tile layouts. Each table links to the page that manages it.</div>
+</div>
+
+@if (Model.Error is not null)
+{
+    <div class="alert alert-danger">@Model.Error</div>
+}
+else
+{
+    <div class="row g-3 mb-3">
+        <div class="col-md-3"><div class="card p-3 h-100"><div class="text-muted small">Server</div><div class="fw-semibold text-break">@Model.Server</div><div class="small text-muted">@Model.AuthMode</div></div></div>
+        <div class="col-md-3"><div class="card p-3 h-100"><div class="text-muted small">Database</div><div class="fw-semibold">@Model.Database</div><div class="small text-muted">Recovery: @Model.Recovery</div></div></div>
+        <div class="col-md-3"><div class="card p-3 h-100"><div class="text-muted small">Size</div><div class="fw-semibold">@Model.SizeMb.ToString("N1") MB</div><div class="small text-muted">@Model.Tables.Count tables</div></div></div>
+        <div class="col-md-3"><div class="card p-3 h-100"><div class="text-muted small">SQL Server</div><div class="fw-semibold small text-break">@Model.Version</div></div></div>
+    </div>
+
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Table</th><th>What it stores</th><th class="text-end">Rows</th><th class="text-end">Size (MB)</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var t in Model.Tables)
+                {
+                    <tr>
+                        <td><code>@t.Schema.@t.Name</code></td>
+                        <td class="small">@t.Purpose</td>
+                        <td class="text-end">@t.Rows.ToString("N0")</td>
+                        <td class="text-end">@t.SizeMb.ToString("N2")</td>
+                        <td class="text-end">@if (t.ManageUrl is not null){<a class="btn btn-sm btn-outline-primary" href="@t.ManageUrl">Manage</a>}</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="small text-muted mt-3">Back it up like any production database. Encrypted secrets (connection strings, keys) can only be read with the keys in <code>rpt.DataProtectionKeys</code>, so restore both together.</div>
+}

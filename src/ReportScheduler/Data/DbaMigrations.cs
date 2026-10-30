@@ -1,0 +1,378 @@
+using Microsoft.Data.SqlClient;
+
+namespace ReportScheduler.Data;
+
+/// <summary>
+/// Versioned, idempotent schema migrations for the DBA Intelligence module. Each migration runs once, in one transaction, and is recorded in
+/// <c>[rpt].[SchemaMigrations]</c>. Add a new <see cref="Migration"/> at the end for every later schema change; never edit one that has shipped.
+/// </summary>
+public static class DbaMigrations
+{
+    public sealed record Migration(string Id, string Description, string[] Statements);
+
+    public static readonly Migration[] All =
+    {
+        new("dba-001-core", "DBA Intelligence core tables (inventory, capabilities, collectors, backup evidence, findings, incidents, notification outbox)", new[]
+        {
+            """
+            CREATE TABLE rpt.DbaTargetProfile (
+                TargetId INT NOT NULL CONSTRAINT PK_DbaTargetProfile PRIMARY KEY,
+                MonitoringEnabled BIT NOT NULL CONSTRAINT DF_DbaTargetProfile_En DEFAULT (0),
+                Environment NVARCHAR(30) NOT NULL CONSTRAINT DF_DbaTargetProfile_Env DEFAULT (N'Production'),
+                Customer NVARCHAR(150) NULL, Region NVARCHAR(100) NULL, Application NVARCHAR(150) NULL,
+                ScheduleTimeZoneId NVARCHAR(100) NULL, ServerTimeZoneId NVARCHAR(100) NULL, DeploymentOverride NVARCHAR(30) NULL,
+                IncludeDatabases NVARCHAR(2000) NULL, ExcludeDatabases NVARCHAR(2000) NULL, Notes NVARCHAR(1000) NULL,
+                UpdatedUtc DATETIME2 NOT NULL, UpdatedBy NVARCHAR(100) NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaTargetInfo (
+                TargetId INT NOT NULL CONSTRAINT PK_DbaTargetInfo PRIMARY KEY,
+                PlatformClass NVARCHAR(30) NOT NULL, EngineEdition INT NULL, Edition NVARCHAR(200) NULL, ProductVersion NVARCHAR(64) NULL, ProductMajor INT NULL,
+                CompatibilityLevel INT NULL, ServiceTier NVARCHAR(100) NULL, ServiceObjective NVARCHAR(100) NULL, ElasticPool NVARCHAR(200) NULL,
+                CpuCount INT NULL, SchedulerCount INT NULL, NumaNodes INT NULL, MemoryMb BIGINT NULL, MachineName NVARCHAR(256) NULL, ServerName NVARCHAR(256) NULL,
+                IsHadrEnabled BIT NULL, ServerLocalTime DATETIME2 NULL, ServerUtcOffsetMinutes INT NULL, ServerTimeZoneDiscovered NVARCHAR(100) NULL,
+                SqlStartTimeUtc DATETIME2 NULL, DiscoveredUtc DATETIME2 NOT NULL, Error NVARCHAR(1000) NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaCapability (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaCapability PRIMARY KEY, TargetId INT NOT NULL, [Key] NVARCHAR(60) NOT NULL, Status NVARCHAR(20) NOT NULL,
+                Detail NVARCHAR(1000) NULL, Remediation NVARCHAR(1000) NULL, CheckedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_DbaCapability ON rpt.DbaCapability (TargetId, [Key]);
+            """,
+            """
+            CREATE TABLE rpt.DbaDatabase (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaDatabase PRIMARY KEY, TargetId INT NOT NULL, Name NVARCHAR(128) NOT NULL, State NVARCHAR(60) NOT NULL,
+                RecoveryModel NVARCHAR(20) NULL, PreviousRecoveryModel NVARCHAR(20) NULL, RecoveryChangedUtc DATETIME2 NULL, CompatibilityLevel INT NULL,
+                CreateDateServer DATETIME2 NULL, LastRestoreServer DATETIME2 NULL, IsReadOnly BIT NOT NULL, IsSystem BIT NOT NULL, IsStandby BIT NOT NULL,
+                InAvailabilityGroup BIT NOT NULL, IsPreferredBackupReplica BIT NULL, Included BIT NOT NULL, FirstSeenUtc DATETIME2 NOT NULL, LastSeenUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_DbaDatabase ON rpt.DbaDatabase (TargetId, Name);
+            """,
+            """
+            CREATE TABLE rpt.DbaCollectorRun (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaCollectorRun PRIMARY KEY, TargetId INT NOT NULL, Collector NVARCHAR(60) NOT NULL, StartedUtc DATETIME2 NOT NULL,
+                DurationMs INT NOT NULL, Status NVARCHAR(20) NOT NULL, Rows INT NOT NULL, Completeness NVARCHAR(10) NOT NULL, Error NVARCHAR(1500) NULL, SourceTimeUtc DATETIME2 NULL);
+            CREATE INDEX IX_DbaCollectorRun ON rpt.DbaCollectorRun (TargetId, Collector, StartedUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaCollectorSchedule (
+                TargetId INT NOT NULL, Collector NVARCHAR(60) NOT NULL, NextDueUtc DATETIME2 NOT NULL, LeaseOwner NVARCHAR(100) NULL, LeaseUntilUtc DATETIME2 NULL,
+                LastStartedUtc DATETIME2 NULL, LastFinishedUtc DATETIME2 NULL, LastStatus NVARCHAR(20) NULL, ConsecutiveFailures INT NOT NULL CONSTRAINT DF_DbaSched_F DEFAULT (0),
+                CONSTRAINT PK_DbaCollectorSchedule PRIMARY KEY (TargetId, Collector));
+            CREATE INDEX IX_DbaCollectorSchedule_Due ON rpt.DbaCollectorSchedule (NextDueUtc) INCLUDE (LeaseUntilUtc);
+            """,
+            """
+            CREATE TABLE rpt.DbaMetricSample (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaMetricSample PRIMARY KEY, TargetId INT NOT NULL, Metric NVARCHAR(80) NOT NULL, Scope NVARCHAR(260) NOT NULL,
+                Value FLOAT NOT NULL, Value2 FLOAT NULL, CollectedUtc DATETIME2 NOT NULL, Extra NVARCHAR(500) NULL);
+            CREATE INDEX IX_DbaMetricSample ON rpt.DbaMetricSample (TargetId, Metric, Scope, CollectedUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaBackupObservation (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaBackupObservation PRIMARY KEY, TargetId INT NOT NULL, DatabaseName NVARCHAR(128) NOT NULL, BackupSetId INT NOT NULL,
+                Type NVARCHAR(4) NOT NULL, StartLocal DATETIME2 NOT NULL, FinishLocal DATETIME2 NOT NULL, StartUtc DATETIME2 NOT NULL, FinishUtc DATETIME2 NOT NULL,
+                SizeBytes BIGINT NULL, CompressedBytes BIGINT NULL, IsCopyOnly BIT NOT NULL, HasChecksum BIT NOT NULL, IsCompressed BIT NOT NULL, IsEncrypted BIT NOT NULL,
+                IsDamaged BIT NOT NULL, IsSnapshot BIT NOT NULL, DeviceType NVARCHAR(40) NULL, PhysicalDevice NVARCHAR(300) NULL,
+                FirstLsn DECIMAL(25,0) NULL, LastLsn DECIMAL(25,0) NULL, CheckpointLsn DECIMAL(25,0) NULL, DatabaseBackupLsn DECIMAL(25,0) NULL, DifferentialBaseLsn DECIMAL(25,0) NULL,
+                FirstRecoveryForkGuid UNIQUEIDENTIFIER NULL, LastRecoveryForkGuid UNIQUEIDENTIFIER NULL, RecoveryModel NVARCHAR(20) NULL, CollectedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_DbaBackupObservation ON rpt.DbaBackupObservation (TargetId, BackupSetId);
+            CREATE INDEX IX_DbaBackupObservation_Db ON rpt.DbaBackupObservation (TargetId, DatabaseName, Type, FinishUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaRunningBackup (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaRunningBackup PRIMARY KEY, TargetId INT NOT NULL, DatabaseName NVARCHAR(128) NOT NULL, Command NVARCHAR(60) NOT NULL,
+                StartUtc DATETIME2 NOT NULL, PercentComplete FLOAT NOT NULL, ObservedUtc DATETIME2 NOT NULL);
+            CREATE INDEX IX_DbaRunningBackup ON rpt.DbaRunningBackup (TargetId);
+            """,
+            """
+            CREATE TABLE rpt.DbaJobOutcome (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaJobOutcome PRIMARY KEY, TargetId INT NOT NULL, JobName NVARCHAR(200) NOT NULL, RunUtc DATETIME2 NOT NULL,
+                Outcome NVARCHAR(20) NOT NULL, DurationSec INT NOT NULL, Message NVARCHAR(400) NULL);
+            CREATE INDEX IX_DbaJobOutcome ON rpt.DbaJobOutcome (TargetId, RunUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaPolicy (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaPolicy PRIMARY KEY, Scope NVARCHAR(20) NOT NULL, ScopeKey NVARCHAR(200) NOT NULL, [Key] NVARCHAR(40) NOT NULL,
+                Json NVARCHAR(MAX) NOT NULL, UpdatedUtc DATETIME2 NOT NULL, UpdatedBy NVARCHAR(100) NULL);
+            CREATE UNIQUE INDEX UX_DbaPolicy ON rpt.DbaPolicy (Scope, ScopeKey, [Key]);
+            """,
+            """
+            CREATE TABLE rpt.DbaBackupGap (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaBackupGap PRIMARY KEY, TargetId INT NOT NULL, DatabaseName NVARCHAR(128) NOT NULL, Kind NVARCHAR(20) NOT NULL,
+                ScheduledUtc DATETIME2 NOT NULL, ExpectedByUtc DATETIME2 NOT NULL, DeadlineUtc DATETIME2 NOT NULL, WindowEndUtc DATETIME2 NOT NULL, Status NVARCHAR(20) NOT NULL,
+                CompletedUtc DATETIME2 NULL, DelayMinutes INT NULL, Evidence NVARCHAR(800) NULL, EvaluatedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_DbaBackupGap ON rpt.DbaBackupGap (TargetId, DatabaseName, Kind, ScheduledUtc);
+            """,
+            """
+            CREATE TABLE rpt.DbaFinding (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaFinding PRIMARY KEY, TargetId INT NOT NULL, DatabaseName NVARCHAR(128) NULL, ObjectName NVARCHAR(260) NULL,
+                RuleId NVARCHAR(60) NOT NULL, RuleVersion INT NOT NULL, DedupeKey NVARCHAR(300) NOT NULL, Severity NVARCHAR(12) NOT NULL, Status NVARCHAR(30) NOT NULL,
+                Confidence NVARCHAR(10) NOT NULL, Title NVARCHAR(300) NOT NULL, Summary NVARCHAR(1500) NULL, DetailJson NVARCHAR(MAX) NULL, FirstSeenUtc DATETIME2 NOT NULL,
+                LastSeenUtc DATETIME2 NOT NULL, ConsecutiveHits INT NOT NULL, ConsecutiveClears INT NOT NULL, Active BIT NOT NULL, IncidentId BIGINT NULL);
+            CREATE UNIQUE INDEX UX_DbaFinding_Key ON rpt.DbaFinding (DedupeKey);
+            CREATE INDEX IX_DbaFinding_Target ON rpt.DbaFinding (TargetId, Active);
+            """,
+            """
+            CREATE TABLE rpt.DbaIncident (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaIncident PRIMARY KEY, DedupeKey NVARCHAR(300) NOT NULL, TargetId INT NOT NULL, DatabaseName NVARCHAR(128) NULL,
+                RuleId NVARCHAR(60) NOT NULL, Title NVARCHAR(300) NOT NULL, Severity NVARCHAR(12) NOT NULL, Status NVARCHAR(20) NOT NULL, OpenedUtc DATETIME2 NOT NULL,
+                LastSeenUtc DATETIME2 NOT NULL, ResolvedUtc DATETIME2 NULL, AckedBy NVARCHAR(100) NULL, AckedUtc DATETIME2 NULL, EscalationLevel INT NOT NULL,
+                LastNotifiedUtc DATETIME2 NULL, NextReminderUtc DATETIME2 NULL, Occurrences INT NOT NULL, GapCount INT NOT NULL, SuppressedUntilUtc DATETIME2 NULL,
+                SuppressionReason NVARCHAR(300) NULL, DetailJson NVARCHAR(MAX) NULL);
+            CREATE INDEX IX_DbaIncident_Key ON rpt.DbaIncident (DedupeKey, Status);
+            CREATE INDEX IX_DbaIncident_Status ON rpt.DbaIncident (Status, Severity, OpenedUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaIncidentEvent (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaIncidentEvent PRIMARY KEY, IncidentId BIGINT NOT NULL, AtUtc DATETIME2 NOT NULL, Kind NVARCHAR(30) NOT NULL,
+                [By] NVARCHAR(100) NULL, Text NVARCHAR(1500) NULL);
+            CREATE INDEX IX_DbaIncidentEvent ON rpt.DbaIncidentEvent (IncidentId, AtUtc);
+            """,
+            """
+            CREATE TABLE rpt.DbaNotificationChannel (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaNotificationChannel PRIMARY KEY, Kind NVARCHAR(20) NOT NULL, Name NVARCHAR(120) NOT NULL, Enabled BIT NOT NULL,
+                ConfigJson NVARCHAR(MAX) NOT NULL, SecretProtected NVARCHAR(MAX) NULL, UpdatedUtc DATETIME2 NOT NULL, UpdatedBy NVARCHAR(100) NULL,
+                LastTestUtc DATETIME2 NULL, LastTestResult NVARCHAR(500) NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaRoutingRule (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaRoutingRule PRIMARY KEY, Name NVARCHAR(120) NOT NULL, Enabled BIT NOT NULL, Priority INT NOT NULL, MinSeverity NVARCHAR(12) NOT NULL,
+                Environment NVARCHAR(30) NULL, TargetId INT NULL, DatabasePattern NVARCHAR(200) NULL, RuleIdPattern NVARCHAR(100) NULL, ChannelId INT NOT NULL,
+                Recipients NVARCHAR(1000) NOT NULL, SendRecovery BIT NOT NULL, ReminderMinutes INT NOT NULL, EscalateAfterMinutes INT NOT NULL, EscalationRecipients NVARCHAR(1000) NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaOutbox (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaOutbox PRIMARY KEY, IncidentId BIGINT NULL, ChannelId INT NOT NULL, Kind NVARCHAR(20) NOT NULL, Subject NVARCHAR(400) NOT NULL,
+                Body NVARCHAR(MAX) NOT NULL, Recipients NVARCHAR(1000) NOT NULL, Status NVARCHAR(12) NOT NULL, Attempts INT NOT NULL, NextAttemptUtc DATETIME2 NOT NULL,
+                LeaseOwner NVARCHAR(100) NULL, LeaseUntilUtc DATETIME2 NULL, CreatedUtc DATETIME2 NOT NULL, SentUtc DATETIME2 NULL, ProviderMessageId NVARCHAR(200) NULL,
+                LastError NVARCHAR(1500) NULL, DedupeKey NVARCHAR(300) NULL);
+            CREATE INDEX IX_DbaOutbox_Due ON rpt.DbaOutbox (Status, NextAttemptUtc);
+            CREATE INDEX IX_DbaOutbox_Incident ON rpt.DbaOutbox (IncidentId);
+            """,
+            """
+            CREATE TABLE rpt.DbaDeliveryAttempt (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaDeliveryAttempt PRIMARY KEY, OutboxId BIGINT NOT NULL, AttemptedUtc DATETIME2 NOT NULL, Success BIT NOT NULL,
+                DurationMs INT NOT NULL, Error NVARCHAR(1500) NULL, ProviderMessageId NVARCHAR(200) NULL);
+            CREATE INDEX IX_DbaDeliveryAttempt ON rpt.DbaDeliveryAttempt (OutboxId);
+            """,
+            """
+            CREATE TABLE rpt.DbaMaintenanceWindow (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaMaintenanceWindow PRIMARY KEY, Name NVARCHAR(150) NOT NULL, Enabled BIT NOT NULL, Scope NVARCHAR(20) NOT NULL, ScopeKey NVARCHAR(200) NULL,
+                Kind NVARCHAR(10) NOT NULL, StartUtc DATETIME2 NULL, EndUtc DATETIME2 NULL, WeeklyDays NVARCHAR(40) NULL, WeeklyStartLocal NVARCHAR(10) NULL, DurationMinutes INT NULL,
+                TimeZoneId NVARCHAR(100) NULL, Reason NVARCHAR(500) NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaSuppression (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaSuppression PRIMARY KEY, TargetId INT NULL, DatabaseName NVARCHAR(128) NULL, RuleId NVARCHAR(60) NULL, UntilUtc DATETIME2 NOT NULL,
+                Reason NVARCHAR(500) NOT NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaAuditEvent (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaAuditEvent PRIMARY KEY, AtUtc DATETIME2 NOT NULL, UserName NVARCHAR(100) NULL, Action NVARCHAR(80) NOT NULL,
+                Entity NVARCHAR(60) NULL, EntityId NVARCHAR(100) NULL, Detail NVARCHAR(2000) NULL);
+            CREATE INDEX IX_DbaAuditEvent ON rpt.DbaAuditEvent (AtUtc DESC);
+            """,
+        }),
+        new("dba-002-dedupe-guards", "Sustained-hit requirement on findings; database-level guards against duplicate incidents and duplicate notifications", new[]
+        {
+            "ALTER TABLE rpt.DbaFinding ADD SustainedRequired INT NOT NULL CONSTRAINT DF_DbaFinding_Sustained DEFAULT 1;",
+            // One active incident per dedupe key, even if two workers evaluate at the same moment.
+            "CREATE UNIQUE INDEX UX_DbaIncident_Active ON rpt.DbaIncident (DedupeKey) WHERE Status <> 'Resolved';",
+            // One outbox message per logical notification.
+            "CREATE UNIQUE INDEX UX_DbaOutbox_Dedupe ON rpt.DbaOutbox (DedupeKey) WHERE DedupeKey IS NOT NULL;",
+        }),
+        new("dba-003-performance", "Phase 2: blocking snapshots, deadlock events, query statistics, recommendations, configuration snapshots", new[]
+        {
+            "ALTER TABLE rpt.DbaTargetInfo ADD ConnectedDatabase NVARCHAR(128) NULL;",
+            """
+            CREATE TABLE rpt.DbaBlockingSnapshot (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaBlockingSnapshot PRIMARY KEY, TargetId INT NOT NULL, CollectedUtc DATETIME2 NOT NULL,
+                HeadSessionId INT NOT NULL, HeadLogin NVARCHAR(128) NULL, HeadHost NVARCHAR(128) NULL, HeadProgram NVARCHAR(256) NULL, HeadDatabase NVARCHAR(128) NULL,
+                HeadStatus NVARCHAR(30) NULL, HeadOpenTranSeconds INT NULL, HeadStatement NVARCHAR(600) NULL,
+                BlockedCount INT NOT NULL, MaxWaitSeconds INT NOT NULL, TotalWaitSeconds BIGINT NOT NULL, WaitTypes NVARCHAR(300) NULL, WaitResources NVARCHAR(600) NULL, ChainJson NVARCHAR(MAX) NULL);
+            CREATE INDEX IX_DbaBlockingSnapshot ON rpt.DbaBlockingSnapshot (TargetId, CollectedUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaDeadlockEvent (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaDeadlockEvent PRIMARY KEY, TargetId INT NOT NULL, DeadlockKey NVARCHAR(64) NOT NULL, OccurredUtc DATETIME2 NOT NULL, CollectedUtc DATETIME2 NOT NULL,
+                VictimCount INT NOT NULL, ProcessCount INT NOT NULL, Databases NVARCHAR(300) NULL, Objects NVARCHAR(600) NULL, Summary NVARCHAR(1000) NULL, GraphJson NVARCHAR(MAX) NULL);
+            CREATE UNIQUE INDEX UX_DbaDeadlockEvent ON rpt.DbaDeadlockEvent (TargetId, DeadlockKey);
+            CREATE INDEX IX_DbaDeadlockEvent_Time ON rpt.DbaDeadlockEvent (TargetId, OccurredUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaQuerySample (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaQuerySample PRIMARY KEY, TargetId INT NOT NULL, CollectedUtc DATETIME2 NOT NULL, QueryHash NVARCHAR(40) NOT NULL, DatabaseName NVARCHAR(128) NULL,
+                ExecutionCount BIGINT NOT NULL, TotalCpuMs BIGINT NOT NULL, TotalElapsedMs BIGINT NOT NULL, TotalLogicalReads BIGINT NOT NULL, TotalLogicalWrites BIGINT NOT NULL, TotalRows BIGINT NOT NULL,
+                PlanCreatedUtc DATETIME2 NULL, SqlStartUtc DATETIME2 NULL, StatementText NVARCHAR(600) NULL, HasQueryStore BIT NOT NULL CONSTRAINT DF_DbaQuerySample_Qs DEFAULT 0);
+            CREATE INDEX IX_DbaQuerySample ON rpt.DbaQuerySample (TargetId, QueryHash, CollectedUtc DESC);
+            CREATE INDEX IX_DbaQuerySample_Time ON rpt.DbaQuerySample (TargetId, CollectedUtc DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaRecommendation (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaRecommendation PRIMARY KEY, TargetId INT NOT NULL, DatabaseName NVARCHAR(128) NULL, ObjectName NVARCHAR(300) NULL, RuleId NVARCHAR(60) NOT NULL, RuleVersion INT NOT NULL,
+                DedupeKey NVARCHAR(450) NOT NULL, Severity NVARCHAR(12) NOT NULL, Confidence NVARCHAR(10) NOT NULL, Title NVARCHAR(300) NOT NULL, Summary NVARCHAR(1500) NULL, DetailJson NVARCHAR(MAX) NULL, Score FLOAT NOT NULL,
+                Status NVARCHAR(12) NOT NULL, FirstSeenUtc DATETIME2 NOT NULL, LastSeenUtc DATETIME2 NOT NULL, ResolvedUtc DATETIME2 NULL, DismissedBy NVARCHAR(100) NULL, DismissedUtc DATETIME2 NULL, DismissReason NVARCHAR(500) NULL, DismissedUntilUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_DbaRecommendation ON rpt.DbaRecommendation (TargetId, DedupeKey);
+            CREATE INDEX IX_DbaRecommendation_Status ON rpt.DbaRecommendation (Status, Score DESC);
+            """,
+            """
+            CREATE TABLE rpt.DbaConfigSnapshot (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaConfigSnapshot PRIMARY KEY, TargetId INT NOT NULL, CollectedUtc DATETIME2 NOT NULL, Kind NVARCHAR(20) NOT NULL, ScopeName NVARCHAR(128) NOT NULL, Hash NVARCHAR(64) NOT NULL, Json NVARCHAR(MAX) NOT NULL);
+            CREATE INDEX IX_DbaConfigSnapshot ON rpt.DbaConfigSnapshot (TargetId, Kind, ScopeName, CollectedUtc DESC);
+            """,
+        }),
+        new("dba-004-counter-state", "Phase 2: latest raw cumulative counters per connection (one row updated in place)", new[]
+        {
+            """
+            CREATE TABLE rpt.DbaCounterState (
+                TargetId INT NOT NULL CONSTRAINT PK_DbaCounterState PRIMARY KEY, CollectedUtc DATETIME2 NOT NULL, SqlStartUtc DATETIME2 NULL, Json NVARCHAR(MAX) NOT NULL);
+            """,
+        }),
+        new("dba-005-phase3", "Phase 3: collector pools and worker heartbeats, baselines, digests, plain-text notification body", new[]
+        {
+            "ALTER TABLE rpt.DbaTargetProfile ADD CollectorPool NVARCHAR(60) NOT NULL CONSTRAINT DF_DbaTargetProfile_Pool DEFAULT N'default';",
+            "ALTER TABLE rpt.DbaOutbox ADD TextBody NVARCHAR(1200) NULL;",
+            """
+            CREATE TABLE rpt.DbaWorker (
+                WorkerId NVARCHAR(150) NOT NULL CONSTRAINT PK_DbaWorker PRIMARY KEY, Role NVARCHAR(20) NOT NULL, Pools NVARCHAR(300) NOT NULL, HostName NVARCHAR(150) NULL, ProcessId INT NULL,
+                Version NVARCHAR(40) NULL, StartedUtc DATETIME2 NOT NULL, LastSeenUtc DATETIME2 NOT NULL, RunsCompleted BIGINT NOT NULL CONSTRAINT DF_DbaWorker_Runs DEFAULT 0, LastError NVARCHAR(500) NULL);
+            """,
+            """
+            CREATE TABLE rpt.DbaBaseline (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_DbaBaseline PRIMARY KEY, TargetId INT NOT NULL, Metric NVARCHAR(60) NOT NULL, Scope NVARCHAR(200) NOT NULL, Kind NVARCHAR(12) NOT NULL, Bucket INT NOT NULL,
+                N INT NOT NULL, P50 FLOAT NOT NULL, P90 FLOAT NOT NULL, P95 FLOAT NOT NULL, Mad FLOAT NOT NULL, ComputedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_DbaBaseline ON rpt.DbaBaseline (TargetId, Metric, Scope, Bucket);
+            """,
+            """
+            CREATE TABLE rpt.DbaDigest (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_DbaDigest PRIMARY KEY, Name NVARCHAR(100) NOT NULL, Enabled BIT NOT NULL, Frequency NVARCHAR(10) NOT NULL, LocalTime NVARCHAR(5) NOT NULL, DayOfWeek NVARCHAR(10) NULL,
+                TimeZoneId NVARCHAR(100) NULL, ChannelId INT NOT NULL, Recipients NVARCHAR(1000) NOT NULL, Environment NVARCHAR(30) NULL, LastSentUtc DATETIME2 NULL, LastDueUtc DATETIME2 NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            """,
+        }),
+        new("prof-001-profiler", "SQL Profiler, SP Diagnostics and reviewed fixes: targets, capture sessions, events, calls, entity mappings, analyses, findings, fixes, candidates, tests, history, deployments", new[]
+        {
+            """
+            CREATE TABLE rpt.ProfilerTargets (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ProfilerTargets PRIMARY KEY, ConnRef NVARCHAR(20) NOT NULL, DatabaseName NVARCHAR(128) NOT NULL, Environment NVARCHAR(20) NOT NULL,
+                Notes NVARCHAR(500) NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_ProfilerTargets ON rpt.ProfilerTargets (ConnRef, DatabaseName);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerSessions (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerSessions PRIMARY KEY, TargetId INT NOT NULL, Name NVARCHAR(150) NOT NULL, XeName NVARCHAR(128) NOT NULL, Mode NVARCHAR(20) NOT NULL,
+                Scope NVARCHAR(MAX) NOT NULL, Platform NVARCHAR(40) NULL, XeScope NVARCHAR(10) NULL, State NVARCHAR(20) NOT NULL, CreatedUtc DATETIME2 NOT NULL, StartedUtc DATETIME2 NULL,
+                EndsUtc DATETIME2 NULL, StoppedUtc DATETIME2 NULL, LastPollUtc DATETIME2 NULL, LastSeq BIGINT NOT NULL, EventsRead INT NOT NULL, EventsKept INT NOT NULL, EventsExcluded INT NOT NULL,
+                Dropped BIGINT NOT NULL, Lost BIGINT NOT NULL, Truncated BIT NOT NULL, MaxEvents INT NOT NULL, Saved BIT NOT NULL, Error NVARCHAR(2000) NULL, CreatedBy NVARCHAR(100) NULL,
+                StoppedBy NVARCHAR(100) NULL, StopReason NVARCHAR(300) NULL, LeaseOwner NVARCHAR(150) NULL, LeaseUntilUtc DATETIME2 NULL, DdlText NVARCHAR(MAX) NULL);
+            CREATE UNIQUE INDEX UX_ProfilerSessions_Xe ON rpt.ProfilerSessions (XeName);
+            CREATE INDEX IX_ProfilerSessions_State ON rpt.ProfilerSessions (State);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerEvents (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerEvents PRIMARY KEY, SessionId BIGINT NOT NULL, Seq BIGINT NOT NULL, Utc DATETIME2 NOT NULL, Kind NVARCHAR(40) NOT NULL,
+                Activity NVARCHAR(40) NULL, ActivitySeq INT NOT NULL, Spid INT NOT NULL, ObjectId INT NULL, ObjectName NVARCHAR(260) NULL, DurationUs BIGINT NULL, CpuUs BIGINT NULL,
+                Reads BIGINT NULL, Writes BIGINT NULL, Rows BIGINT NULL, Result NVARCHAR(20) NULL, ErrorNumber INT NULL, Severity INT NULL, Message NVARCHAR(2000) NULL,
+                Statement NVARCHAR(4000) NULL, StatementProtected NVARCHAR(MAX) NULL, Line INT NULL, OffsetStart INT NULL, OffsetEnd INT NULL, App NVARCHAR(256) NULL, Login NVARCHAR(256) NULL,
+                Host NVARCHAR(256) NULL, QueryHash NVARCHAR(40) NULL, PlanHandle NVARCHAR(140) NULL, Tag NVARCHAR(400) NULL);
+            CREATE UNIQUE INDEX UX_ProfilerEvents ON rpt.ProfilerEvents (SessionId, Seq);
+            CREATE INDEX IX_ProfilerEvents_Activity ON rpt.ProfilerEvents (SessionId, Activity);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerCalls (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerCalls PRIMARY KEY, SessionId BIGINT NOT NULL, Utc DATETIME2 NOT NULL, Source NVARCHAR(20) NOT NULL, SchemaName NVARCHAR(128) NULL,
+                ProcName NVARCHAR(128) NULL, ObjectId INT NULL, Entity NVARCHAR(128) NULL, Operation NVARCHAR(128) NULL, EntityBasis NVARCHAR(100) NULL, Correlation NVARCHAR(100) NULL,
+                DurationUs BIGINT NULL, CpuUs BIGINT NULL, Reads BIGINT NULL, Writes BIGINT NULL, Rows BIGINT NULL, MetricBasis NVARCHAR(150) NOT NULL, Status NVARCHAR(20) NOT NULL,
+                ErrorSummary NVARCHAR(1000) NULL, App NVARCHAR(256) NULL, Login NVARCHAR(256) NULL, Spid INT NOT NULL, Activity NVARCHAR(40) NULL, NestedCalls INT NOT NULL, Statements INT NOT NULL,
+                Fingerprint NVARCHAR(40) NULL, ParamsRedacted NVARCHAR(4000) NULL, DetailJson NVARCHAR(MAX) NULL);
+            CREATE INDEX IX_ProfilerCalls_Session ON rpt.ProfilerCalls (SessionId, Utc);
+            CREATE INDEX IX_ProfilerCalls_Activity ON rpt.ProfilerCalls (SessionId, Activity);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerEntityMaps (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ProfilerEntityMaps PRIMARY KEY, TargetId INT NOT NULL, Entity NVARCHAR(128) NOT NULL, Operation NVARCHAR(128) NOT NULL, Kind NVARCHAR(20) NOT NULL,
+                Pattern NVARCHAR(400) NOT NULL, Notes NVARCHAR(500) NULL, Enabled BIT NOT NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerAnalyses (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerAnalyses PRIMARY KEY, TargetId INT NOT NULL, SchemaName NVARCHAR(128) NOT NULL, ProcName NVARCHAR(128) NOT NULL,
+                DefinitionHash NVARCHAR(64) NULL, EngineVersion NVARCHAR(20) NOT NULL, Utc DATETIME2 NOT NULL, [By] NVARCHAR(100) NULL, SessionId BIGINT NULL, Unsupported NVARCHAR(500) NULL,
+                Summary NVARCHAR(MAX) NOT NULL);
+            CREATE TABLE rpt.ProfilerFindings (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerFindings PRIMARY KEY, AnalysisId BIGINT NOT NULL, TargetId INT NOT NULL, SchemaName NVARCHAR(128) NOT NULL, ProcName NVARCHAR(128) NOT NULL,
+                RuleId NVARCHAR(20) NOT NULL, RuleVersion INT NOT NULL, Severity NVARCHAR(10) NOT NULL, Confidence NVARCHAR(20) NOT NULL, Title NVARCHAR(300) NOT NULL, Evidence NVARCHAR(MAX) NOT NULL,
+                EvidenceKind NVARCHAR(100) NOT NULL, Line INT NULL, Col INT NULL, Recommendation NVARCHAR(2000) NOT NULL, Tradeoffs NVARCHAR(2000) NOT NULL, Validation NVARCHAR(2000) NOT NULL,
+                FixSupport NVARCHAR(20) NOT NULL);
+            CREATE INDEX IX_ProfilerFindings ON rpt.ProfilerFindings (AnalysisId);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerFixes (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerFixes PRIMARY KEY, TargetId INT NOT NULL, SchemaName NVARCHAR(128) NOT NULL, ProcName NVARCHAR(128) NOT NULL, Title NVARCHAR(300) NOT NULL,
+                Severity NVARCHAR(10) NOT NULL, State NVARCHAR(30) NOT NULL, FindingIds NVARCHAR(1000) NOT NULL, AnalysisId BIGINT NULL, CandidateId BIGINT NULL, ApprovedCandidateId BIGINT NULL,
+                Environment NVARCHAR(20) NOT NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, UpdatedUtc DATETIME2 NOT NULL);
+            CREATE INDEX IX_ProfilerFixes_State ON rpt.ProfilerFixes (State);
+            CREATE TABLE rpt.ProfilerCandidates (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerCandidates PRIMARY KEY, FixId BIGINT NOT NULL, Version INT NOT NULL, Kind NVARCHAR(20) NOT NULL, Author NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL,
+                OriginalDefinition NVARCHAR(MAX) NOT NULL, OriginalHash NVARCHAR(64) NOT NULL, ProposedDefinition NVARCHAR(MAX) NOT NULL, ProposedHash NVARCHAR(64) NOT NULL,
+                ForwardScript NVARCHAR(MAX) NOT NULL, RollbackScript NVARCHAR(MAX) NOT NULL, RollbackLimits NVARCHAR(2000) NOT NULL, Explanation NVARCHAR(MAX) NOT NULL, RuleIds NVARCHAR(400) NOT NULL,
+                Checks NVARCHAR(MAX) NOT NULL, Expectations NVARCHAR(MAX) NOT NULL, AnsiNulls BIT NOT NULL, QuotedIdentifier BIT NOT NULL);
+            CREATE UNIQUE INDEX UX_ProfilerCandidates ON rpt.ProfilerCandidates (FixId, Version);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerTestCases (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerTestCases PRIMARY KEY, FixId BIGINT NOT NULL, Name NVARCHAR(150) NOT NULL, ParamsJson NVARCHAR(MAX) NOT NULL, CheckQuery NVARCHAR(4000) NULL,
+                OrderSensitive BIT NOT NULL, RollbackAfterRun BIT NOT NULL, Notes NVARCHAR(1000) NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            CREATE TABLE rpt.ProfilerTestRuns (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerTestRuns PRIMARY KEY, FixId BIGINT NOT NULL, CandidateId BIGINT NOT NULL, TestTargetId INT NOT NULL, StartedUtc DATETIME2 NOT NULL,
+                FinishedUtc DATETIME2 NULL, [By] NVARCHAR(100) NULL, Status NVARCHAR(20) NOT NULL, Passed BIT NOT NULL, Result NVARCHAR(MAX) NOT NULL);
+            CREATE INDEX IX_ProfilerTestRuns ON rpt.ProfilerTestRuns (FixId, CandidateId);
+            """,
+            """
+            CREATE TABLE rpt.ProfilerFixEvents (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerFixEvents PRIMARY KEY, FixId BIGINT NOT NULL, CandidateId BIGINT NULL, Utc DATETIME2 NOT NULL, UserName NVARCHAR(100) NULL,
+                Action NVARCHAR(40) NOT NULL, FromState NVARCHAR(30) NULL, ToState NVARCHAR(30) NULL, Note NVARCHAR(2000) NULL, Environment NVARCHAR(20) NULL, Details NVARCHAR(MAX) NULL);
+            CREATE INDEX IX_ProfilerFixEvents ON rpt.ProfilerFixEvents (FixId, Utc);
+            CREATE TABLE rpt.ProfilerDeployments (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ProfilerDeployments PRIMARY KEY, FixId BIGINT NOT NULL, CandidateId BIGINT NOT NULL, Kind NVARCHAR(20) NOT NULL, TargetId INT NOT NULL,
+                DatabaseName NVARCHAR(128) NOT NULL, Environment NVARCHAR(20) NOT NULL, Utc DATETIME2 NOT NULL, [By] NVARCHAR(100) NULL, HashBefore NVARCHAR(64) NULL, HashAfter NVARCHAR(64) NULL,
+                DefinitionBefore NVARCHAR(MAX) NULL, Outcome NVARCHAR(30) NOT NULL, Error NVARCHAR(2000) NULL, Checks NVARCHAR(MAX) NULL);
+            CREATE INDEX IX_ProfilerDeployments ON rpt.ProfilerDeployments (FixId);
+            """,
+        }),
+        new("prof-002-paths-calls-backups", "SQL Profiler: execution path per call, the call a fix came from, backup procedure created before apply", new[]
+        {
+            "ALTER TABLE rpt.ProfilerCalls ADD Path NVARCHAR(1000) NULL;",
+            "ALTER TABLE rpt.ProfilerFixes ADD SessionId BIGINT NULL, CallId BIGINT NULL;",
+            "ALTER TABLE rpt.ProfilerDeployments ADD BackupName NVARCHAR(260) NULL;",
+        }),
+    };
+
+    /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>
+    public static async Task ApplyAsync(SqlConnection conn, ILogger logger)
+    {
+        await using (var create = new SqlCommand("""
+            IF OBJECT_ID('rpt.SchemaMigrations') IS NULL
+            CREATE TABLE rpt.SchemaMigrations (Id NVARCHAR(100) NOT NULL CONSTRAINT PK_SchemaMigrations PRIMARY KEY, Description NVARCHAR(500) NULL, AppliedUtc DATETIME2 NOT NULL);
+            """, conn)) await create.ExecuteNonQueryAsync();
+
+        foreach (var m in All)
+        {
+            // An application lock makes concurrent starts take turns instead of colliding on CREATE TABLE.
+            await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+            await using (var lk = new SqlCommand("DECLARE @r int; EXEC @r = sp_getapplock @Resource = N'vishai-migrations', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = 60000; SELECT @r;", conn, tx))
+                if (Convert.ToInt32(await lk.ExecuteScalarAsync()) < 0) throw new InvalidOperationException("Could not take the migration lock within 60 seconds.");
+            await using (var chk = new SqlCommand("SELECT COUNT(*) FROM rpt.SchemaMigrations WHERE Id = @id", conn, tx))
+            {
+                chk.Parameters.AddWithValue("@id", m.Id);
+                if (Convert.ToInt32(await chk.ExecuteScalarAsync()) > 0) { await tx.RollbackAsync(); continue; }
+            }
+            foreach (var sql in m.Statements)
+                await using (var cmd = new SqlCommand(sql, conn, tx) { CommandTimeout = 120 }) await cmd.ExecuteNonQueryAsync();
+            await using (var ins = new SqlCommand("INSERT rpt.SchemaMigrations (Id, Description, AppliedUtc) VALUES (@id, @d, SYSUTCDATETIME())", conn, tx))
+            {
+                ins.Parameters.AddWithValue("@id", m.Id); ins.Parameters.AddWithValue("@d", m.Description);
+                await ins.ExecuteNonQueryAsync();
+            }
+            await tx.CommitAsync();
+            logger.LogInformation("Applied migration {Migration}.", m.Id);
+        }
+    }
+}

@@ -1,0 +1,36 @@
+@page
+@{ ViewData["Title"] = "AI tuning"; }
+
+<div data-mon-page="tuning">
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a></div>
+        <h3 class="mb-0">AI performance tuning</h3>
+        <div class="text-muted small">Claude reviews waits, top queries, missing / unused indexes, statistics, fragmentation and Query Store regressions, then proposes fixes with the evidence, the risk and a rollback.</div>
+    </div>
+
+    <div class="card p-3 mb-3">
+        <div class="mb-2" id="t-ai"></div>
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4"><label class="form-label small mb-1">Server</label><select id="t-target" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4"><label class="form-label small mb-1">Database</label><select id="t-db" class="form-select form-select-sm"></select></div>
+            <div class="col-md-4 d-flex flex-wrap gap-2">
+                <button class="btn btn-primary no-busy" id="t-go" type="button">✨ Analyze with AI</button>
+                <button class="btn btn-outline-primary no-busy" id="t-all" type="button" title="One analysis per database on every monitored server">Analyze all databases</button>
+            </div>
+        </div>
+        <div id="t-msg" class="mt-2"></div>
+        <div class="small text-muted mt-2">
+            What leaves your network: DMV statistics, object and index names, and query text with string/number literals replaced by <code>?</code>. Never table data.
+            "Apply" is offered only for single, whitelisted statements (create index, update statistics, rebuild/reorganize, force Query Store plan, recompile) on servers where an admin ticked
+            <b>Allow changes</b>. Everything else is advice you can copy into SSMS.
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="mb-0">Analyses</h5>
+        <select id="t-filter" class="form-select form-select-sm w-auto"></select>
+    </div>
+    <div id="t-runs"><div class="text-muted p-3">Loading…</div></div>
+</div>
+
+@section Scripts { <script src="~/js/monitor.js" asp-append-version="true"></script> }

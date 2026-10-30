@@ -1,0 +1,24 @@
+{
+  "id": "/m",
+  "name": "VishAi Mobile",
+  "short_name": "VishAi",
+  "description": "Watch your SQL Server estate, clear alerts and fix problems from your phone. Every action runs on your VishAi server.",
+  "start_url": "/m",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1020",
+  "theme_color": "#4f46e5",
+  "categories": ["productivity", "utilities", "business"],
+  "icons": [
+    { "src": "/img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/img/vishai-logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Alerts", "short_name": "Alerts", "url": "/m#/alerts", "icons": [{ "src": "/img/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Servers", "short_name": "Servers", "url": "/m#/servers", "icons": [{ "src": "/img/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Ask VishAI", "short_name": "Ask", "url": "/m#/ask", "icons": [{ "src": "/img/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

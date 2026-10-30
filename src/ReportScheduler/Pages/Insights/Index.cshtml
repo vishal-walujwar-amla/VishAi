@@ -1,0 +1,15 @@
+@page
+@{ ViewData["Title"] = "Insights"; }
+
+<div class="mb-3">
+    <h3 class="mb-0">Insights</h3>
+    <div class="text-muted small">AI and rule-based tools that write, check and tune your databases. Pick a tile.</div>
+</div>
+
+@await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).Where(g => g.Key == NavCatalog.Intelligence), new ViewDataDictionary(ViewData) { { "layoutKey", "insights" } })
+
+<div class="row g-3 mt-1">
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">🧠 AI Query Assistant</div><div class="small text-muted mt-1">Sees table and column names only, never your data. Every query is checked to be a single read-only SELECT and compiled against the live schema before you can run it.</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">🛡️ Data Quality Monitor</div><div class="small text-muted mt-1">Rule-based, no AI and no data leaves the server. Checks the whole schema, profiles a bounded sample of each large table and keeps a score history.</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="fw-semibold">📈 Performance Advisor</div><div class="small text-muted mt-1">Reads DMVs only. Scores the database and proposes scripts for you to review: it never changes anything itself.</div></div></div>
+</div>

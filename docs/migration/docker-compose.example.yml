@@ -1,0 +1,18 @@
+# Example only: no secrets here. Set ConnectionStrings__SchedulerDb and Admin__Password from your secret store, not this file.
+services:
+  vishai:
+    image: vishai
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    environment:
+      Migration__ScriptPath: /data/migration
+      Migration__KeepScriptDays: "30"
+      Hosting__BehindProxy: "true"
+      # ConnectionStrings__SchedulerDb: <from your secret store>
+      # Admin__Password: <from your secret store>
+    volumes:
+      - vishai-tmp:/data/tmp
+      - vishai-migration:/data/migration
+volumes:
+  vishai-tmp: {}
+  vishai-migration: {}

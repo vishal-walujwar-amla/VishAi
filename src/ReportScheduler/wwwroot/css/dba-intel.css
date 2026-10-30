@@ -1,0 +1,47 @@
+/* DBA Intelligence pages. Colors are translucent so they read on both the light and the dark theme. */
+.dst { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .03em; padding: .18rem .6rem; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+.dst-Healthy { background: rgba(22, 163, 74, .15); color: #16a34a; }
+.dst-Warning { background: rgba(234, 138, 12, .17); color: #c2680a; }
+.dst-Critical, .dst-Emergency { background: rgba(220, 38, 38, .15); color: #dc2626; }
+.dst-Unreachable { background: #7f1d1d; color: #fff; }
+.dst-Unknown { background: rgba(100, 116, 139, .18); color: #64748b; }
+.dst-Stale { background: rgba(180, 83, 9, .16); color: #b45309; }
+.dst-PermissionMissing { background: rgba(147, 51, 234, .15); color: #9333ea; }
+.dst-MaintenanceSuppressed { background: rgba(37, 99, 235, .14); color: #2563eb; }
+.dst-Unsupported, .dst-NotMonitored, .dst-NotApplicable, .dst-NeverRun { background: transparent; color: #64748b; border-color: rgba(100, 116, 139, .4); }
+.dst-Ok, .dst-Completed, .dst-Supported, .dst-Valid, .dst-Compliant, .dst-Continuous, .dst-Sent { background: rgba(22, 163, 74, .15); color: #16a34a; }
+.dst-Partial, .dst-CompletedLate, .dst-Pending, .dst-Running, .dst-Superseded, .dst-PartiallyCompliant, .dst-Digested, .dst-Sending, .dst-Open, .dst-Acknowledged, .dst-Info { background: rgba(37, 99, 235, .13); color: #2563eb; }
+.dst-Failed, .dst-Missed, .dst-Overdue, .dst-Invalid, .dst-Broken, .dst-NonCompliant, .dst-DeadLetter, .dst-Escalated { background: rgba(220, 38, 38, .15); color: #dc2626; }
+.dst-BrokenHistorical { background: rgba(234, 138, 12, .17); color: #c2680a; }
+.dst-Suppressed { background: rgba(37, 99, 235, .14); color: #2563eb; }
+.dst-Resolved { background: rgba(22, 163, 74, .15); color: #16a34a; }
+
+.dba-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .75rem; }
+.dba-kpi { border: 1px solid var(--bs-border-color); border-radius: .75rem; padding: .7rem .9rem; background: var(--bs-body-bg); cursor: pointer; text-align: left; box-shadow: var(--va-card-shadow); transition: transform .12s, box-shadow .12s; }
+.dba-kpi:hover { transform: translateY(-1px); box-shadow: var(--va-card-shadow-hover); }
+.dba-kpi.on { outline: 2px solid var(--va-1); }
+.dba-kpi .n { font-size: 1.7rem; font-weight: 700; line-height: 1.1; }
+.dba-kpi .l { font-size: .74rem; color: var(--bs-secondary-color); text-transform: uppercase; letter-spacing: .05em; }
+.dba-reason { font-size: .78rem; color: var(--bs-secondary-color); }
+.dba-tabs .nav-link { cursor: pointer; }
+.dba-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .8rem; }
+.dba-script { background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .6rem .75rem; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; }
+.dba-bar { height: 12px; border-radius: 6px; background: var(--bs-tertiary-bg); overflow: hidden; position: relative; }
+.dba-bar > span { display: block; height: 100%; border-radius: 6px; }
+.dba-bar .mark { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(0, 0, 0, .35); }
+.dba-vol { border: 1px solid var(--bs-border-color); border-radius: .75rem; padding: .85rem 1rem; background: var(--bs-body-bg); box-shadow: var(--va-card-shadow); }
+.dba-contract dt { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--bs-secondary-color); margin-top: .6rem; }
+.dba-contract dd { margin-bottom: 0; }
+.dba-timeline { border-left: 2px solid var(--bs-border-color); margin-left: .4rem; padding-left: 1rem; }
+.dba-timeline .ev { position: relative; padding-bottom: .8rem; }
+.dba-timeline .ev::before { content: ''; position: absolute; left: -1.38rem; top: .35rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--va-1); }
+.dba-clock { display: grid; grid-template-columns: auto 1fr; gap: .15rem .9rem; font-size: .82rem; }
+.dba-clock b { color: var(--bs-secondary-color); font-weight: 600; }
+.dba-help { font-size: .76rem; color: var(--bs-secondary-color); }
+.dba-field.overridden { border-left: 3px solid var(--va-1); padding-left: .6rem; }
+.dba-occ-late td { background: rgba(234, 138, 12, .06); }
+.dba-occ-bad td { background: rgba(220, 38, 38, .06); }
+.dba-banner { border-radius: .6rem; padding: .6rem .9rem; font-size: .88rem; border: 1px solid transparent; }
+.dba-banner.warning { background: rgba(234, 138, 12, .12); border-color: rgba(234, 138, 12, .35); }
+.dba-banner.info { background: rgba(37, 99, 235, .1); border-color: rgba(37, 99, 235, .3); }
+.dba-banner.danger { background: rgba(220, 38, 38, .1); border-color: rgba(220, 38, 38, .35); }

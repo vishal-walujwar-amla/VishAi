@@ -1,0 +1,134 @@
+/* VishAi navigation state and search.
+ *
+ * 1. VAState: the state a person sees (tab, panel, database, filters) lives in the URL, so Back / Forward / reload return to exactly that point.
+ *    Pages call VAState.set({...}, push) when the user changes something and VAState.onPop(fn) to re-apply it on Back / Forward.
+ * 2. Scroll position is saved per history entry and restored once the page has finished loading its data.
+ * 3. Bootstrap tabs keep their selection in the address (#tab-id).
+ * 4. Search: every table with enough rows gets a "Search this table" box, and every page of tiles gets a tile search. No per-page code needed.
+ */
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ 1. URL state
+  var popHandlers = [];
+  var VAState = {
+    get: function (k) { return new URLSearchParams(location.search).get(k); },
+    set: function (obj, push) {
+      var u = new URL(location.href), changed = false;
+      Object.keys(obj).forEach(function (k) {
+        var v = obj[k], cur = u.searchParams.get(k);
+        if (v === null || v === undefined || v === '') { if (cur !== null) { u.searchParams.delete(k); changed = true; } }
+        else if (String(v) !== cur) { u.searchParams.set(k, String(v)); changed = true; }
+      });
+      if (!changed) return;
+      try { (push ? history.pushState : history.replaceState).call(history, { va: 1 }, '', u.pathname + u.search + u.hash); } catch (e) { /* sandboxed */ }
+    },
+    onPop: function (fn) { popHandlers.push(fn); }
+  };
+  window.VAState = VAState;
+  window.addEventListener('popstate', function () {
+    popHandlers.forEach(function (fn) { try { fn(); } catch (e) { /* one page's handler must not break the others */ } });
+    restoreScroll(true);
+  });
+
+  // ------------------------------------------------------------------ 2. scroll
+  try { history.scrollRestoration = 'manual'; } catch (e) { /* ignore */ }
+  var scrollKey = function () { return 'va-sy:' + location.pathname + location.search; };
+  var saveTimer = null;
+  function saveScroll() { try { sessionStorage.setItem(scrollKey(), String(Math.round(window.scrollY))); } catch (e) { /* ignore */ } }
+  window.addEventListener('scroll', function () { clearTimeout(saveTimer); saveTimer = setTimeout(saveScroll, 120); }, { passive: true });
+  window.addEventListener('pagehide', saveScroll);
+  function restoreScroll(force) {
+    var y = 0;
+    try { y = Number(sessionStorage.getItem(scrollKey())) || 0; } catch (e) { /* ignore */ }
+    if (!y) return;
+    var nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+    if (!force && nav.type !== 'back_forward' && nav.type !== 'reload') return;
+    var tries = 0, t = setInterval(function () {                          // pages draw their data after load: wait until it is tall enough
+      tries++;
+      if (document.documentElement.scrollHeight >= y + window.innerHeight - 40 || tries > 40) { window.scrollTo(0, y); clearInterval(t); }
+    }, 100);
+  }
+  window.addEventListener('load', function () { restoreScroll(false); });
+
+  // ------------------------------------------------------------------ 3. bootstrap tabs in the address
+  document.addEventListener('shown.bs.tab', function (e) {
+    var t = e.target && e.target.getAttribute && e.target.getAttribute('data-bs-target');
+    if (!t || t.charAt(0) !== '#' || e.target.closest('#group-tabs')) return;
+    if (location.hash !== t) { try { history.pushState({ va: 1 }, '', location.pathname + location.search + t); } catch (err) { /* ignore */ } }
+  });
+  var initialTabs = [];
+  document.addEventListener('DOMContentLoaded', function () { initialTabs = Array.prototype.slice.call(document.querySelectorAll('[data-bs-toggle="tab"].active')).filter(function (b) { return !b.closest('#group-tabs'); }); });
+  function showTabFromHash() {
+    if (!window.bootstrap) return;
+    if (!location.hash) { initialTabs.forEach(function (b) { if (b.isConnected && !b.classList.contains('active')) bootstrap.Tab.getOrCreateInstance(b).show(); }); return; }
+    var btn = document.querySelector('[data-bs-toggle="tab"][data-bs-target="' + CSS.escape(location.hash).replace(/^\\#/, '#') + '"]') || document.querySelector('[data-bs-toggle="tab"][data-bs-target="' + location.hash + '"]');
+    if (btn && !btn.classList.contains('active')) bootstrap.Tab.getOrCreateInstance(btn).show();
+  }
+  window.addEventListener('hashchange', showTabFromHash);
+  window.addEventListener('popstate', showTabFromHash);
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(showTabFromHash, 0); });
+
+  // ------------------------------------------------------------------ 4a. table search
+  var remembered = {};   // page + table position -> last query, so a table that is redrawn (live refresh) keeps its filter
+  function plain(s) { return (s || '').toLowerCase(); }
+
+  function attachTable(t, idx) {
+    if (t.getAttribute('data-va-filter') || t.closest('[data-no-filter], .modal, .va-tfilter') || t.closest('thead') ) return;
+    var body = t.tBodies[0]; if (!body) return;
+    var isDetail = function (r) { return r.classList.contains('collapse') || r.hasAttribute('data-histrow'); };
+    var rows = Array.prototype.filter.call(body.rows, function (r) { return !isDetail(r); });
+    if (rows.length < 4) return;
+    t.setAttribute('data-va-filter', '1');
+    var wrap = t.closest('.table-responsive') || t;
+    var box = document.createElement('div'); box.className = 'va-tfilter px-3 py-2';
+    box.innerHTML = '<input type="search" class="form-control form-control-sm" style="max-width:340px" placeholder="Search this table…" aria-label="Search this table"><span class="small text-muted ms-2" data-count></span>';
+    wrap.parentNode.insertBefore(box, wrap);
+    var input = box.firstChild, count = box.querySelector('[data-count]'), key = location.pathname + '#' + idx;
+    function apply() {
+      var q = plain(input.value).trim(), shown = 0;
+      Array.prototype.forEach.call(body.rows, function (r, i) {
+        if (isDetail(r)) return;
+        var hit = !q || plain(r.textContent).indexOf(q) >= 0;
+        r.style.display = hit ? '' : 'none'; if (hit) shown++;
+        var n = body.rows[i + 1]; while (n && isDetail(n)) { n.style.display = hit ? '' : 'none'; n = n.nextElementSibling; }
+      });
+      count.textContent = q ? shown + ' of ' + rows.length : '';
+      remembered[key] = input.value;
+    }
+    input.addEventListener('input', apply);
+    if (remembered[key]) { input.value = remembered[key]; apply(); }
+  }
+  function wrapTables() {
+    Array.prototype.forEach.call(document.querySelectorAll('main table.table'), function (t) {
+      if (t.closest('.table-responsive') || t.closest('.modal') || t.getAttribute('data-va-wrapped')) return;
+      t.setAttribute('data-va-wrapped', '1');
+      var w = document.createElement('div'); w.className = 'table-responsive'; t.parentNode.insertBefore(w, t); w.appendChild(t);
+    });
+  }
+  function attachAll() {
+    wrapTables(); Array.prototype.forEach.call(document.querySelectorAll('main table.table'), attachTable); }
+
+  // ------------------------------------------------------------------ 4b. tile search (home, dashboard, hubs)
+  function attachTiles() {
+    var main = document.querySelector('main'); if (!main || main.querySelector('#va-tile-q')) return;
+    var sections = main.querySelectorAll('.va-tile-section:not(.va-tile-section-compact)');
+    if (!sections.length) return;
+    var box = document.createElement('div'); box.className = 'mb-3';
+    box.innerHTML = '<input id="va-tile-q" type="search" class="form-control" style="max-width:420px" placeholder="Search tools…" aria-label="Search tools">';
+    sections[0].parentNode.insertBefore(box, sections[0]);
+    box.firstChild.addEventListener('input', function (e) {
+      var q = plain(e.target.value).trim();
+      Array.prototype.forEach.call(sections, function (s) {
+        var any = false;
+        Array.prototype.forEach.call(s.querySelectorAll('.va-tile'), function (t) { var hit = !q || plain(t.textContent).indexOf(q) >= 0; t.style.display = hit ? '' : 'none'; if (hit) any = true; });
+        s.style.display = any ? '' : 'none';
+      });
+    });
+  }
+
+  var pending = null;
+  function scan() { pending = null; attachAll(); attachTiles(); }
+  new MutationObserver(function () { if (!pending) pending = setTimeout(scan, 250); }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', scan);
+})();

@@ -1,0 +1,57 @@
+@page
+@model DashboardModel
+@{ ViewData["Title"] = "Dashboard"; }
+
+<div class="db-head">
+    <div>
+        <div class="text-muted small">Welcome back, <b>@(User.FindFirst("display")?.Value ?? User.Identity?.Name)</b>. Live status of the modules you can use.</div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <span class="db-updated" id="db-updated" aria-live="polite">Loading…</span>
+        <button type="button" class="btn btn-sm btn-outline-primary no-busy" id="db-refresh" aria-label="Refresh dashboard">↻ Refresh</button>
+    </div>
+</div>
+
+<div id="db-error" class="alert alert-danger d-none" role="alert"></div>
+
+<section aria-labelledby="db-kpi-title">
+    <h2 class="db-section-title" id="db-kpi-title">At a glance</h2>
+    <div class="db-kpis" id="db-kpis" aria-busy="true">
+        @for (var i = 0; i < 4; i++)
+        {
+            <div class="db-kpi" aria-hidden="true"><span class="va-skel" style="width:60%"></span><span class="va-skel lg"></span></div>
+        }
+    </div>
+</section>
+
+@if (Model.QuickActions.Count > 0)
+{
+    <section aria-labelledby="db-qa-title">
+        <h2 class="db-section-title" id="db-qa-title">Quick actions</h2>
+        <div class="db-actions">
+            @foreach (var t in Model.QuickActions)
+            {
+                <a href="@t.Url" title="@t.Description"><span aria-hidden="true">@t.Icon</span>@t.Title</a>
+            }
+        </div>
+    </section>
+}
+
+<section aria-labelledby="db-act-title">
+    <h2 class="db-section-title" id="db-act-title">Status and recent activity</h2>
+    <div class="db-grid" id="db-cards" aria-busy="true">
+        @for (var i = 0; i < 2; i++)
+        {
+            <div class="db-card" aria-hidden="true"><header><span class="va-skel" style="width:40%"></span></header><div class="p-3"><span class="va-skel mb-2"></span><span class="va-skel mb-2" style="width:80%"></span><span class="va-skel" style="width:65%"></span></div></div>
+        }
+    </div>
+</section>
+
+<section aria-labelledby="db-tools-title" class="mt-2">
+    <h2 class="db-section-title" id="db-tools-title">All your tools</h2>
+    @await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).SelectMany(g => g).Where(t => t != NavCatalog.Home).GroupBy(t => t.Group), new ViewDataDictionary(ViewData) { { "layoutKey", "dashboard" } })
+</section>
+
+@section Scripts {
+<script src="~/js/dashboard.js" asp-append-version="true"></script>
+}

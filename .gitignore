@@ -1,0 +1,41 @@
+# build output
+bin/
+obj/
+publish/
+publish-test/
+TestResults/
+*.nupkg
+
+# editors
+.vs/
+.vscode/
+*.user
+*.suo
+.idea/
+
+# local settings and secrets (secrets live in user-secrets or environment variables, never in files)
+appsettings.*.local.json
+*.pfx
+*.p12
+*.key
+.env
+.env.*
+secrets.json
+
+# generated reports and logs
+reports/
+*.log
+docker-*.log
+
+# python (browser QA)
+__pycache__/
+*.pyc
+
+# misc
+package-lock.json
+node_modules/
+*.bacpac
+*.bak
+
+# local helper with a machine password (never commit)
+/Start-VishAI.ps1

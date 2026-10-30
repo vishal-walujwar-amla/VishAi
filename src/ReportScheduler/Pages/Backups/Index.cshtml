@@ -1,0 +1,145 @@
+@page
+@model ReportScheduler.Pages.Backups.IndexModel
+@{ ViewData["Title"] = "Database backups"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h3 class="mb-0">Database backup automation</h3>
+        <div class="text-muted small">Back up Azure SQL into your Blob Storage, on a schedule or once, and email a secure download link.</div>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-outline-secondary" asp-page="Settings">Storage &amp; access</a>
+        <a class="btn btn-success" asp-page="RunNow">⚡ Back up now</a>
+        <a class="btn btn-primary" asp-page="Edit">+ Scheduled job</a>
+    </div>
+</div>
+
+@if (Model.StorageAccountCount == 0)
+{
+    <div class="alert alert-warning">No backup storage account yet. <a asp-page="Settings" asp-route-add="true">Add a storage account</a> before running a backup.</div>
+}
+
+<div class="row g-3 mb-4" id="status">
+    <div class="col-6 col-lg-3"><div class="card p-3 h-100"><div class="text-muted small">Running now</div><div class="stat @(Model.RunningCount > 0 ? "text-primary" : "")">@Model.RunningCount</div></div></div>
+    <div class="col-6 col-lg-3"><div class="card p-3 h-100"><div class="text-muted small">Succeeded (24 h)</div><div class="stat text-success">@Model.Succeeded24h</div></div></div>
+    <div class="col-6 col-lg-3"><div class="card p-3 h-100"><div class="text-muted small">Failed (24 h)</div><div class="stat @(Model.Failed24h > 0 ? "text-danger" : "text-success")">@Model.Failed24h</div></div></div>
+    <div class="col-6 col-lg-3"><div class="card p-3 h-100">
+        <div class="text-muted small">Last successful backup</div>
+        @if (Model.LastSuccess is { } ls)
+        {
+            <div class="fw-semibold">@ls.StartedUtc.ToString("dd MMM yyyy HH:mm") UTC</div>
+            <div class="small text-muted text-truncate" title="@ls.BlobName">@ls.BlobName · @(ls.SizeBytes is long b ? BackupJob.FormatSize(b) : "")</div>
+        }
+        else { <div class="text-muted">none yet</div> }
+    </div></div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header bg-white fw-semibold">Scheduled backup jobs</div>
+    <div class="table-responsive">    <table class="table mb-0 align-middle">
+        <thead><tr><th>Job</th><th>Database</th><th class="d-none d-xl-table-cell">Type</th><th class="d-none d-lg-table-cell">Schedule</th><th class="d-none d-xl-table-cell">Sends to</th><th class="d-none d-lg-table-cell">Est. time</th><th>Last run</th><th class="d-none d-md-table-cell">Next run</th><th class="text-end">Actions</th></tr></thead>
+        <tbody>
+        @if (!Model.Jobs.Any())
+        {
+            <tr><td colspan="9" class="text-muted p-4">No scheduled jobs yet. Click <b>Scheduled job</b>, or run a single backup with <b>Back up now</b>.</td></tr>
+        }
+        @foreach (var j in Model.Jobs)
+        {
+            var tz = TimeZoneHelper.Find(j.TimeZoneId);
+            Model.Recurring.TryGetValue(j.Id, out var rj);
+            <tr>
+                <td><a asp-page="Edit" asp-route-id="@j.Id"><b>@j.Name</b></a>@if (!j.IsEnabled) { <span class="badge bg-secondary ms-1">Paused</span> }</td>
+                <td>@(j.DatabaseName ?? "(connection default)")<div class="small text-muted">@j.TargetDatabase?.Name</div></td>
+                <td class="d-none d-xl-table-cell">@BackupModes.Label(j.Mode)<div class="small text-muted">@(j.StorageAccount?.Name ?? "default storage")</div></td>
+                <td class="small d-none d-lg-table-cell"><code>@j.CronExpression</code><div class="text-muted">@tz.StandardName</div></td>
+                <td class="small d-none d-xl-table-cell">@j.Recipients</td>
+                <td class="small d-none d-lg-table-cell">@(Model.Estimates.TryGetValue(j.Id, out var est) ? est : "—")</td>
+                <td class="small">@if (j.LastRunUtc is DateTime lr) { <span>@lr.ToString("dd MMM HH:mm") UTC</span> <span class="status-badge status-@j.LastStatus">@j.LastStatus</span> } else { <span class="text-muted">never</span> }</td>
+                <td class="small d-none d-md-table-cell">@(rj?.NextExecution is DateTime n ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(n, DateTimeKind.Utc), tz).ToString("dd MMM HH:mm") : "—")</td>
+                <td class="text-end text-nowrap">
+                    <form method="post" asp-page-handler="Run" asp-route-id="@j.Id" class="d-inline" onsubmit="return confirm('Start this backup now?');"><button type="submit" class="btn btn-sm btn-outline-success">Run now</button></form>
+                    <form method="post" asp-page-handler="Toggle" asp-route-id="@j.Id" class="d-inline"><button type="submit" class="btn btn-sm btn-outline-secondary">@(j.IsEnabled ? "Pause" : "Enable")</button></form>
+                    <a class="btn btn-sm btn-outline-primary" asp-page="Edit" asp-route-id="@j.Id">Edit</a>
+                    <form method="post" asp-page-handler="Delete" asp-route-id="@j.Id" class="d-inline" onsubmit="return confirm('Delete this backup job? Files already in storage are kept.');"><button type="submit" class="btn btn-sm btn-outline-danger">Delete</button></form>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>    </div>
+</div>
+
+<div class="card" @(Model.AnyRunning ? "data-running" : "")>
+    <div class="card-header bg-white fw-semibold d-flex justify-content-between">
+        <span>Recent backup runs <span class="text-muted fw-normal small">· scheduled and one-time</span></span>
+        @if (Model.AnyRunning) { <span class="small text-muted">auto-refreshing every 10 s…</span> }
+    </div>
+    <div class="table-responsive">    <table class="table table-sm mb-0 align-middle">
+        <thead><tr><th>When (UTC)</th><th>Job</th><th class="d-none d-md-table-cell">Database</th><th>Status</th><th class="d-none d-lg-table-cell">File</th><th class="text-end d-none d-md-table-cell">Size</th><th class="text-end">Time</th><th class="d-none d-lg-table-cell">By</th></tr></thead>
+        <tbody>
+        @if (!Model.Runs.Any())
+        {
+            <tr><td colspan="8" class="text-muted p-3">No runs yet.</td></tr>
+        }
+        @foreach (var r in Model.Runs)
+        {
+            var running = Model.IsRunning(r);
+            var stale = Model.IsStale(r);
+            var elapsed = DateTime.UtcNow - r.StartedUtc;
+            <tr>
+                <td>@r.StartedUtc.ToString("dd MMM HH:mm")</td>
+                <td>@r.Job?.Name@if (r.Job?.IsOneTime == true) { <span class="badge bg-info-subtle text-info-emphasis ms-1">one-time</span> }</td>
+                <td class="small d-none d-md-table-cell">@r.DatabaseName</td>
+                <td style="min-width:220px">
+                    @if (running)
+                    {
+                        <span class="status-badge status-Running">Running</span>
+                        @if (!string.IsNullOrEmpty(r.Phase)) { <div class="small fw-semibold mt-1">⚙ @r.Phase</div> }
+                        @if (r.EstimatedMs is long em && em > 0)
+                        {
+                            var pct = Math.Min(95, (int)(elapsed.TotalMilliseconds / em * 100));
+                            var left = TimeSpan.FromMilliseconds(Math.Max(0, em - elapsed.TotalMilliseconds));
+                            <div class="progress mt-1" style="height:6px" role="progressbar" aria-valuenow="@pct" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:@pct%"></div></div>
+                            <div class="small text-muted">elapsed @BackupEstimator.Humanize(elapsed) · est. total @BackupEstimator.Humanize(TimeSpan.FromMilliseconds(em))@(elapsed.TotalMilliseconds > em ? " (taking longer than estimated)" : " · ~" + BackupEstimator.Humanize(left) + " left")</div>
+                        }
+                        else
+                        {
+                            <div class="progress mt-1" style="height:6px"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:100%"></div></div>
+                            <div class="small text-muted">elapsed @BackupEstimator.Humanize(elapsed) · no estimate (size unknown)</div>
+                        }
+                    }
+                    else if (stale)
+                    {
+                        <span class="status-badge status-Failed">Interrupted?</span>
+                        <div class="small text-muted">This backup's process stopped before it finished (the app was restarted). If a newer run of the same backup is Running, it was restarted automatically; otherwise check the storage container.</div>
+                    }
+                    else
+                    {
+                        <span class="status-badge status-@r.Status">@r.Status</span>
+                        @if (r.Status == "Failed" && !string.IsNullOrEmpty(r.Phase)) { <div class="small text-muted">@r.Phase</div> }
+                        @if (!string.IsNullOrEmpty(r.Error))
+                        {
+                            <details class="small"><summary class="text-danger">error</summary><pre class="mb-0" style="white-space:pre-wrap;max-width:560px">@(r.Error.Length > 1200 ? r.Error[..1200] + "…" : r.Error)</pre></details>
+                        }
+                    }
+                </td>
+                <td class="small font-monospace d-none d-lg-table-cell">@r.BlobName</td>
+                <td class="text-end d-none d-md-table-cell">@(r.SizeBytes is long sz ? BackupJob.FormatSize(sz) : "—")</td>
+                <td class="text-end">@(running ? "…" : TimeSpan.FromMilliseconds(r.DurationMs).ToString(r.DurationMs >= 3600000 ? @"h\:mm\:ss" : @"m\:ss"))</td>
+                <td class="small text-muted d-none d-lg-table-cell">@r.TriggeredBy</td>
+            </tr>
+        }
+        </tbody>
+    </table>    </div>
+</div>
+
+@section Scripts {
+@if (Model.AnyRunning)
+{
+    <script>setTimeout(function () { location.reload(); }, 10000);</script>
+}
+}
+
+
+
+
+

@@ -1,0 +1,71 @@
+@page
+@{ ViewData["Title"] = "Downloads"; }
+
+<div data-downloads>
+    <div class="mb-3">
+        <h3 class="mb-0">📥 Downloads &amp; mobile app</h3>
+        <div class="text-muted small">Take VishAi with you. The mobile app is hosted by this server, so it is always the latest version and needs nothing from an app store.</div>
+    </div>
+
+    <div class="alert alert-warning small d-none" id="dl-https"><b>This address is not HTTPS.</b> Phones only allow installing an app from a secure (https://) address. Publish VishAi behind HTTPS (see <code>deploy/IIS.md</code>) and open this page from that address.</div>
+
+    <div class="row g-3">
+        <div class="col-lg-7">
+            <div class="card p-3 h-100">
+                <div class="d-flex gap-3 align-items-start">
+                    <img src="~/img/icon-192.png" alt="" width="72" height="72" style="border-radius:16px" />
+                    <div class="flex-grow-1">
+                        <h5 class="mb-1">VishAi Mobile <span class="badge text-bg-primary align-middle">App</span></h5>
+                        <div class="small text-muted mb-2">Alerts, server health, one-click fixes, SQL Agent jobs and the VishAI assistant, on your phone. Works on Android, iPhone and iPad.</div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button class="btn btn-primary no-busy" id="dl-install" hidden>⬇ Install the app</button>
+                            <a class="btn btn-outline-primary" href="/m" target="_blank" rel="noopener">Open the mobile app</a>
+                            <button class="btn btn-outline-secondary no-busy" id="dl-copy">Copy link</button>
+                        </div>
+                        <div class="small mt-2" id="dl-state"></div>
+                    </div>
+                </div>
+                <hr>
+                <div class="fw-semibold mb-1">How to install</div>
+                <div class="row g-3 small">
+                    <div class="col-md-6"><b>Android (Chrome)</b><ol class="mb-0 ps-3"><li>Open the link or scan the code.</li><li>Sign in.</li><li>Tap <b>Install app</b> (or ⋮ → <i>Install app</i> / <i>Add to Home screen</i>).</li></ol></div>
+                    <div class="col-md-6"><b>iPhone / iPad (Safari)</b><ol class="mb-0 ps-3"><li>Open the link in <b>Safari</b>.</li><li>Sign in.</li><li>Tap <b>Share</b> → <b>Add to Home Screen</b>.</li></ol></div>
+                    <div class="col-md-6"><b>Windows / Mac (Chrome, Edge)</b><ol class="mb-0 ps-3"><li>Open the link.</li><li>Click the install icon in the address bar.</li></ol></div>
+                    <div class="col-md-6"><b>Updates</b><div>None needed: the app updates itself from this server.</div></div>
+                </div>
+                <div class="alert alert-info small mt-3 mb-0"><b>How a fix from your phone works.</b> The phone only sends a request to this server. The server shows you the exact T-SQL, runs it over its own VPN and SQL logins after you confirm, and writes it to the audit log. Your phone never connects to SQL Server and needs no VPN.</div>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="card p-3 mb-3 text-center">
+                <div class="fw-semibold mb-2">Scan with your phone</div>
+                <div id="dl-qr" class="mx-auto" style="width:210px;height:210px"></div>
+                <div class="small text-muted mt-2 text-break" id="dl-url"></div>
+            </div>
+            <div class="card p-3">
+                <div class="fw-semibold mb-1">Android APK or an app store listing?</div>
+                <div class="small text-muted">A native APK cannot be built on this server (it needs the Android SDK). If you want one for your own distribution, wrap this app with <b>PWABuilder</b> (pwabuilder.com) or Bubblewrap: give it the address of this server and it produces a signed APK or AAB from the same manifest (<code>/m.webmanifest</code>). The wrapped app still talks only to this server.</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+    <script>
+    (function () {
+      var url = location.origin + '/m';
+      document.getElementById('dl-url').textContent = url;
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') document.getElementById('dl-https').classList.remove('d-none');
+      try { var qr = qrcode(0, 'M'); qr.addData(url); qr.make(); document.getElementById('dl-qr').innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); } catch (e) { document.getElementById('dl-qr').textContent = 'QR code unavailable'; }
+      var btn = document.getElementById('dl-install'), state = document.getElementById('dl-state'), evt = null;
+      var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+      if (standalone) state.innerHTML = '<span class="text-success">✔ You are already running the installed app.</span>';
+      window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); evt = e; btn.hidden = false; });
+      window.addEventListener('appinstalled', function () { btn.hidden = true; state.innerHTML = '<span class="text-success">✔ Installed.</span>'; });
+      btn.addEventListener('click', async function () { if (!evt) return; evt.prompt(); await evt.userChoice; evt = null; btn.hidden = true; });
+      document.getElementById('dl-copy').addEventListener('click', async function (e) { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied ✔'; } catch (x) { prompt('Copy this link', url); } });
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () { /* optional here */ });
+    })();
+    </script>
+}
