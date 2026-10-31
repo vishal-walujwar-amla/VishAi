@@ -286,6 +286,8 @@
         Object.keys(S.sel).forEach(function (k) { if (!ok[k]) delete S.sel[k]; });
       }
       renderReview();
+      if (!S.brLoadedFor || S.brLoadedFor !== S.ref + '|' + S.db) { S.brLoadedFor = S.ref + '|' + S.db; loadBr(); }
+      if ((c.advice || []).some(function (a) { return a.level === 'warning' && /backup/i.test(a.text); })) $('zu-br-box').open = true;
       if (c.activeRunId && S.runId !== c.activeRunId) loadRun(c.activeRunId);
     }).catch(function (e) { $('zu-version').innerHTML = box('danger', esc(e.message)); $('zu-review').innerHTML = ''; });
   }
@@ -406,6 +408,74 @@
     S.excl[S.exclFor] = { batches: batches, reason: $('zu-excl-reason').value };
     modal('zu-excl').hide(); renderReview();
   });
+
+
+  // ================================================================ optional backup and restore
+  function size(b) { return b == null ? '' : b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : (b / 1048576).toFixed(0) + ' MB'; }
+  function loadBr() {
+    if (mode !== 'upgrade' || !S.ref || !S.db) return;
+    $('zu-br-box').classList.remove('d-none');
+    api('GET', '/dbops?ref=' + q(S.ref) + '&db=' + q(S.db)).then(function (d) {
+      S.br = d; renderBr();
+      clearTimeout(S.brTimer);
+      if (d.ops.some(function (o) { return o.status === 'Queued' || o.status === 'Running'; })) S.brTimer = setTimeout(loadBr, 2000);
+      else if (S.brWasBusy) refreshCheck(true);   // a restore or backup just finished: the version and backup age may have changed
+      S.brWasBusy = d.ops.some(function (o) { return o.status === 'Queued' || o.status === 'Running'; });
+    }).catch(function (e) { $('zu-br').innerHTML = box('danger', esc(e.message)); });
+  }
+  function renderBr() {
+    var d = S.br, h = '';
+    if (!d.available) { $('zu-br').innerHTML = box('info', 'Azure SQL Database keeps automatic backups: use point-in-time restore in the Azure portal if you need to go back. Native backup and restore are not available there.'); return; }
+    if (CAN_RUN) h += '<div class="border rounded p-2 mb-2"><div class="fw-semibold small mb-1">Back up ' + esc(S.db) + ' now</div>' +
+      '<div class="small text-muted mb-1">A copy-only, compressed backup with checksums (it does not disturb your regular backups). Leave the box as it is to use the server\'s backup folder' + (d.managedInstance ? '' : ', or') + ' paste an Azure Blob container URL with a SAS token (write permission).</div>' +
+      '<div class="d-flex flex-wrap gap-2"><input id="zu-bk-dest" class="form-control form-control-sm" style="max-width:560px" placeholder="' + esc(d.managedInstance ? 'https://account.blob.core.windows.net/container?sv=…&sig=…' : (d.defaultBackupDir || 'D:\\Backups') + '   or   https://account.blob.core.windows.net/container?sv=…') + '" value="' + esc(d.managedInstance ? '' : d.defaultBackupDir || '') + '">' +
+      '<button type="button" class="btn btn-sm btn-outline-primary" id="zu-bk-go">Back up</button></div>' +
+      '<div class="small mt-1">' + (d.sizeBytes != null ? 'Database size ' + size(d.sizeBytes) + ' · ' : '') + 'Estimated time: ' + (d.backupEstimateMs != null ? '<b>' + esc(dur(d.backupEstimateMs)) + '</b> <span class="text-muted">(' + esc(d.backupEstimateBasis) + ')</span>' : '<span class="text-muted">' + esc(d.backupEstimateBasis) + '</span>') + '</div><div id="zu-bk-msg" class="small mt-1"></div></div>';
+    if (CAN_MANAGE) h += '<div class="border rounded p-2 mb-2"><div class="fw-semibold small mb-1">Restore from a backup</div>' +
+      '<div class="small text-muted mb-1">1. Paste the backup file: an Azure Blob URL with a SAS token (read permission) or a path the SQL Server can read. 2. Read it to see what it holds and how long it takes. 3. Choose where to restore and confirm.</div>' +
+      '<div class="d-flex flex-wrap gap-2"><input id="zu-rs-src" class="form-control form-control-sm" style="max-width:560px" placeholder="https://account.blob.core.windows.net/container/Shop.bak?sv=…&sig=…   or   D:\\Backups\\Shop.bak">' +
+      '<button type="button" class="btn btn-sm btn-outline-primary" id="zu-rs-read">Read backup</button></div><div id="zu-rs-info" class="mt-2"></div></div>';
+    if (d.ops.length) h += '<div class="table-responsive"><table class="table table-sm zu-tbl mb-0"><thead><tr><th>#</th><th>What</th><th>Status</th><th>Progress</th><th>Time</th></tr></thead><tbody>' + d.ops.map(function (o) {
+      var live = o.status === 'Queued' || o.status === 'Running';
+      var b = o.status === 'Completed' ? badge('success', 'Completed') : o.status === 'Failed' ? badge('danger', 'Failed') : badge('primary', o.status);
+      var time = live ? (o.status === 'Running' ? 'elapsed ' + dur(o.elapsedMs).replace('about ', '') + ' · ' : '') + (o.remainingMs != null ? dur(o.remainingMs) + ' left' : 'time left unknown yet') : o.durationMs != null ? 'took ' + dur(o.durationMs).replace('about ', '') : '';
+      return '<tr><td>' + o.id + '</td><td class="small">' + esc(o.kind) + ' ' + (o.kind === 'Backup' ? 'of <b>' + esc(o.databaseName) + '</b> to ' : 'into <b>' + esc(o.databaseName) + '</b>' + (o.replaceExisting ? ' (replaced)' : ' (new)') + ' from ') + '<span class="zu-cond">' + esc(o.location || '') + '</span>' +
+        '<div class="text-muted">' + esc(o.createdBy || '') + ' · ' + esc(PF.time(o.createdUtc)) + '</div>' + (o.error ? '<div class="text-danger">' + esc(o.error) + '</div>' : '') + '</td><td>' + b + '</td>' +
+        '<td style="min-width:120px"><div class="progress" role="progressbar" aria-label="Progress" aria-valuenow="' + o.percent + '" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar' + (live ? ' progress-bar-striped progress-bar-animated' : o.status === 'Failed' ? ' bg-danger' : ' bg-success') + '" style="width:' + o.percent + '%">' + o.percent + '%</div></div></td>' +
+        '<td class="small">' + esc(time) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+    $('zu-br').innerHTML = h || '<div class="small text-muted">Your role cannot back up or restore.</div>';
+    if ($('zu-bk-go')) $('zu-bk-go').onclick = function () {
+      this.disabled = true; $('zu-bk-msg').textContent = 'Starting…';
+      var btn = this;
+      api('POST', '/dbops/backup', { ref: S.ref, database: S.db, destination: $('zu-bk-dest').value }).then(function () { loadBr(); })
+        .catch(function (e) { $('zu-bk-msg').innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; btn.disabled = false; });
+    };
+    if ($('zu-rs-read')) $('zu-rs-read').onclick = readBackup;
+  }
+  function readBackup() {
+    var src = $('zu-rs-src').value;
+    $('zu-rs-info').innerHTML = '<div class="small text-muted">Reading the backup file…</div>';
+    api('POST', '/dbops/restore/read', { ref: S.ref, source: src }).then(function (i) {
+      var newName = i.databaseName && i.databaseName.toLowerCase() !== S.db.toLowerCase() ? i.databaseName : S.db + '_restored';
+      $('zu-rs-info').innerHTML = '<dl class="zu-kv mb-2"><dt>Backup of</dt><dd><b>' + esc(i.databaseName) + '</b>' + (i.serverName ? ' on ' + esc(i.serverName) : '') + '</dd>' +
+        '<dt>Taken</dt><dd>' + esc(i.finished ? PF.time(i.finished) : '?') + '</dd><dt>Size</dt><dd>' + size(i.compressedSize || i.backupSize) + ' backup · ' + size(i.dataSize) + ' once restored</dd>' +
+        '<dt>Files</dt><dd class="small">' + esc(i.files.map(function (f) { return f.logicalName + ' (' + (f.type === 'L' ? 'log' : 'data') + ', ' + size(f.sizeBytes) + ')'; }).join(', ')) + '</dd>' +
+        '<dt>Estimated time</dt><dd>' + (i.estimateMs != null ? '<b>' + esc(dur(i.estimateMs)) + '</b> <span class="text-muted">(' + esc(i.estimateBasis) + ')</span>' : '<span class="text-muted">' + esc(i.estimateBasis) + '</span>') + '</dd></dl>' +
+        (i.managedInstance ? '' : '<div class="form-check"><input class="form-check-input" type="radio" name="zu-rs-mode" id="zu-rs-replace" value="replace"><label class="form-check-label small" for="zu-rs-replace">Replace <b>' + esc(S.db) + '</b> (other connections to it are closed; its current data is overwritten)</label></div>') +
+        '<div class="form-check d-flex flex-wrap align-items-center gap-2"><input class="form-check-input" type="radio" name="zu-rs-mode" id="zu-rs-new" value="new" checked><label class="form-check-label small" for="zu-rs-new">Restore as a new database</label><input id="zu-rs-name" class="form-control form-control-sm" style="max-width:260px" value="' + esc(newName) + '" aria-label="New database name"></div>' +
+        '<label class="form-label small mb-0 mt-2" for="zu-rs-confirm">Type the database name to confirm</label><div class="d-flex flex-wrap gap-2"><input id="zu-rs-confirm" class="form-control form-control-sm" style="max-width:260px" autocomplete="off">' +
+        '<button type="button" class="btn btn-sm btn-danger" id="zu-rs-go">Restore</button></div><div id="zu-rs-msg" class="small mt-1"></div>';
+      $('zu-rs-go').onclick = function () {
+        var replace = $('zu-rs-replace') && $('zu-rs-replace').checked, target = replace ? S.db : $('zu-rs-name').value.trim();
+        if (replace && !confirm('Replace ' + S.db + ' with this backup? Its current data will be overwritten.')) return;
+        var btn = this; btn.disabled = true; $('zu-rs-msg').textContent = 'Starting…';
+        api('POST', '/dbops/restore', { ref: S.ref, source: src, target: target, replace: !!replace, typedName: $('zu-rs-confirm').value })
+          .then(function () { $('zu-rs-info').innerHTML = '<div class="small text-success">Restore started. Progress is shown below.</div>'; $('zu-rs-src').value = ''; loadBr(); })
+          .catch(function (e) { $('zu-rs-msg').innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; btn.disabled = false; });
+      };
+    }).catch(function (e) { $('zu-rs-info').innerHTML = box('danger', esc(e.message)); });
+  }
 
   // ================================================================ script library
   function loadLib() {

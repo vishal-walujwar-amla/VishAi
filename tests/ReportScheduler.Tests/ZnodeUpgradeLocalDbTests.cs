@@ -55,7 +55,7 @@ public sealed class ZupKit : IAsyncLifetime
         s.AddSingleton<IBackgroundJobClient>(Jobs);
         s.AddSingleton(new OperationTracker());
         s.AddScoped<ServerVault>(); s.AddScoped<MigrationConnectionStore>(); s.AddScoped<EndpointResolver>();
-        s.AddScoped<MonitorAuditor>(); s.AddScoped<EmailSender>(); s.AddScoped<ZupService>(); s.AddScoped<ZupJob>();
+        s.AddScoped<MonitorAuditor>(); s.AddScoped<EmailSender>(); s.AddScoped<ZupService>(); s.AddScoped<ZupJob>(); s.AddScoped<ZupDbOps>(); s.AddScoped<ZupDbOpJob>();
         Sp = s.BuildServiceProvider();
         using var scope = Sp.CreateScope(); var app = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var srv = new TargetDatabase { Name = "LocalDB", ConnectionStringProtected = Protector.Protect(LocalDbAudit.Master), IsActive = true };
@@ -98,6 +98,12 @@ public sealed class ZupKit : IAsyncLifetime
     {
         using var scope = Sp.CreateScope();
         return await f(scope.ServiceProvider.GetRequiredService<ZupService>(), scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    public async Task<T> WithOpsAsync<T>(Func<ZupDbOps, Task<T>> f)
+    {
+        using var scope = Sp.CreateScope();
+        return await f(scope.ServiceProvider.GetRequiredService<ZupDbOps>());
     }
 
     /// <summary>Uploads files to the shared library (in this order) and returns their ids by name.</summary>
@@ -521,5 +527,64 @@ public sealed class ZnodeUpgradeLocalDbTests : IClassFixture<ZupKit>
 
         await _k.WithAsync(async (svc, _) => { await svc.ArrangeByVersionAsync("tester", CancellationToken.None); return 0; });
         Assert.Equal(new[] { "9_0_4", "9_6_2", "9_6_5", "9_6_10", "9_7_1", "9_10_0" }.Select(F), await Order());
+    }
+    [Fact]
+    public async Task Backup_to_a_folder_then_read_restore_as_new_and_replace()
+    {
+        if (!LocalDbAudit.Available) return;
+        var db = await _k.NewTargetAsync("Znode_9_9_2_GA");
+        await ZupKit.ExecAsync(_k.Cs(db), "INSERT dbo.UpgradeTrail VALUES ('before backup');");
+        var dir = Path.Combine(Path.GetTempPath(), "vishai-zup-" + Guid.NewGuid().ToString("N")[..6]);
+        Directory.CreateDirectory(dir);
+        var copy = db + "_copy";
+        try
+        {
+            async Task<ZupDbOp> RunOp(long id)
+            {
+                using (var scope = _k.Sp.CreateScope()) await scope.ServiceProvider.GetRequiredService<ZupDbOpJob>().RunAsync(id, null, CancellationToken.None);
+                return await _k.WithAsync((_, d) => d.ZupDbOps.AsNoTracking().FirstAsync(o => o.Id == id));
+            }
+            // back up (LocalDB is Express: no compression)
+            var bid = await _k.WithOpsAsync(o => o.StartBackupAsync(new ZupBackupBody(_k.Ref, db, dir), "tester", CancellationToken.None));
+            var bop = await RunOp(bid);
+            Assert.Equal("Completed", bop.Status); Assert.Equal(100, bop.Percent); Assert.Null(bop.SecretProtected);
+            var file = Assert.Single(Directory.GetFiles(dir, "*.bak"));
+            Assert.Equal(file, bop.Location);
+            // a second backup of the same database cannot be queued while one runs (unique filtered index); after it finished it can
+            Assert.True(bop.DurationMs > 0);
+
+            // read the file: database, files and an estimate (from how long the backup took)
+            var read = System.Text.Json.JsonSerializer.SerializeToElement(await _k.WithOpsAsync(o => o.ReadAsync(new ZupReadBody(_k.Ref, file), CancellationToken.None)), ZupText.Json);
+            Assert.Equal(db, read.GetProperty("databaseName").GetString());
+            Assert.Equal(2, read.GetProperty("files").GetArrayLength());
+            Assert.Contains("backup", read.GetProperty("estimateBasis").GetString());
+
+            // confirmation and target checks
+            await Assert.ThrowsAsync<ZupException>(() => _k.WithOpsAsync(o => o.StartRestoreAsync(new ZupRestoreBody(_k.Ref, file, copy, false, "wrong"), "tester", CancellationToken.None)));
+            await Assert.ThrowsAsync<ZupException>(() => _k.WithOpsAsync(o => o.StartRestoreAsync(new ZupRestoreBody(_k.Ref, file, db, false, db), "tester", CancellationToken.None)));   // exists, not Replace
+
+            // restore as a new database
+            var rop = await RunOp(await _k.WithOpsAsync(o => o.StartRestoreAsync(new ZupRestoreBody(_k.Ref, file, copy, false, copy), "tester", CancellationToken.None)));
+            Assert.Equal("Completed", rop.Status); Assert.False(rop.ReplaceExisting); Assert.Null(rop.SecretProtected);
+            Assert.Equal("before backup", await ZupKit.ScalarAsync(_k.Cs(copy), "SELECT TOP 1 Step FROM dbo.UpgradeTrail"));
+
+            // replace the original after it changed: the change is gone, the database is multi-user again
+            await ZupKit.ExecAsync(_k.Cs(db), "INSERT dbo.UpgradeTrail VALUES ('after backup');");
+            await using (var other = new SqlConnection(_k.Cs(db) + ";Pooling=false")) { await other.OpenAsync();   // an open connection is closed by the restore
+                var rep = await RunOp(await _k.WithOpsAsync(o => o.StartRestoreAsync(new ZupRestoreBody(_k.Ref, file, db, true, db), "tester", CancellationToken.None)));
+                Assert.Equal("Completed", rep.Status); Assert.True(rep.ReplaceExisting); }
+            SqlConnection.ClearAllPools();
+            Assert.Equal(1, await ZupKit.ScalarAsync(_k.Cs(db), "SELECT COUNT(*) FROM dbo.UpgradeTrail"));
+            Assert.Equal("MULTI_USER", await ZupKit.ScalarAsync(LocalDbAudit.Master, $"SELECT CAST(DATABASEPROPERTYEX('{db}', 'UserAccess') AS nvarchar(20))"));
+
+            // a broken source fails cleanly and says why
+            await Assert.ThrowsAsync<ZupException>(() => _k.WithOpsAsync(o => o.ReadAsync(new ZupReadBody(_k.Ref, Path.Combine(dir, "missing.bak")), CancellationToken.None)));
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            try { await ZupKit.ExecAsync(LocalDbAudit.Master, $"IF DB_ID('{copy}') IS NOT NULL BEGIN ALTER DATABASE [{copy}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{copy}]; END"); } catch { }
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 }

@@ -107,6 +107,14 @@ public static class ZupApi
         api.MapDelete("/scripts/{id:int}", async (int id, ZupService svc, HttpContext http, CancellationToken ct) =>
             await svc.ArchiveAsync(id, http.User.Identity?.Name, ct) ? Results.Ok(new { ok = true }) : Results.NotFound(new { error = "Script not found." }));
 
+        // ---- optional backup and restore
+        api.MapGet("/dbops", async (string? @ref, string? db, ZupDbOps ops, CancellationToken ct) => Results.Ok(await ops.StateAsync(@ref, db, ct)));
+        api.MapGet("/dbops/{id:long}", async (long id, AppDbContext ctx, ZupDbOps ops, CancellationToken ct) =>
+            await ctx.ZupDbOps.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, ct) is { } o ? Results.Ok(ops.Dto(o)) : Results.NotFound(new { error = "Not found." }));
+        api.MapPost("/dbops/backup", async (ZupBackupBody b, ZupDbOps ops, HttpContext http, CancellationToken ct) => Results.Ok(new { id = await ops.StartBackupAsync(b, http.User.Identity?.Name, ct) }));
+        api.MapPost("/dbops/restore/read", async (ZupReadBody b, ZupDbOps ops, CancellationToken ct) => Results.Ok(await ops.ReadAsync(b, ct)));
+        api.MapPost("/dbops/restore", async (ZupRestoreBody b, ZupDbOps ops, HttpContext http, CancellationToken ct) => Results.Ok(new { id = await ops.StartRestoreAsync(b, http.User.Identity?.Name, ct) }));
+
         // ---- runs
         api.MapPost("/runs/validate", async (ZupRunBody b, ZupService svc, CancellationToken ct) => Results.Ok(await svc.ValidateAsync(b, ct)));
 

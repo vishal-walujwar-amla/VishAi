@@ -223,6 +223,68 @@ public class ZnodeUpgradeTests
         Assert.Contains(ZupAdvice.For(new DbFacts(100, true, null, true, null), null, true, false), a => a.Text.Contains("Ask an administrator"));
     }
 
+    // ------------------------------------------------------------------ optional backup and restore
+    [Fact]
+    public void Backup_locations_keep_the_sas_token_apart_and_refuse_what_sql_server_cannot_read()
+    {
+        var u = BackupLocation.Parse("https://acct.blob.core.windows.net/backups/znode/Shop.bak?sv=2022-11-02&sr=c&sp=r&sig=abc%2Bdef");
+        Assert.True(u.IsUrl);
+        Assert.Equal("https://acct.blob.core.windows.net/backups/znode/Shop.bak", u.Target);
+        Assert.Equal("https://acct.blob.core.windows.net/backups", u.CredentialName);   // SQL Server names the credential after the container
+        Assert.Equal("sv=2022-11-02&sr=c&sp=r&sig=abc%2Bdef", u.Sas);
+        Assert.DoesNotContain("sig=", u.Display);
+        Assert.Throws<ZupException>(() => BackupLocation.Parse("https://acct.blob.core.windows.net/backups/Shop.bak"));          // no SAS
+        Assert.Throws<ZupException>(() => BackupLocation.Parse("https://example.com/Shop.bak?sig=x"));                           // not Azure Blob
+        Assert.Throws<ZupException>(() => BackupLocation.Parse("http://acct.blob.core.windows.net/c/Shop.bak?sig=x"));           // not https
+        Assert.Throws<ZupException>(() => BackupLocation.Parse("Backups\\Shop.bak"));                                             // not a full path
+        var c = BackupLocation.Parse("https://acct.blob.core.windows.net/backups?sv=1&sig=x", container: true).Child("Shop_PreUpgrade.bak");
+        Assert.Equal("https://acct.blob.core.windows.net/backups/Shop_PreUpgrade.bak", c.Target);
+        Assert.Equal("D:\\Backups\\Shop.bak", BackupLocation.Parse("D:\\Backups\\", container: true).Child("Shop.bak").Target);
+        Assert.Equal("/var/opt/mssql/backup/Shop.bak", BackupLocation.Parse("/var/opt/mssql/backup", container: true).Child("Shop.bak").Target);
+        Assert.Equal("DISK = N'D:\\O''Brien\\a.bak'", BackupLocation.Parse("D:\\O'Brien\\a.bak").Clause);
+    }
+
+    [Fact]
+    public void Backup_and_restore_commands_are_exactly_as_intended()
+    {
+        var disk = BackupLocation.Parse("D:\\Backups\\Shop.bak");
+        Assert.Equal("BACKUP DATABASE [Shop] TO DISK = N'D:\\Backups\\Shop.bak' WITH COPY_ONLY, COMPRESSION, CHECKSUM, STATS = 5;", ZupSql.Backup("Shop", disk, true));
+        Assert.DoesNotContain("COMPRESSION", ZupSql.Backup("Shop", disk, false));                                                     // Express has no compression
+        var url = BackupLocation.Parse("https://a.blob.core.windows.net/c/Shop.bak?sv=1&sig=secret");
+        var b = ZupSql.Backup("Shop", url, true);
+        Assert.Contains("TO URL = N'https://a.blob.core.windows.net/c/Shop.bak'", b); Assert.Contains("MAXTRANSFERSIZE = 4194304", b); Assert.DoesNotContain("secret", b);
+        var cred = ZupSql.Credential(url.CredentialName!, url.Sas!);
+        Assert.Contains("ALTER CREDENTIAL [https://a.blob.core.windows.net/c]", cred); Assert.Contains("CREATE CREDENTIAL [https://a.blob.core.windows.net/c] WITH IDENTITY = 'SHARED ACCESS SIGNATURE', SECRET = N'sv=1&sig=secret'", cred);
+
+        var info = new BackupInfo(2, "Shop", "S1", null, null, 100, 50, 15, true, new List<BackupFile>
+        {
+            new("Shop", "C:\\old\\Shop.mdf", "D", 10), new("Shop_2", "C:\\old\\Shop_2.ndf", "D", 10), new("Shop_log", "C:\\old\\Shop_log.ldf", "L", 5)
+        });
+        Assert.Equal("RESTORE DATABASE [Shop_copy] FROM DISK = N'D:\\Backups\\Shop.bak' WITH FILE = 2, MOVE N'Shop' TO N'E:\\Data\\Shop_copy_Shop.mdf', MOVE N'Shop_2' TO N'E:\\Data\\Shop_copy_Shop_2.ndf', " +
+                     "MOVE N'Shop_log' TO N'F:\\Log\\Shop_copy_Shop_log.ldf', CHECKSUM, RECOVERY, STATS = 5;", ZupSql.Restore("Shop_copy", disk, info, false, false, "E:\\Data\\", "F:\\Log"));
+        var replace = ZupSql.Restore("Shop", disk, info with { HasChecksums = false }, true, false, "/var/opt/mssql/data", null);
+        Assert.Contains("REPLACE", replace); Assert.DoesNotContain("CHECKSUM", replace); Assert.Contains("TO N'/var/opt/mssql/data/Shop_Shop_log.ldf'", replace);
+        Assert.Equal("RESTORE DATABASE [New] FROM URL = N'https://a.blob.core.windows.net/c/Shop.bak';", ZupSql.Restore("New", url, info, false, true, null, null));   // Managed Instance
+        Assert.Equal(35, ZupSql.PercentOf("35 percent processed.")); Assert.Null(ZupSql.PercentOf("Processed 120 pages for database"));
+    }
+
+    [Fact]
+    public void Backup_and_restore_time_comes_from_measurements_or_the_backup_itself()
+    {
+        Assert.Equal((null, "no estimate yet: this first backup is timed"), ZupDbEta.Before("Backup", 1000, Array.Empty<(long, long)>(), null));
+        var (ms, basis) = ZupDbEta.Before("Backup", 4_000_000_000, new[] { (1_000_000_000L, 60_000L), (1_000_000_000L, 100_000L) }, null);
+        Assert.Equal(320_000, ms); Assert.Contains("2 earlier backup", basis);
+        var (rms, rbasis) = ZupDbEta.Before("Restore", 1, Array.Empty<(long, long)>(), 100_000);
+        Assert.Equal(130_000, rms); Assert.Contains("how long the backup took", rbasis);
+        Assert.Equal(30_000, ZupDbEta.Remaining(10_000, 25, null));       // 25 % after 10 s: 30 s left
+        Assert.Equal(50_000, ZupDbEta.Remaining(10_000, 0, 60_000));      // no percentage yet: what is left of the estimate
+        Assert.Null(ZupDbEta.Remaining(10_000, 0, null));
+        Assert.Equal(ZupRights.Run, ZupRights.Required("POST", "/api/znode-upgrade/dbops/backup"));
+        Assert.Equal(ZupRights.Manage, ZupRights.Required("POST", "/api/znode-upgrade/dbops/restore"));
+        Assert.Equal(ZupRights.Manage, ZupRights.Required("POST", "/api/znode-upgrade/dbops/restore/read"));
+        Assert.Equal(ZupRights.View, ZupRights.Required("GET", "/api/znode-upgrade/dbops"));
+    }
+
     // ------------------------------------------------------------------ GO splitting
     [Fact]
     public void Go_inside_strings_comments_and_names_is_not_a_separator()

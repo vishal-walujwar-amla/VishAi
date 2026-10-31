@@ -95,6 +95,9 @@ public static class ZupRights
     {
         var p = path.TrimEnd('/');
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return View;
+        // restoring replaces or creates a database (and reading a backup creates a server credential): administrators only; a backup copies data out
+        if (p.Contains("/api/znode-upgrade/dbops/restore", StringComparison.OrdinalIgnoreCase)) return Manage;
+        if (p.Contains("/api/znode-upgrade/dbops/backup", StringComparison.OrdinalIgnoreCase)) return Run;
         if (p.Contains("/api/znode-upgrade/scripts", StringComparison.OrdinalIgnoreCase)) return Manage;
         if (p.Contains("/api/znode-upgrade/runs", StringComparison.OrdinalIgnoreCase)) return Run;
         return Manage;

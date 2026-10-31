@@ -446,6 +446,19 @@ public static class DbaMigrations
         {
             "UPDATE rpt.ZupLibRevisions SET AnalysisJson = N'{}' WHERE DATALENGTH(AnalysisJson) > 8000;",
         }),
+        new("zup-004-backup-restore", "ZnodeUpgrade: optional database backup and restore from a URL or server path", new[]
+        {
+            """
+            CREATE TABLE rpt.ZupDbOps (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupDbOps PRIMARY KEY, Kind NVARCHAR(10) NOT NULL, ConnRef NVARCHAR(20) NOT NULL, InstanceName NVARCHAR(200) NOT NULL,
+                DatabaseName NVARCHAR(128) NOT NULL, TargetKey NVARCHAR(400) NOT NULL, Location NVARCHAR(2000) NULL, SecretProtected NVARCHAR(MAX) NULL, ReplaceExisting BIT NOT NULL,
+                DetailJson NVARCHAR(MAX) NULL, Status NVARCHAR(20) NOT NULL, [Percent] INT NOT NULL, EstimateMs BIGINT NULL, EstimateBasis NVARCHAR(400) NULL, SizeBytes BIGINT NULL,
+                DurationMs BIGINT NULL, Error NVARCHAR(4000) NULL, HangfireJobId NVARCHAR(50) NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL,
+                StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL, HeartbeatUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_ZupDbOps_Active ON rpt.ZupDbOps (TargetKey) WHERE Status IN ('Queued', 'Running');
+            CREATE INDEX IX_ZupDbOps_Created ON rpt.ZupDbOps (CreatedUtc);
+            """,
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

@@ -73,6 +73,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ZupRunLog> ZupRunLogs => Set<ZupRunLog>();
     public DbSet<ZupRevision> ZupRevisions => Set<ZupRevision>();
     public DbSet<ZupIssue> ZupIssues => Set<ZupIssue>();
+    public DbSet<ZupDbOp> ZupDbOps => Set<ZupDbOp>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<VishAiSettings> VishAiSettings => Set<VishAiSettings>();
@@ -355,6 +356,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<ZupRunStep>(e => e.ToTable("ZupUpgradeSteps"));
         b.Entity<ZupRunLog>(e => e.ToTable("ZupUpgradeLogs"));
         b.Entity<ZupIssue>(e => e.ToTable("ZupUpgradeIssues"));
+        b.Entity<ZupDbOp>(e => e.ToTable("ZupDbOps"));
 
         b.Entity<AppUser>(e =>
         {

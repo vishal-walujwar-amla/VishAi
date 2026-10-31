@@ -84,6 +84,15 @@ One page, three areas:
   - **What is captured.** Messages, errors (number, line inside the file), batch position and durations go to the log.
 - **History.** Runs, steps, revisions, log and changes not applied live in the application database (`rpt.ZupLibScripts`, `ZupLibRevisions`, `ZupUpgradeRuns`, `ZupUpgradeSteps`, `ZupUpgradeLogs`, `ZupUpgradeIssues`; migration `zup-002-script-library-revisions`). Nothing is written to the upgraded database except by the supplied scripts. Revisions are never changed or deleted. Removing a library file only hides it.
 
+## Backup & restore (optional)
+
+Under the version, **Backup & restore (optional)** (opens by itself when the advice says a backup is missing):
+
+- **Back up now** (anyone who may run upgrades): a copy-only backup (it does not disturb the regular backup chain), compressed where the edition allows, with checksums, to the server's default backup folder or to an Azure Blob container URL with a SAS token (write). Before starting it shows the database size and the estimated time (measured on earlier backups of this server, including its msdb history); while running, a progress bar, elapsed time and time left.
+- **Restore from a backup** (administrators): 1. paste the backup file, an Azure Blob URL with a SAS token (read) or a path the SQL Server can read; 2. **Read backup** shows the database it holds, when it was taken, its size, its files and the estimated restore time (measured on earlier restores, otherwise from how long the backup took); 3. choose **Replace** the selected database (other connections are closed, it is set back to multi-user afterwards) or **Restore as a new database**, type the name and start. Files go next to the replaced database's files, or to the server's default data and log folders.
+- The SAS token is used to create (or update) the server credential for that container; a credential the tool created is dropped again. The token is kept encrypted only while the job runs and is never logged or shown.
+- One backup or restore per database at a time (unique filtered index); jobs are never retried automatically. Managed Instance: URL only, restore under a new name. Azure SQL Database: not available (use point-in-time restore in the portal). A backup made on a newer SQL Server version is refused before anything runs.
+
 ## Time estimate and advice
 
 - **Estimated time** (above Start Upgrade, and per script in the list): a script that ran before takes the median of its last ten runs; a script that never ran is estimated from its file size and the speed measured on earlier scripts ("est."). With no history at all the page says so instead of guessing; the first run is timed and later runs get an estimate. A larger database takes longer than the measured runs.

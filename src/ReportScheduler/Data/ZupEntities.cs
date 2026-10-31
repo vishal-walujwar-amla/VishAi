@@ -163,3 +163,38 @@ public class ZupIssue
     public string? ResolvedBy { get; set; }
     public DateTime? ResolvedUtc { get; set; }
 }
+
+/// <summary>An optional backup or restore of a database, started from ZnodeUpgrade and run as a background job.</summary>
+public class ZupDbOp
+{
+    public long Id { get; set; }
+    /// <summary>Backup | Restore.</summary>
+    public string Kind { get; set; } = "Backup";
+    public string ConnRef { get; set; } = "";
+    public string InstanceName { get; set; } = "";
+    /// <summary>The database backed up, or the database restored into.</summary>
+    public string DatabaseName { get; set; } = "";
+    /// <summary>server|database (lower case): one operation per database at a time.</summary>
+    public string TargetKey { get; set; } = "";
+    /// <summary>Backup file location without any SAS token (safe to show).</summary>
+    public string? Location { get; set; }
+    /// <summary>The full URL with its SAS token, encrypted, kept only while the job runs.</summary>
+    public string? SecretProtected { get; set; }
+    public bool ReplaceExisting { get; set; }
+    /// <summary>JSON: what the backup holds (database, date, files) for a restore; the command options for a backup.</summary>
+    public string? DetailJson { get; set; }
+    /// <summary>Queued | Running | Completed | Failed.</summary>
+    public string Status { get; set; } = "Queued";
+    public int Percent { get; set; }
+    public long? EstimateMs { get; set; }
+    public string? EstimateBasis { get; set; }
+    public long? SizeBytes { get; set; }
+    public long? DurationMs { get; set; }
+    public string? Error { get; set; }
+    public string? HangfireJobId { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedUtc { get; set; }
+    public DateTime? FinishedUtc { get; set; }
+    public DateTime? HeartbeatUtc { get; set; }
+}
