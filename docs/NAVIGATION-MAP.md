@@ -14,6 +14,8 @@ make the entry visible to a custom role (any = every role).
 | SQL Profiler & fixes (top-level entries after Dashboard) | SP Diagnostics (header account menu) | `/Profiler/Diagnostics` | Admin | `view.profiler`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback` |
 | SQL Profiler & fixes (top-level entries after Dashboard) | Fix Review (header account menu) | `/Profiler/Review` | Admin | `view.profiler`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback` |
 | SQL Profiler & fixes (top-level entries after Dashboard) | Fix History (header account menu) | `/Profiler/History` | Admin | `view.profiler`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback` |
+| ZnodeUpgrade from 9x to 10x (top-level entries after Dashboard) | ZnodeUpgrade from 9x to 10x | `/ZnodeUpgrade` | Admin | `view.znode`, `znode.run` |
+| ZnodeUpgrade from 9x to 10x (top-level entries after Dashboard) | Upgrade history (header account menu) | `/ZnodeUpgrade/History` | Admin | `view.znode`, `znode.run` |
 | Reports | Reports | `/Reports` | Every signed-in role | any |
 | Reports | New report | `/Reports/Edit` | Admin | `reports.manage` |
 | Reports | Run history | `/Reports/History` | Every signed-in role | any |
@@ -31,7 +33,7 @@ make the entry visible to a custom role (any = every role).
 | DBA Intelligence | Maintenance windows | `/Dba/Maintenance` | Every signed-in role | any |
 | DBA Intelligence | DBA rule catalog | `/Dba/Rules` | Every signed-in role | any |
 | DBA Intelligence | DBA audit | `/Dba/Audit` | Admin, Operator | `dba.operate` |
-| Query & audit | Query Toolkit | `/Tools/Toolkit` | Admin | `view.reports`, `view.backups`, `view.servers`, `view.monitor`, `view.insights`, `view.vishai`, `view.dba`, `view.profiler`, `reports.manage`, `backups.manage`, `servers.manage`, `monitor.alerts`, `monitor.actions`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `insights.assistant`, `dba.operate`, `vishai.teach`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback`, `config.manage` |
+| Query & audit | Query Toolkit | `/Tools/Toolkit` | Admin | `view.reports`, `view.backups`, `view.servers`, `view.monitor`, `view.insights`, `view.vishai`, `view.dba`, `view.profiler`, `view.znode`, `reports.manage`, `backups.manage`, `servers.manage`, `monitor.alerts`, `monitor.actions`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `insights.assistant`, `dba.operate`, `vishai.teach`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback`, `znode.run`, `config.manage` |
 | Query & audit | Query console | `/Monitor/Console` | Admin | `monitor.console` |
 | Query & audit | Change & delete audit | `/Monitor/Changes` | Admin | `monitor.audit` |
 | Query & audit | Security investigation | `/Monitor/Investigate` | Admin | `monitor.audit` |

@@ -16,6 +16,7 @@ public static class NavCatalog
 {
     /// <summary>Shown as separate top-level entries right after Dashboard (not inside a collapsible group).</summary>
     public const string Profiling = "SQL Profiler & fixes";
+    public const string ZnodeUpgrade = "ZnodeUpgrade from 9x to 10x";
     public const string Reports = "Reports";
     public const string Backups = "Backups";
     public const string Monitor = "Monitoring";
@@ -26,11 +27,12 @@ public static class NavCatalog
     public const string Administer = "Administration";
     public const string Settings = "Settings";
 
-    public static readonly string[] GroupOrder = { Profiling, Reports, Backups, Monitor, Dba, Tools, Intelligence, Migrate, Administer, Settings };
+    public static readonly string[] GroupOrder = { Profiling, ZnodeUpgrade, Reports, Backups, Monitor, Dba, Tools, Intelligence, Migrate, Administer, Settings };
 
     public static readonly Dictionary<string, string> GroupBlurb = new()
     {
         [Profiling] = "Capture selected procedures and entity calls, diagnose them with deterministic rules, and ship reviewed fixes.",
+        [ZnodeUpgrade] = "Upgrade a selected Znode database in place with your own upgrade scripts, verified step by step against ZnodeMultifront.",
         [Reports] = "Schedule SQL and deliver the results by e-mail.",
         [Backups] = "Protect your databases with scheduled backups.",
         [Monitor] = "Watch every server and know before users do.",
@@ -44,7 +46,7 @@ public static class NavCatalog
 
     public static readonly Dictionary<string, string> GroupIcon = new()
     {
-        [Profiling] = "🔬", [Reports] = "🗓️", [Backups] = "💾", [Monitor] = "🛰️", [Dba] = "🩺", [Tools] = "🧰",
+        [Profiling] = "🔬", [ZnodeUpgrade] = "⏫", [Reports] = "🗓️", [Backups] = "💾", [Monitor] = "🛰️", [Dba] = "🩺", [Tools] = "🧰",
         [Intelligence] = "🧠", [Migrate] = "🚚", [Administer] = "🛡️", [Settings] = "⚙️"
     };
 
@@ -58,6 +60,9 @@ public static class NavCatalog
         new("SP Diagnostics", "Deterministic rules over the definition, metadata and captured evidence. Findings with exact evidence; prepare a fix.", "🩻", "/Profiler/Diagnostics", Profiling, AdminOnly: true, Sidebar: false),
         new("Fix Review", "Candidates waiting for review: diff, test evidence, forward and rollback scripts. Approve and apply with a backup procedure.", "✅", "/Profiler/Review", Profiling, AdminOnly: true, Sidebar: false),
         new("Fix History", "Every finding, candidate version, test, decision, deployment and rollback, with who and when.", "📚", "/Profiler/History", Profiling, AdminOnly: true, Sidebar: false),
+        // ZnodeUpgrade: its own menu entry; the history is a tab inside it (_ZupTabs.cshtml).
+        new("ZnodeUpgrade from 9x to 10x", "Upgrade one Znode database in place: check its version, review the shared upgrade scripts, run them one by one, decide on errors, see what was not applied.", "⏫", "/ZnodeUpgrade", ZnodeUpgrade, AdminOnly: true),
+        new("Upgrade history", "Every upgrade run: who, which database, previous and current version, each script with its revision, changes not applied and the log.", "🗂️", "/ZnodeUpgrade/History", ZnodeUpgrade, AdminOnly: true, Sidebar: false),
         new("Reports", "Schedule SQL or stored procedures and email HTML, Excel or CSV on a cron.", "🗓️", "/Reports", Reports),
         new("New report", "Write a query, preview it, pick recipients and a schedule.", "➕", "/Reports/Edit", Reports, AdminOnly: true),
         new("Run history", "Every report run with status, rows, duration and errors.", "🕘", "/Reports/History", Reports),
@@ -139,7 +144,7 @@ public static class NavCatalog
     public static IEnumerable<IGrouping<string, Tile>> SidebarFor(ClaimsPrincipal? user) =>
         All.Where(t => t.Sidebar && t != Home && !IsTopLevel(t.Group) && CanSee(user, t)).GroupBy(t => t.Group).OrderBy(g => Array.IndexOf(GroupOrder, g.Key)).ToList();
 
-    public static bool IsTopLevel(string group) => group == Profiling;
+    public static bool IsTopLevel(string group) => group == Profiling || group == ZnodeUpgrade;
 
     /// <summary>Entries shown directly under Dashboard, outside any collapsible group.</summary>
     public static IEnumerable<Tile> TopLevelFor(ClaimsPrincipal? user) => All.Where(t => IsTopLevel(t.Group) && t.Sidebar && CanSee(user, t)).ToList();

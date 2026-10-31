@@ -37,6 +37,13 @@ No secrets in this file.
 | Simplified (same day) | Scope optional (default: every procedure of the database), ad-hoc SQL option, execution path per call, Profiler link on every database tab that starts tracing, call-specific Analyze and fixes (call parameters as test case, automatic test), Approve and apply with a backup procedure, migration `prof-002-paths-calls-backups`. |
 | Tests | `ProfilerTests.cs` (pure), `ProfilerLocalDbTests.cs` (7 on LocalDB with real Extended Events), `ProfilerDocsTests`; browser `tests/qa/qa_profiler.py` 81/81, `qa_shell` 45/45, `qa_smoke` 79/80 (the known `/Dba/Instance?id=0` 404 on a database without servers), `qa_responsive` 5/5. |
 
+## Completed 2026-10-31: ZnodeUpgrade simple flow (`Services/ZnodeUpgrade`, `/ZnodeUpgrade`), replaces the 2026-10-30 planner
+- One page: Database (instance, database, Check Version with exactly `SELECT TOP 1 VersionName, Descriptions FROM ZnodeMultifront ORDER BY 1 DESC;`, one record shown) → Upgrade (Order | Select | Script Name | Status, gap checks, skip with reason, run-only batch exclusions, summary above Start Upgrade, "Running Step n of m — file", stop on first error with failed script/error/line/SQL around it, View/Edit Script, Retry After Fix with a validated scope, Ignore This Change & Continue with confirmation + reason, Stop Upgrade) → Result (previous/current version re-read, completed/failed/skipped/pending, Changes Not Applied with CSV/HTML/zip downloads). Collapsible shared script library (upload many, Step order ▲▼, enable/disable, From/To detected or set by hand, View/Edit = new immutable revision with SHA-256).
+- Code: `ZupText.cs` (query, reader), `ZupLogic.cs` (pure rules), `ZupExecutor.cs`, `ZupService.cs` (library, runs, retry/ignore/stop, reports, job), `ZupApi.cs`; `ZupPlanner.cs` and `ZupVersion.cs` removed, guard detector removed from `ZupScriptAnalysis.cs`. Migration `zup-002-script-library-revisions` (replaces an undeployed zup-002 draft).
+- Tests: `ZnodeUpgradeTests` (25 pure), `ZnodeUpgradeLocalDbTests` (10 on disposable LocalDB databases): exact query and single record, shared library reused by two projects, configured order + GO/session state, immediate stop, retry with a new revision without re-running committed batches, ignore with confirmation/reason, transaction rollback blocks a batch-only ignore, run-only exclusion, concurrent runs (index + app lock), final version unavailable, version checkpoint. Full suite 1407/1407 (2026-10-31).
+- Same day: role-based access (administrators set up the library; custom roles with `znode.run` choose scripts and run, `view.znode` look) and uploads of any number of files (one request per file, 50 MB each). Tests +2 (rights/middleware, 25 files incl. a 12 MB one). Then: same-name upload asks to replace (one text kept, run history preserved) and drag-and-drop ordering (test +1, ZnodeUpgrade 38/38). Then: lists load metadata only (the library held 103 MB of SQL plus 124 MB of copied text in AnalysisJson; migration zup-003 empties it), uploads placed by version + Arrange by version + drag in the Upgrade list, executor handles the real scripts' SET NOEXEC ON guard (tests: ZnodeUpgrade 40/40, full suite 1412/1412). Then: time estimate (per script, total, live time left), database facts + advice before Start, generic table search removed from the module (ZnodeUpgrade 42/42, full suite 1414/1414). Deployed to Docker as vishai:2026-10-31-znode-roles.
+- Not verified: real Znode 9.x/10.x scripts and databases; browser QA after the rebuild.
+
 ## In progress: ETL Studio (`Services/Etl`, `/api/etl`)
 Backend written and compiling; pure parts and CSV security covered by tests (2026-10-29); no UI yet.
 | Component | File | State |
@@ -64,19 +71,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-10-30 12:35 build: Build succeeded. | 0 Error(s)
-- 2026-10-30 12:35 tests: Passed!  - Failed:     0, Passed:  1372, Skipped:     0, Total:  1372, Duration: 5 m 21 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-10-31 07:58 build: Build succeeded. | 0 Error(s)
+- 2026-10-31 07:58 tests: Passed!  - Failed:     0, Passed:  1407, Skipped:     0, Total:  1407, Duration: 9 m 48 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\ReportScheduler.Tests\Fakes.cs (2026-10-30 12:18)
-  - docs\profiler\README.md (2026-10-30 12:08)
-  - src\ReportScheduler\wwwroot\js\site24x7.js (2026-10-30 12:01)
-  - tests\qa\qa_site24x7.py (2026-10-30 12:00)
-  - tests\qa\__pycache__\fake_zoho.cpython-314.pyc (2026-10-30 11:59)
-  - tests\qa\qa_profiler.py (2026-10-30 11:56)
-  - tests\qa\fake_zoho.py (2026-10-30 11:56)
-  - tests\ReportScheduler.Tests\ProfilerTests.cs (2026-10-30 11:51)
-  - src\ReportScheduler\Pages\Profiler\Index.cshtml (2026-10-30 11:50)
-  - src\ReportScheduler\wwwroot\js\profiler.js (2026-10-30 11:50)
-  - src\ReportScheduler\Services\Profiler\ProfilerApi.cs (2026-10-30 11:50)
-  - src\ReportScheduler\Services\Profiler\CaptureService.cs (2026-10-30 11:50)
+  - docs\znode-upgrade\README.md (2026-10-31 07:46)
+  - tests\qa\qa_znode_upgrade.py (2026-10-31 07:46)
+  - tests\ReportScheduler.Tests\ZnodeUpgradeTests.cs (2026-10-31 07:44)
+  - tests\ReportScheduler.Tests\ZnodeUpgradeLocalDbTests.cs (2026-10-31 07:44)
+  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-10-31 07:37)
+  - src\ReportScheduler\wwwroot\css\znode-upgrade.css (2026-10-31 07:37)
+  - src\ReportScheduler\Pages\ZnodeUpgrade\History.cshtml (2026-10-31 07:37)
+  - src\ReportScheduler\wwwroot\js\znode-upgrade.js (2026-10-31 07:37)
+  - src\ReportScheduler\Pages\ZnodeUpgrade\Index.cshtml (2026-10-31 07:34)
+  - src\ReportScheduler\Services\ZnodeUpgrade\ZupApi.cs (2026-10-31 07:33)
+  - src\ReportScheduler\Services\ZnodeUpgrade\ZupService.cs (2026-10-31 07:28)
+  - src\ReportScheduler\Services\ZnodeUpgrade\ZupExecutor.cs (2026-10-31 07:25)
 <!-- HANDOFF:VERIFY:END -->

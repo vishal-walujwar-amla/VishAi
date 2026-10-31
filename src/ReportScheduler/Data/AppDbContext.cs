@@ -67,6 +67,12 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ProfilerTestRun> ProfilerTestRuns => Set<ProfilerTestRun>();
     public DbSet<ProfilerFixEvent> ProfilerFixEvents => Set<ProfilerFixEvent>();
     public DbSet<ProfilerDeployment> ProfilerDeployments => Set<ProfilerDeployment>();
+    public DbSet<ZupScript> ZupScripts => Set<ZupScript>();
+    public DbSet<ZupRun> ZupRuns => Set<ZupRun>();
+    public DbSet<ZupRunStep> ZupRunSteps => Set<ZupRunStep>();
+    public DbSet<ZupRunLog> ZupRunLogs => Set<ZupRunLog>();
+    public DbSet<ZupRevision> ZupRevisions => Set<ZupRevision>();
+    public DbSet<ZupIssue> ZupIssues => Set<ZupIssue>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<VishAiSettings> VishAiSettings => Set<VishAiSettings>();
@@ -341,6 +347,14 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<ProfilerTestRun>(e => e.ToTable("ProfilerTestRuns"));
         b.Entity<ProfilerFixEvent>(e => e.ToTable("ProfilerFixEvents"));
         b.Entity<ProfilerDeployment>(e => e.ToTable("ProfilerDeployments"));
+
+        // zup-002 tables (the zup-001 tables ZupScripts/ZupRuns/... are no longer mapped)
+        b.Entity<ZupScript>(e => e.ToTable("ZupLibScripts"));
+        b.Entity<ZupRevision>(e => e.ToTable("ZupLibRevisions"));
+        b.Entity<ZupRun>(e => e.ToTable("ZupUpgradeRuns"));
+        b.Entity<ZupRunStep>(e => e.ToTable("ZupUpgradeSteps"));
+        b.Entity<ZupRunLog>(e => e.ToTable("ZupUpgradeLogs"));
+        b.Entity<ZupIssue>(e => e.ToTable("ZupUpgradeIssues"));
 
         b.Entity<AppUser>(e =>
         {

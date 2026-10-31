@@ -1,0 +1,32 @@
+/* ZnodeUpgrade from 9x to 10x */
+.zu-bar { position: sticky; top: .5rem; z-index: 5; display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: center; font-size: .875rem; }
+.zu-bar b { font-weight: 600; }
+.zu-num { display: inline-flex; width: 1.6rem; height: 1.6rem; border-radius: 50%; align-items: center; justify-content: center; background: var(--bs-primary); color: #fff; font-size: .85rem; margin-right: .35rem; }
+.zu-cond { font-family: var(--bs-font-monospace); font-size: .75rem; max-width: 26rem; white-space: normal; word-break: break-word; }
+.zu-tbl td, .zu-tbl th { vertical-align: top; font-size: .82rem; }
+.zu-tbl tr.zu-in-plan { background: rgba(var(--bs-primary-rgb), .07); }
+.zu-tbl tr.zu-added { background: rgba(var(--bs-warning-rgb), .12); }
+.zu-tbl tr.zu-off { opacity: .7; }
+.zu-records { max-height: 22rem; overflow: auto; }
+.zu-records td, .zu-records th { font-size: .75rem; white-space: nowrap; }
+.zu-latest { border-left: 4px solid var(--bs-success); }
+.zu-log { max-height: 24rem; overflow: auto; font-family: var(--bs-font-monospace); font-size: .75rem; background: var(--bs-tertiary-bg); border-radius: .375rem; padding: .5rem; }
+.zu-log div { white-space: pre-wrap; word-break: break-word; }
+.zu-log .error { color: var(--bs-danger); }
+.zu-log .warn { color: var(--bs-warning-text-emphasis); }
+.zu-log .message { color: var(--bs-secondary-color); }
+.zu-plan-list li { margin-bottom: .25rem; }
+.zu-kv { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .75rem; font-size: .85rem; }
+.zu-kv dt { font-weight: 500; color: var(--bs-secondary-color); }
+.zu-kv dd { margin: 0; word-break: break-word; }
+.zu-src { max-height: 60vh; }
+.zu-sql, .zu-context { max-height: 18rem; overflow: auto; font-size: .75rem; background: var(--bs-tertiary-bg); border-radius: .375rem; padding: .5rem; white-space: pre-wrap; word-break: break-word; }
+.zu-context .zu-hit { display: inline-block; width: 100%; background: rgba(var(--bs-danger-rgb), .18); font-weight: 600; }
+/* drag to reorder the script library */
+.zu-lib-tbl tr.zu-drag { cursor: grab; }
+.zu-lib-tbl tr.zu-drag:active { cursor: grabbing; }
+.zu-lib-tbl tr.zu-drag:hover td { background: rgba(var(--bs-primary-rgb), .05); }
+.zu-lib-tbl .zu-grip { color: var(--bs-secondary-color); font-size: 1rem; line-height: 1; margin-right: .35rem; user-select: none; }
+.zu-lib-tbl tr.zu-dragging { opacity: .45; }
+.zu-lib-tbl tr.zu-drop-before td { box-shadow: inset 0 3px 0 var(--bs-primary); }
+.zu-lib-tbl tr.zu-drop-after td { box-shadow: inset 0 -3px 0 var(--bs-primary); }

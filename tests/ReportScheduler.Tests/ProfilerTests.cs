@@ -543,7 +543,7 @@ public class ProfilerTests
         Assert.False(RoleAccess.IsAllowed(new[] { "view.monitor" }, "GET", "/Profiler"));
         Assert.True(RoleAccess.IsAllowed(new[] { "profiler.deploy" }, "POST", "/api/profiler/fixes/1/apply"));   // the endpoint then checks profiler.deploy itself
 
-        Assert.Equal(new[] { "SQL Profiler" }, NavCatalog.TopLevelFor(U(Roles.Admin)).Select(t => t.Title));          // one module, one menu entry
+        Assert.Equal(new[] { "SQL Profiler", "ZnodeUpgrade from 9x to 10x" }, NavCatalog.TopLevelFor(U(Roles.Admin)).Select(t => t.Title));          // one menu entry per module
         Assert.Equal(new[] { "SQL Profiler", "SP Diagnostics", "Fix Review", "Fix History" }, NavCatalog.TabsFor(U(Roles.Admin), NavCatalog.Profiling).Select(t => t.Title));
         Assert.Empty(NavCatalog.TopLevelFor(U(Roles.Viewer)));
         Assert.Equal(4, NavCatalog.TabsFor(U("Rev", "view.profiler"), NavCatalog.Profiling).Count());

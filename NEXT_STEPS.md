@@ -13,6 +13,12 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## ZnodeUpgrade follow-ups (simple flow rebuilt 2026-10-31)
+- Deploy: migration `zup-002-script-library-revisions` runs at startup (new `rpt.ZupLib*`/`rpt.ZupUpgrade*` tables; zup-001 library files are copied in as revision 1; zup-001 tables stay unused). Then the Docker swap (keep a rollback container; `--add-host "ACL-417:host-gateway"`).
+- First real use: on a COPY of a 9.x database, open `/ZnodeUpgrade`, Manage Upgrade Scripts → upload the real scripts once, set the Step order, check each detected From/To (set by hand where "?"), then Check Version and run to an intermediate step first. Record findings in `docs/znode-upgrade/README.md` ("Not verified").
+- Browser QA: `tests/qa/qa_znode_upgrade.py` (rewritten for the new page; needs the app on a LocalDB application database, creates `ZupQaTgt`). Not run yet after the rebuild.
+- Database project `database/VishAiDb`: add the six new `rpt.Zup*` tables (see `database/README.md`).
+
 ## SQL Profiler follow-ups (module complete 2026-10-29)
 - Before using it on a real server: run `sql/profiler/sqlserver-setup.sql` (or `azure-sql-database-setup.sql` in the user database) with separate profiler and deploy logins; register a non-production copy labelled Test for fix testing.
 - First real Azure SQL Database / Hyperscale / Managed Instance run: Test connection and permissions, a 5-minute standard capture of one procedure, then `sql/profiler/cleanup.sql` (preview) must list nothing. Record the result in `docs/profiler/README.md` ("What was verified").

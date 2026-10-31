@@ -343,6 +343,109 @@ public static class DbaMigrations
             "ALTER TABLE rpt.ProfilerFixes ADD SessionId BIGINT NULL, CallId BIGINT NULL;",
             "ALTER TABLE rpt.ProfilerDeployments ADD BackupName NVARCHAR(260) NULL;",
         }),
+        new("zup-001-znode-upgrade", "ZnodeUpgrade from 9x to 10x: version reading settings, supplied upgrade scripts, runs, run steps and run log", new[]
+        {
+            """
+            CREATE TABLE rpt.ZupSettings (Id INT NOT NULL CONSTRAINT PK_ZupSettings PRIMARY KEY, ConfigJson NVARCHAR(MAX) NOT NULL, UpdatedBy NVARCHAR(100) NULL, UpdatedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.ZupScripts (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ZupScripts PRIMARY KEY, FileName NVARCHAR(260) NOT NULL, Content NVARCHAR(MAX) NOT NULL, Sha256 NVARCHAR(64) NOT NULL, SizeBytes INT NOT NULL,
+                Step INT NULL, Part INT NOT NULL, Requires NVARCHAR(400) NULL, Expects NVARCHAR(400) NULL, DependsOn NVARCHAR(200) NULL, PostCheckSql NVARCHAR(4000) NULL, Notes NVARCHAR(1000) NULL,
+                DetectedRequires NVARCHAR(400) NULL, DetectedExpects NVARCHAR(400) NULL, DetectedCondition NVARCHAR(2000) NULL, DetectionState NVARCHAR(20) NOT NULL, DetectionNotes NVARCHAR(2000) NULL,
+                AnalysisJson NVARCHAR(MAX) NOT NULL, Validation NVARCHAR(20) NOT NULL, IsArchived BIT NOT NULL, UploadedBy NVARCHAR(100) NULL, UploadedUtc DATETIME2 NOT NULL,
+                ConfiguredBy NVARCHAR(100) NULL, ConfiguredUtc DATETIME2 NULL);
+            CREATE INDEX IX_ZupScripts_Sha ON rpt.ZupScripts (Sha256);
+            """,
+            """
+            CREATE TABLE rpt.ZupRuns (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupRuns PRIMARY KEY, ConnRef NVARCHAR(20) NOT NULL, InstanceName NVARCHAR(200) NOT NULL, DatabaseName NVARCHAR(128) NOT NULL,
+                TargetKey NVARCHAR(400) NOT NULL, TargetFingerprint NVARCHAR(600) NOT NULL, PlanJson NVARCHAR(MAX) NOT NULL, PlanHash NVARCHAR(64) NOT NULL,
+                StartVersion NVARCHAR(400) NULL, TargetVersion NVARCHAR(400) NULL, LastVerifiedVersion NVARCHAR(400) NULL, ObservedFinalVersion NVARCHAR(400) NULL,
+                StartRecordJson NVARCHAR(MAX) NULL, FinalRecordJson NVARCHAR(MAX) NULL, Status NVARCHAR(30) NOT NULL, HoldsLock BIT NOT NULL, ReviewRequired BIT NOT NULL,
+                ReviewedBy NVARCHAR(100) NULL, ReviewedUtc DATETIME2 NULL, ReviewNote NVARCHAR(2000) NULL, CancelRequested BIT NOT NULL, CancelRequestedBy NVARCHAR(100) NULL,
+                TotalSteps INT NOT NULL, CompletedSteps INT NOT NULL, ActiveScriptId INT NULL, ActiveFile NVARCHAR(260) NULL, Notification NVARCHAR(1000) NULL, Error NVARCHAR(2000) NULL,
+                ResumedFromRunId BIGINT NULL, HangfireJobId NVARCHAR(50) NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL, HeartbeatUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_ZupRuns_ActiveTarget ON rpt.ZupRuns (TargetKey) WHERE HoldsLock = 1;
+            CREATE INDEX IX_ZupRuns_Target ON rpt.ZupRuns (TargetKey, CreatedUtc);
+            """,
+            """
+            CREATE TABLE rpt.ZupRunSteps (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupRunSteps PRIMARY KEY, RunId BIGINT NOT NULL, Seq INT NOT NULL, ScriptId INT NOT NULL, Step INT NULL, Part INT NOT NULL, FileName NVARCHAR(260) NOT NULL,
+                Sha256 NVARCHAR(64) NOT NULL, Requires NVARCHAR(400) NULL, Expects NVARCHAR(400) NULL, Status NVARCHAR(30) NOT NULL, BeforeRecordJson NVARCHAR(MAX) NULL, AfterRecordJson NVARCHAR(MAX) NULL,
+                VerificationJson NVARCHAR(MAX) NULL, BatchesDone INT NOT NULL, BatchesTotal INT NOT NULL, Error NVARCHAR(2000) NULL, StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_ZupRunSteps ON rpt.ZupRunSteps (RunId, Seq);
+            CREATE INDEX IX_ZupRunSteps_Script ON rpt.ZupRunSteps (ScriptId, Status);
+            CREATE TABLE rpt.ZupRunLogs (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupRunLogs PRIMARY KEY, RunId BIGINT NOT NULL, Seq INT NULL, Utc DATETIME2 NOT NULL, Level NVARCHAR(10) NOT NULL, Batch INT NULL, Line INT NULL,
+                DurationMs INT NULL, Text NVARCHAR(4000) NOT NULL);
+            CREATE INDEX IX_ZupRunLogs ON rpt.ZupRunLogs (RunId, Id);
+            """,
+        }),
+        // The simple flow: a shared script library with immutable revisions, runs bound to exact revisions, and every change that was not applied.
+        // New tables (zup-001's tables are left as they were, unused); library files of zup-001 are copied in as revision 1, in their old step order.
+        new("zup-002-script-library-revisions", "ZnodeUpgrade: shared script library with revisions, runs with steps bound to revisions, changes not applied", new[]
+        {
+            """
+            CREATE TABLE rpt.ZupLibScripts (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ZupLibScripts PRIMARY KEY, FileName NVARCHAR(260) NOT NULL, Seq INT NOT NULL, Enabled BIT NOT NULL, FromVersion NVARCHAR(200) NULL, ToVersion NVARCHAR(200) NULL,
+                VersionsManual BIT NOT NULL, CurrentRevisionId INT NOT NULL, RevisionCount INT NOT NULL, Notes NVARCHAR(1000) NULL, IsArchived BIT NOT NULL,
+                CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, ModifiedBy NVARCHAR(100) NULL, ModifiedUtc DATETIME2 NULL);
+            CREATE TABLE rpt.ZupLibRevisions (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ZupLibRevisions PRIMARY KEY, ScriptId INT NOT NULL, RevisionNo INT NOT NULL, Content NVARCHAR(MAX) NOT NULL, Sha256 NVARCHAR(64) NOT NULL, SizeBytes INT NOT NULL,
+                DetectedFrom NVARCHAR(200) NULL, DetectedTo NVARCHAR(200) NULL, AnalysisJson NVARCHAR(MAX) NOT NULL, Validation NVARCHAR(20) NOT NULL, Comment NVARCHAR(500) NULL,
+                CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_ZupLibRevisions ON rpt.ZupLibRevisions (ScriptId, RevisionNo);
+            CREATE INDEX IX_ZupLibRevisions_Sha ON rpt.ZupLibRevisions (Sha256);
+            """,
+            """
+            CREATE TABLE rpt.ZupUpgradeRuns (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupUpgradeRuns PRIMARY KEY, ConnRef NVARCHAR(20) NOT NULL, InstanceName NVARCHAR(200) NOT NULL, DatabaseName NVARCHAR(128) NOT NULL,
+                TargetKey NVARCHAR(400) NOT NULL, TargetFingerprint NVARCHAR(600) NOT NULL, StartVersion NVARCHAR(400) NULL, StartDescription NVARCHAR(2000) NULL,
+                FinalVersion NVARCHAR(400) NULL, FinalDescription NVARCHAR(2000) NULL, FinalError NVARCHAR(1000) NULL, FinalReadUtc DATETIME2 NULL,
+                Status NVARCHAR(30) NOT NULL, HoldsLock BIT NOT NULL, CancelRequested BIT NOT NULL, CancelRequestedBy NVARCHAR(100) NULL, TotalSteps INT NOT NULL, CompletedSteps INT NOT NULL,
+                ActiveSeq INT NULL, ActiveFile NVARCHAR(260) NULL, Notification NVARCHAR(2000) NULL, Error NVARCHAR(2000) NULL, HangfireJobId NVARCHAR(50) NULL,
+                CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL, HeartbeatUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_ZupUpgradeRuns_ActiveTarget ON rpt.ZupUpgradeRuns (TargetKey) WHERE HoldsLock = 1;
+            CREATE INDEX IX_ZupUpgradeRuns_Target ON rpt.ZupUpgradeRuns (TargetKey, CreatedUtc);
+            """,
+            """
+            CREATE TABLE rpt.ZupUpgradeSteps (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupUpgradeSteps PRIMARY KEY, RunId BIGINT NOT NULL, Seq INT NOT NULL, ScriptId INT NOT NULL, RevisionId INT NOT NULL, RevisionNo INT NOT NULL,
+                FileName NVARCHAR(260) NOT NULL, Sha256 NVARCHAR(64) NOT NULL, FromVersion NVARCHAR(200) NULL, ToVersion NVARCHAR(200) NULL, Status NVARCHAR(20) NOT NULL, Note NVARCHAR(1000) NULL,
+                ExcludedBatches NVARCHAR(400) NULL, ExclusionReason NVARCHAR(500) NULL, StartBatch INT NOT NULL, BatchesDone INT NOT NULL, BatchesTotal INT NOT NULL, FailedBatch INT NULL,
+                TranStartBatch INT NULL, TranOpenAtFailure BIT NOT NULL, FailureKind NVARCHAR(20) NULL, Error NVARCHAR(4000) NULL, ErrorNumber INT NULL, ErrorLine INT NULL,
+                VersionAfter NVARCHAR(400) NULL, Attempts INT NOT NULL, DurationMs INT NULL, StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_ZupUpgradeSteps ON rpt.ZupUpgradeSteps (RunId, Seq);
+            CREATE INDEX IX_ZupUpgradeSteps_Script ON rpt.ZupUpgradeSteps (ScriptId, Status);
+            CREATE TABLE rpt.ZupUpgradeLogs (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupUpgradeLogs PRIMARY KEY, RunId BIGINT NOT NULL, Seq INT NULL, Utc DATETIME2 NOT NULL, Level NVARCHAR(10) NOT NULL, Batch INT NULL, Line INT NULL,
+                DurationMs INT NULL, Text NVARCHAR(4000) NOT NULL);
+            CREATE INDEX IX_ZupUpgradeLogs ON rpt.ZupUpgradeLogs (RunId, Id);
+            CREATE TABLE rpt.ZupUpgradeIssues (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupUpgradeIssues PRIMARY KEY, RunId BIGINT NOT NULL, StepId BIGINT NOT NULL, Seq INT NOT NULL, ScriptId INT NOT NULL, RevisionId INT NOT NULL,
+                RevisionNo INT NOT NULL, FileName NVARCHAR(260) NOT NULL, Kind NVARCHAR(20) NOT NULL, Batch INT NULL, SqlText NVARCHAR(MAX) NULL, Error NVARCHAR(4000) NULL, ErrorNumber INT NULL,
+                Line INT NULL, Reason NVARCHAR(1000) NULL, UserName NVARCHAR(100) NULL, Utc DATETIME2 NOT NULL, Resolution NVARCHAR(20) NOT NULL, ResolvedBy NVARCHAR(100) NULL, ResolvedUtc DATETIME2 NULL);
+            CREATE INDEX IX_ZupUpgradeIssues ON rpt.ZupUpgradeIssues (RunId, Id);
+            """,
+            """
+            DECLARE @map TABLE (OldId INT, NewId INT);
+            MERGE rpt.ZupLibScripts AS t
+            USING (SELECT Id, FileName, ROW_NUMBER() OVER (ORDER BY CASE WHEN Step IS NULL THEN 1 ELSE 0 END, Step, Part, Id) AS rn, UploadedBy, UploadedUtc
+                   FROM rpt.ZupScripts WHERE IsArchived = 0) AS s ON 1 = 0
+            WHEN NOT MATCHED THEN INSERT (FileName, Seq, Enabled, VersionsManual, CurrentRevisionId, RevisionCount, IsArchived, CreatedBy, CreatedUtc)
+                 VALUES (s.FileName, s.rn, 1, 0, 0, 1, 0, s.UploadedBy, s.UploadedUtc)
+            OUTPUT s.Id, inserted.Id INTO @map;
+            INSERT rpt.ZupLibRevisions (ScriptId, RevisionNo, Content, Sha256, SizeBytes, AnalysisJson, Validation, Comment, CreatedBy, CreatedUtc)
+            SELECT m.NewId, 1, o.Content, o.Sha256, o.SizeBytes, '{}', 'Ok', N'Copied from the first library', o.UploadedBy, o.UploadedUtc FROM @map m JOIN rpt.ZupScripts o ON o.Id = m.OldId;
+            UPDATE s SET CurrentRevisionId = r.Id FROM rpt.ZupLibScripts s JOIN rpt.ZupLibRevisions r ON r.ScriptId = s.Id AND r.RevisionNo = 1;
+            """,
+        }),
+        // The stored analysis kept a second copy of every batch's text (as large as the scripts themselves) and nothing reads it: keep it small.
+        new("zup-003-compact-analysis", "ZnodeUpgrade: drop the copied batch text from stored script analyses", new[]
+        {
+            "UPDATE rpt.ZupLibRevisions SET AnalysisJson = N'{}' WHERE DATALENGTH(AnalysisJson) > 8000;",
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

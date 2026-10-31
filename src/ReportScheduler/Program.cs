@@ -173,6 +173,11 @@ builder.Services.AddScoped<ReportScheduler.Services.Profiler.FixTestRunner>();
 builder.Services.AddScoped<ReportScheduler.Services.Profiler.ProfilerTestJob>();
 builder.Services.AddHostedService<ReportScheduler.Services.Profiler.ProfilerCollector>();
 
+// ---- ZnodeUpgrade from 9x to 10x: supplied upgrade scripts run in place, verified against ZnodeMultifront ----
+builder.Services.Configure<ReportScheduler.Services.ZnodeUpgrade.ZupOptions>(builder.Configuration.GetSection("ZnodeUpgrade"));
+builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupService>();
+builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupJob>();
+
 // Behind a reverse proxy (Azure App Service, Container Apps, nginx...) trust X-Forwarded-* so HTTPS detection and client IPs are correct.
 // Opt-in on purpose: when the app faces clients directly (e.g. IIS with a public binding) a client could forge these headers
 // to dodge the sign-in lockout. App Service for Linux sets ASPNETCORE_FORWARDEDHEADERS_ENABLED=true by itself.
@@ -333,6 +338,7 @@ app.MapGet("/healthz", async (AppDbContext db, CancellationToken ct) =>
 app.MapBackupApi();
 app.MapDashboardApi();
 ReportScheduler.Services.Profiler.ProfilerApi.MapProfilerApi(app);
+ReportScheduler.Services.ZnodeUpgrade.ZupApi.MapZnodeUpgradeApi(app);
 app.MapMonitorApi();
 ReportScheduler.Services.VishAiHost.VishAiApi.MapVishAiApi(app);
 ReportScheduler.Services.Sage.SageApi.MapSageApi(app);

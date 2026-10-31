@@ -20,6 +20,7 @@ public static class Permissions
         new("view.vishai", "VishAI assistant", "Ask VishAI questions (it also sees a read-only summary of the fleet and alerts).", "Can open", "vishai", new[] { "/VishAI", "/api/vishai" }),
         new("view.dba", "DBA Intelligence", "Backup compliance, disk forecasts, incidents and recommendations (read-only).", "Can open", "dba", new[] { "/Dba", "/api/dba" }),
         new("view.profiler", "SQL Profiler and fixes", "See captures (parameter values redacted), diagnostics, the fix review queue and fix history.", "Can open", "profiler", new[] { "/Profiler", "/api/profiler" }),
+        new("view.znode", "ZnodeUpgrade", "Check a database's Znode version, see the shared upgrade scripts and the upgrade history (read-only).", "Can open", "znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }),
 
         // ---- what it may change
         new("reports.manage", "Create and edit reports", "Write report queries, set recipients and schedules, run them now.", "Can change", "reports", new[] { "/Reports/Edit" }),
@@ -42,6 +43,7 @@ public static class Permissions
         new("profiler.review", "Profiler: review fixes", "Approve, reject or request changes; accept or reject a verified deployment.", "Can change", "profiler", new[] { "/Profiler", "/api/profiler" }),
         new("profiler.deploy", "Profiler: apply fixes", "Apply an approved candidate to its target database (typed confirmation, live hash check).", "Can change", "profiler", new[] { "/Profiler", "/api/profiler" }),
         new("profiler.rollback", "Profiler: roll back fixes", "Restore the original definition of an applied fix.", "Can change", "profiler", new[] { "/Profiler", "/api/profiler" }),
+        new("znode.run", "ZnodeUpgrade: run upgrades", "Choose the scripts and their sequence for a database and run the upgrade; decide on errors (retry, ignore with a reason, stop). Uploading and editing the shared scripts stays with administrators.", "Can change", "znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }),
         new("config.manage", "Email and backup settings", "SMTP / SendGrid settings and backup storage accounts.", "Can change", null, new[] { "/Configure", "/Backups/Settings" }),
     };
 
@@ -67,6 +69,7 @@ public static class RoleAccess
     {
         ("reports", new[] { "/Reports" }), ("backups", new[] { "/Backups" }), ("servers", new[] { "/Databases" }),
         ("monitor", new[] { "/Monitor", "/api/monitor" }), ("insights", new[] { "/Insights", "/api/insights" }), ("dba", new[] { "/Dba", "/api/dba" }), ("vishai", new[] { "/VishAI", "/api/vishai" }), ("profiler", new[] { "/Profiler", "/api/profiler" }),
+        ("znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }),
     };
 
     private static bool Matches(string path, IEnumerable<string> prefixes) =>
@@ -85,7 +88,8 @@ public static class RoleAccess
 
         // The profiler is closed to built-in Viewers; a custom role opens it with view.profiler (reading) or any profiler.* permission.
         // The API checks the specific permission of every action itself (ProfilerRights).
-        if (area == "profiler") return true;
+        // ZnodeUpgrade works the same way (view.znode / znode.run, checked per endpoint by ZupRights).
+        if (area is "profiler" or "znode") return true;
         if (ViewerAccess.IsAllowed(method, path)) return true;
         if (has.Contains("dba.operate") && ViewerAccess.IsAllowedForOperator(method, path)) return true;
         foreach (var p in Permissions.All)

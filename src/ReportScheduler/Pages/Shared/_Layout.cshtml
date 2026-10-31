@@ -53,7 +53,7 @@
                 @foreach (var t in NavCatalog.TopLevelFor(User))
                 {
                     var on = here?.Group == t.Group && !isDashboard;
-                    <a class="va-side-link va-side-top @(on ? "active" : "")" data-label="@t.Title.ToLowerInvariant() sp diagnostics fix review fix history" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.Url == "/Profiler"){<span class="va-side-badge d-none" id="va-fix-badge" aria-label="fixes awaiting review"></span>}</a>
+                    <a class="va-side-link va-side-top @(on ? "active" : "")" data-label="@(t.Title.ToLowerInvariant() + (t.Url == "/Profiler" ? " sp diagnostics fix review fix history" : " upgrade history znodemultifront"))" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.Url == "/Profiler"){<span class="va-side-badge d-none" id="va-fix-badge" aria-label="fixes awaiting review"></span>}</a>
                 }
                 @foreach (var g in NavCatalog.SidebarFor(User))
                 {
