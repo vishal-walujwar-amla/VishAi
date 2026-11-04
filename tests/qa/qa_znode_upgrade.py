@@ -79,10 +79,10 @@ qa.check("ZnodeUpgrade from 9x to 10x" in labels, "separate menu entry with the 
 qa.visit("/ZnodeUpgrade")
 qa.check(p.locator("h3").first.inner_text().strip().endswith("ZnodeUpgrade from 9x to 10x"), "page title")
 qa.check(p.locator("#zu-h1").count() == 1 and p.locator("#zu-h2").count() == 1 and p.locator("#zu-h3").count() == 1, "one page with Database, Upgrade and Result areas")
-qa.check(not p.locator("#zu-lib-box").evaluate("e => e.open"), "script library collapsed until needed")
+qa.check(p.locator("#zu-lib-box").evaluate("e => e.open") == (len([s for s in api("GET", "/scripts")["json"] if s.get("enabled")]) == 0), "script library opens by itself only while it is empty")
 
 # one-time library setup
-p.click("#zu-lib-box summary")
+p.evaluate("document.getElementById('zu-lib-box').open = true")
 p.set_input_files("#zu-files", paths); p.click("#zu-upload")
 qa.check(wait_text("#zu-upload-msg", "3 file(s) added", 20), "three files uploaded to the shared library")
 ids = {s["fileName"]: s["id"] for s in api("GET", "/scripts")["json"] if s["fileName"] in FILES}

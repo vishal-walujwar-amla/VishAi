@@ -18,7 +18,9 @@ namespace ReportScheduler.Tests;
 public sealed class FakeJobs : IBackgroundJobClient
 {
     public List<Job> Created { get; } = new();
-    public string Create(Job job, IState state) { Created.Add(job); return Created.Count.ToString(); }
+    /// <summary>Runs at the moment a job is handed over, as a real worker could pick it up right then.</summary>
+    public Action<Job>? OnCreate { get; set; }
+    public string Create(Job job, IState state) { Created.Add(job); OnCreate?.Invoke(job); return Created.Count.ToString(); }
     public bool ChangeState(string jobId, IState state, string expectedState) => true;
 }
 

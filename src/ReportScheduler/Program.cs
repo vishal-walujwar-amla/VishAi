@@ -179,6 +179,7 @@ builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupService>();
 builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupJob>();
 builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupDbOps>();
 builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupDbOpJob>();
+builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupProjects>();
 
 // Behind a reverse proxy (Azure App Service, Container Apps, nginx...) trust X-Forwarded-* so HTTPS detection and client IPs are correct.
 // Opt-in on purpose: when the app faces clients directly (e.g. IIS with a public binding) a client could forge these headers

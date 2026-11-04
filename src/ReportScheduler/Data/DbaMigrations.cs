@@ -459,6 +459,38 @@ public static class DbaMigrations
             CREATE INDEX IX_ZupDbOps_Created ON rpt.ZupDbOps (CreatedUtc);
             """,
         }),
+        new("zup-005-projects-azure-readiness", "ZnodeUpgrade: client projects with stages, saved plan and post-migration scripts; Azure SQL readiness scans", new[]
+        {
+            """
+            CREATE TABLE rpt.ZupProjects (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ZupProjects PRIMARY KEY, ClientName NVARCHAR(100) NOT NULL, Description NVARCHAR(1000) NULL, PlanJson NVARCHAR(MAX) NULL,
+                PlanSavedBy NVARCHAR(100) NULL, PlanSavedUtc DATETIME2 NULL, IsArchived BIT NOT NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL,
+                ModifiedBy NVARCHAR(100) NULL, ModifiedUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_ZupProjects_Client ON rpt.ZupProjects (ClientName) WHERE IsArchived = 0;
+            CREATE TABLE rpt.ZupProjectEnvs (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_ZupProjectEnvs PRIMARY KEY, ProjectId INT NOT NULL, Stage NVARCHAR(40) NOT NULL, Seq INT NOT NULL, ConnRef NVARCHAR(20) NOT NULL,
+                InstanceName NVARCHAR(200) NOT NULL, DatabaseName NVARCHAR(128) NOT NULL, CreatedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_ZupProjectEnvs ON rpt.ZupProjectEnvs (ProjectId, Stage);
+            CREATE TABLE rpt.ZupCompatScans (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_ZupCompatScans PRIMARY KEY, ProjectId INT NULL, Stage NVARCHAR(40) NULL, ConnRef NVARCHAR(20) NOT NULL, DatabaseName NVARCHAR(128) NOT NULL,
+                FindingsJson NVARCHAR(MAX) NOT NULL, Blockers INT NOT NULL, Warnings INT NOT NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL);
+            CREATE INDEX IX_ZupCompatScans ON rpt.ZupCompatScans (ProjectId, CreatedUtc);
+            """,
+            "ALTER TABLE rpt.ZupLibScripts ADD ProjectId INT NULL;",
+            "ALTER TABLE rpt.ZupUpgradeRuns ADD ProjectId INT NULL, Stage NVARCHAR(40) NULL;",
+        }),
+        new("zup-006-atomic-steps", "ZnodeUpgrade: each script runs as one transaction (rolled back on failure); per-step opt-out", new[]
+        {
+            "ALTER TABLE rpt.ZupUpgradeSteps ADD Atomic BIT NOT NULL CONSTRAINT DF_ZupUpgradeSteps_Atomic DEFAULT 0, NoTransaction BIT NOT NULL CONSTRAINT DF_ZupUpgradeSteps_NoTran DEFAULT 0;",
+        }),
+        new("zup-007-execution-time", "ZnodeUpgrade: execution time of a run (every attempt) and of each script", new[]
+        {
+            "ALTER TABLE rpt.ZupUpgradeRuns ADD FirstStartedUtc DATETIME2 NULL, ExecMs BIGINT NOT NULL CONSTRAINT DF_ZupUpgradeRuns_ExecMs DEFAULT 0;",
+            "ALTER TABLE rpt.ZupUpgradeSteps ADD TotalMs BIGINT NOT NULL CONSTRAINT DF_ZupUpgradeSteps_TotalMs DEFAULT 0;",
+            // earlier runs: the best that was recorded (last attempt of each script)
+            "UPDATE rpt.ZupUpgradeSteps SET TotalMs = ISNULL(DurationMs, 0);",
+            "UPDATE r SET FirstStartedUtc = r.StartedUtc, ExecMs = ISNULL((SELECT SUM(s.TotalMs) FROM rpt.ZupUpgradeSteps s WHERE s.RunId = r.Id), 0) FROM rpt.ZupUpgradeRuns r;",
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

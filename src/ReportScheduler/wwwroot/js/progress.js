@@ -41,9 +41,16 @@
   var QUIET = /\/api\/(ops|prefs|sage|vishai\/(chat|status|feedback)|monitor\/(fleet|alerts|audit)|toolkit\/(access|tabs|queries|servers|vault$|grants))/;
   var HEAVY_GET = /\/api\/(monitor\/(dbhealth|changes\/probe|databases)|insights\/schema|monitor\/site24x7\/report)/;
 
+  // A page that shows its own progress for a kind of work (the ZnodeUpgrade pages: run card, steps, log) says so with data-va-own-progress="znode".
+  // There, no card repeats it: neither the job read from /api/ops/active nor the page's own requests (start, stop, upload...). Elsewhere the card is the only notice.
+  var OWN_API = { znode: /^\/api\/znode-upgrade\// };
+  function ownKinds() { var el = document.querySelector('[data-va-own-progress]'); return el ? el.getAttribute('data-va-own-progress').split(',').map(function (s) { return s.trim(); }) : []; }
+  function owned(kind) { return ownKinds().indexOf(kind) >= 0; }
+  function ownedPath(path) { return ownKinds().some(function (k) { return OWN_API[k] && OWN_API[k].test(path); }); }
+
   function describe(url, method, init) {
     var path = url.replace(location.origin, '').split('?')[0];
-    if (!/^\/api\//.test(path) || QUIET.test(path)) return null;
+    if (!/^\/api\//.test(path) || QUIET.test(path) || ownedPath(path)) return null;
     var hit = null; LABELS.forEach(function (l) { if (!hit && l[0].test(path)) hit = l; });
     if (method === 'GET' && !HEAVY_GET.test(path) && !(init && init.vaLabel)) return null;
     var key = hit ? hit[2] : method + ' ' + path.replace(/\/\d+(?=\/|$)/g, '/:id').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id');
@@ -65,6 +72,8 @@
   }
   function clock(ms) { var s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60); return m >= 60 ? Math.floor(m / 60) + ':' + pad(m % 60) + ':' + pad(s % 60) : m + ':' + pad(s % 60); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
+  // 'attention' = waiting for a person (nothing runs: no spinner, the clock does not tick); it stays until the person decides
+  function live(state) { return state === 'running' || state === 'attention'; }
   function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
   // ------------------------------------------------------------------ the cards
@@ -83,10 +92,11 @@
   }
   function paint(id, d) {
     var c = card(id), el = c.el;
-    if (el._hidden && d.state === 'running') return;
+    if (el._hidden && live(d.state)) return;
     el.className = 'vp-card vp-' + d.state + (el._hidden ? ' vp-hidden' : '');
-    el.querySelector('.vp-title').innerHTML = '<b>VishAI</b> · ' + esc(d.label) + (d.link && d.state === 'running' ? ' <a href="' + esc(d.link) + '">open</a>' : '');
-    var msg = d.state === 'done' ? 'Finished.' : d.state === 'failed' ? (d.error || 'It did not finish.') : (d.message || (d.step != null && d.total ? 'Step ' + d.step + ' of ' + d.total : 'Working…'));
+    el.querySelector('.vp-title').innerHTML = '<b>VishAI</b> · ' + esc(d.label) + (d.link && live(d.state) ? ' <a href="' + esc(d.link) + '">' + (d.state === 'attention' ? 'decide' : 'open') + '</a>' : '');
+    var msg = d.state === 'done' ? 'Finished.' : d.state === 'failed' ? (d.error || 'It did not finish.') : d.state === 'stopped' ? (d.error || 'Stopped.')
+      : (d.message || (d.step != null && d.total ? 'Step ' + d.step + ' of ' + d.total : 'Working…'));
     el.querySelector('.vp-msg').textContent = msg;
     var bar = el.querySelector('.vp-bar'), fill = bar.firstChild, t = el.querySelector('.vp-time');
     var pct = d.percent != null ? d.percent : (d.expected && d.state === 'running' ? Math.min(95, d.elapsed * 100 / d.expected) : null);
@@ -95,7 +105,8 @@
     else { bar.classList.remove('vp-ind'); fill.style.width = Math.max(3, Math.min(98, pct)) + '%'; }
     var line;
     if (d.state === 'done') line = 'Done in ' + clock(d.elapsed);
-    else if (d.state === 'failed') line = 'Stopped after ' + clock(d.elapsed);
+    else if (d.state === 'failed' || d.state === 'stopped') line = 'Stopped after ' + clock(d.elapsed);
+    else if (d.state === 'attention') line = 'Ran for ' + clock(d.elapsed) + ' · paused, waiting for your decision';
     else {
       var e = eta(d.elapsed, d.expected, d.percent);
       line = 'Elapsed ' + clock(d.elapsed) + (d.queued ? ' · waiting in the queue' : e.rem != null ? ' · about ' + clock(e.rem) + ' left' : e.over ? ' · taking longer than the usual ' + clock(d.expected) + ', still working' : ' · no estimate yet (first time)');
@@ -144,7 +155,7 @@
     });
     Object.keys(serverOps).forEach(function (id) {
       if (local[id] || mine[id]) return; var s = serverOps[id];
-      paint(id, { label: s.label, state: s.state, elapsed: s.elapsedMs + (now - s._at), expected: s.expectedMs, percent: s.percent, step: s.step, total: s.total, message: s.message, link: s.link, error: s.error, queued: s.message === 'Waiting in the queue…' });
+      paint(id, { label: s.label, state: s.state, elapsed: s.elapsedMs + (s.state === 'running' ? now - s._at : 0), expected: s.expectedMs, percent: s.percent, step: s.step, total: s.total, message: s.message, link: s.link, error: s.error, queued: s.message === 'Waiting in the queue…' });
     });
   }
 
@@ -158,17 +169,19 @@
       var seen = {};
       list.forEach(function (o) {
         seen[o.id] = true; o._at = Date.now();
-        if (mine[o.id]) { if (o.state === 'running') serverOps[o.id] = o; else delete serverOps[o.id]; return; }   // our own request: settle() shows its end
-        if (o.state !== 'running') { if (serverOps[o.id] && cards[o.id]) serverOps[o.id] = o; else delete serverOps[o.id]; return; }   // never show something that ended before we saw it
+        if (owned(o.kind)) { delete serverOps[o.id]; return; }   // this page shows it itself
+        if (mine[o.id]) { if (live(o.state)) serverOps[o.id] = o; else delete serverOps[o.id]; return; }   // our own request: settle() shows its end
+        if (!live(o.state)) { if (serverOps[o.id] && cards[o.id]) serverOps[o.id] = o; else delete serverOps[o.id]; return; }   // never show something that ended before we saw it
         serverOps[o.id] = o;
       });
       Object.keys(serverOps).forEach(function (id) {
         if (mine[id]) return;
         var op = serverOps[id];
-        if (seen[id]) { if (op.state !== 'running') { paint(id, { label: op.label, state: op.state, elapsed: op.elapsedMs, link: op.link, error: op.error }); delete serverOps[id]; drop(id, op.state === 'done' ? 2600 : 6000); } return; }
+        if (seen[id]) { if (!live(op.state)) { paint(id, { label: op.label, state: op.state, elapsed: op.elapsedMs, link: op.link, error: op.error }); delete serverOps[id]; drop(id, op.state === 'done' ? 2600 : 8000); } return; }
         // a job that vanished from the list has finished
         delete serverOps[id];
-        if (cards[id]) { paint(id, { label: op.label, state: 'done', elapsed: op.elapsedMs + (Date.now() - op._at), link: op.link }); remember('job:' + op.kind, op.elapsedMs); drop(id, 3500); }
+        // a job that vanished without reporting how it ended: only a running one counts as finished; a paused one was stopped or decided elsewhere
+        if (cards[id]) { var ended = op.state === 'running' ? 'done' : 'stopped'; paint(id, { label: op.label, state: ended, elapsed: op.elapsedMs + (op.state === 'running' ? Date.now() - op._at : 0), link: op.link, error: ended === 'stopped' ? 'No longer waiting: it was stopped or resumed on another screen.' : null }); if (ended === 'done') remember('job:' + op.kind, op.elapsedMs); drop(id, 3500); }
       });
       tick();
     }).catch(function () { /* offline or signed out: the next poll tries again */ });

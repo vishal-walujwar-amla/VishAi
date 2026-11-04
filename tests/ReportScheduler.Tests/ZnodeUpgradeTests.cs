@@ -9,10 +9,41 @@ namespace ReportScheduler.Tests;
 public class ZnodeUpgradeTests
 {
     [Fact]
-    public void Version_query_is_exactly_the_requested_one()
+    public void The_version_is_the_record_inserted_last_never_the_highest_text()
     {
-        Assert.Equal("SELECT TOP 1 VersionName, Descriptions\nFROM ZnodeMultifront\nORDER BY 1 DESC;", ZupVersion.Query);
+        Assert.Equal("ZnodeMultifrontId", ZupVersion.PickOrderColumn(new[] { ("VersionName", false), ("CreatedDate", false), ("ZnodeMultifrontId", true) }));
+        Assert.Equal("Id", ZupVersion.PickOrderColumn(new[] { ("VersionName", false), ("Id", true), ("CreatedDate", false) }));
+        Assert.Equal("CreatedDate", ZupVersion.PickOrderColumn(new[] { ("VersionName", false), ("CreatedDate", false) }));
+        Assert.Null(ZupVersion.PickOrderColumn(new[] { ("VersionName", false), ("Descriptions", false) }));
+        Assert.Equal("SELECT TOP (1) VersionName, Descriptions\nFROM ZnodeMultifront\nORDER BY [ZnodeMultifrontId] DESC;", ZupVersion.QueryFor("ZnodeMultifrontId"));
         Assert.True(ZupVersion.Same(" 9.7 ", "9.7")); Assert.False(ZupVersion.Same(null, null)); Assert.False(ZupVersion.Same("9.10", "9.1"));
+        // version numbers: 9.6.10 after 9.6.2, 9.0.5.1 after 9.0.5, 10 after 9
+        Assert.True(ZupVersion.CompareNumbers("Znode_Multifront_9_6_10", "Znode_Multifront_9_6_2") > 0);
+        Assert.True(ZupVersion.CompareNumbers("Znode_Multifront_9_0_5_1", "Znode_Multifront_9_0_5") > 0);
+        Assert.True(ZupVersion.CompareNumbers("Znode_Multifront_10_0_0", "Znode_Multifront_9_9_2_GA") > 0);
+        Assert.Equal(0, ZupVersion.CompareNumbers("Znode_Multifront_9_6_3_GA", "Znode_Multifront_9_6_3"));
+        Assert.Null(ZupVersion.CompareNumbers("Initial", "9.1"));
+    }
+
+    [Fact]
+    public void Scripts_are_chosen_by_version_numbers_when_no_file_names_the_current_version()
+    {
+        // the real Znode files only say what they record (no "starts from" check)
+        var lib = new List<LibItem>
+        {
+            new(1, "UpgradeScriptFrom960To961.sql", 1, true, null, "Znode_Multifront_9_6_1", "Ok"),
+            new(2, "UpgradeScriptFrom961To962.sql", 2, true, null, "Znode_Multifront_9_6_2", "Ok"),
+            new(3, "UpgradeScriptFrom962To963.sql", 3, true, null, "Znode_Multifront_9_6_3_GA", "Ok"),
+            new(4, "UpgradeScriptFrom963To964.sql", 4, true, null, "Znode_Multifront_9_6_4", "Ok"),
+            new(5, "UpgradeScriptFrom964To965.sql", 5, true, null, "Znode_Multifront_9_6_5", "Ok"),
+        };
+        var exact = ZupApplicability.Propose("Znode_Multifront_9_6_3_GA", lib);           // a file records exactly this version
+        Assert.Equal(4, exact.StartId);
+        var near = ZupApplicability.Propose("Znode_Multifront_9_6_3", lib);              // same numbers, different name (no "_GA")
+        Assert.True(near.Determined); Assert.Equal(4, near.StartId); Assert.Contains("newer version", near.Message);
+        Assert.Equal(new[] { 4, 5 }, near.Rows.Where(r => r.Checked).Select(r => r.Id));
+        Assert.Null(ZupApplicability.Propose("Znode_Multifront_9_7_0", lib).StartId);        // newer than every file: nothing to run
+        Assert.Equal(1, ZupApplicability.Propose("Znode_Multifront_9_0_9", lib).StartId);   // older than every file: everything
     }
 
     // ------------------------------------------------------------------ what a script contains
@@ -72,7 +103,8 @@ public class ZnodeUpgradeTests
         Assert.All(p.Rows.Take(2), r => Assert.False(r.Selectable));
         // the database is at the version the last file of a transition records: the next file (a part without a version check) starts
         Assert.Equal(4, ZupApplicability.Propose("9.8", Lib.Where(l => l.Id != 5).Append(new(5, "c_fifth.sql", 5, true, null, "10.0", "Ok")).ToList()).StartId);
-        var unknown = ZupApplicability.Propose("8.0", Lib);
+        Assert.Equal(1, ZupApplicability.Propose("8.0", Lib).StartId);      // older than every file, by version numbers
+        var unknown = ZupApplicability.Propose("Initial", Lib);
         Assert.False(unknown.Determined); Assert.DoesNotContain(unknown.Rows, r => r.Checked); Assert.All(unknown.Rows, r => Assert.True(r.Selectable));
         Assert.Null(ZupApplicability.Propose("10.0", Lib).StartId);
     }
@@ -131,6 +163,35 @@ public class ZnodeUpgradeTests
         Assert.Contains(ZupRecovery.Validate(plan, f, a, 1, false, new HashSet<int>()).Errors, e => e.Contains("already ran"));
         var ack = ZupRecovery.Validate(plan, f, a, 2, true, new HashSet<int>());
         Assert.Empty(ack.Errors); Assert.Contains(ack.Warnings, w => w.Contains("already ran"));
+    }
+
+    [Fact]
+    public void Statements_sql_server_refuses_in_a_transaction_are_found_outside_comments_and_strings()
+    {
+        var a = BatchSplitter.Split("-- ALTER DATABASE x\nPRINT 'BACKUP DATABASE';\nGO\nALTER DATABASE CURRENT SET RECOVERY SIMPLE;\nGO\nCREATE FULLTEXT INDEX ON dbo.P(Name) KEY INDEX PK_P;\nGO\nALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = 1;");
+        var found = ZupAtomic.Blockers(a);
+        Assert.Equal(2, found.Count);
+        Assert.Contains(found, x => x.StartsWith("batch 2") && x.Contains("ALTER DATABASE"));
+        Assert.Contains(found, x => x.StartsWith("batch 3") && x.Contains("full-text"));
+        Assert.Single(ZupAtomic.Blockers(a, new HashSet<int> { 2 }));          // an excluded batch does not count
+        Assert.Empty(ZupAtomic.Blockers(BatchSplitter.Split(Four)));
+    }
+
+    [Fact]
+    public void A_script_rolled_back_as_one_transaction_is_retried_from_its_start()
+    {
+        var a = BatchSplitter.Split(Four); var f = ZupFacts.Of(a);
+        var plan = ZupRecovery.Propose(new StepState("sql", 1, 3, 2, true, 1, new HashSet<int>(), Atomic: true), a, a, false);
+        Assert.Equal(1, plan.DefaultStart); Assert.Equal(0, plan.CommittedThrough);
+        Assert.Contains(plan.Notes, n => n.Contains("no restore needed"));
+        Assert.Empty(ZupRecovery.Validate(plan, f, a, 1, false, new HashSet<int>()).Errors);     // nothing committed: no acknowledgement
+        // an interrupted transaction that was never committed is not "unknown"
+        Assert.Equal(1, ZupRecovery.Propose(new StepState("interrupted", 1, 3, 2, true, 1, new HashSet<int>(), Atomic: true), a, a, false).DefaultStart);
+        // a wrong version after the script: the script runs again, not only the check
+        Assert.Equal(1, ZupRecovery.Propose(new StepState("check", 1, null, 4, true, 1, new HashSet<int>(), Atomic: true), a, a, false).DefaultStart);
+        // skipping the failed batch is allowed: the script runs again without it
+        var ig = ZupRecovery.CheckIgnore(new StepState("sql", 1, 4, 3, true, 1, new HashSet<int>(), Atomic: true), f, a, null, Array.Empty<(int, string, string?)>());
+        Assert.True(ig.BatchAllowed); Assert.Contains(ig.Notes, n => n.Contains("without batch 4"));
     }
 
     [Fact]
@@ -285,6 +346,56 @@ public class ZnodeUpgradeTests
         Assert.Equal(ZupRights.View, ZupRights.Required("GET", "/api/znode-upgrade/dbops"));
     }
 
+    // ------------------------------------------------------------------ projects and Azure SQL readiness
+    [Fact]
+    public void Azure_rules_find_unsupported_features_in_code_but_not_in_comments_or_strings()
+    {
+        var f = AzureRules.ScanModule("dbo", "Nightly", "P", "SQL_STORED_PROCEDURE", "CREATE PROCEDURE dbo.Nightly AS\n-- EXEC xp_cmdshell 'dir' (old)\nPRINT 'sp_send_dbmail is gone';\nEXEC master..xp_cmdshell 'dir';\nEXEC msdb.dbo.sp_send_dbmail @recipients = 'a@b.c';\nEXEC msdb.dbo.sp_start_job N'x';");
+        Assert.Contains(f, x => x.Category == "Operating system" && x.Issue.Contains("line 4"));
+        Assert.Contains(f, x => x.Category == "Database Mail");
+        Assert.Contains(f, x => x.Category == "SQL Agent");
+        Assert.All(f, x => Assert.Equal("IF OBJECT_ID(N'[dbo].[Nightly]') IS NOT NULL DROP PROCEDURE [dbo].[Nightly];", x.DropSql));
+        Assert.Empty(AzureRules.ScanModule("dbo", "Clean", "P", "SQL_STORED_PROCEDURE", "CREATE PROCEDURE dbo.Clean AS /* OPENQUERY(x, 'y') */ SELECT 'xp_cmdshell' AS note;"));
+        Assert.Equal("Warning", Assert.Single(AzureRules.ScanModule("dbo", "Load", "P", "SQL_STORED_PROCEDURE", "CREATE PROCEDURE dbo.Load AS SELECT * FROM OPENROWSET(BULK 'c:\\x.csv', SINGLE_CLOB) t;")).Severity);
+        Assert.Equal("Blocker", Assert.Single(AzureRules.ScanModule("dbo", "Remote", "V", "VIEW", "CREATE VIEW dbo.Remote AS SELECT * FROM OPENROWSET('SQLNCLI', 'Server=x;', 'SELECT 1') t;")).Severity);
+        Assert.Equal("Encrypted", Assert.Single(AzureRules.ScanModule("dbo", "Secret", "P", "SQL_STORED_PROCEDURE", null)).Category);
+        Assert.Equal("IF OBJECT_ID(N'[dbo].[fn]') IS NOT NULL DROP FUNCTION [dbo].[fn];", AzureRules.DropFor("dbo", "fn", "TF"));
+        Assert.Null(AzureRules.DropFor("dbo", "T", "U"));     // tables hold data: never dropped by a cleanup script
+    }
+
+    [Fact]
+    public void Cleanup_script_drops_in_a_safe_order_and_lists_manual_work()
+    {
+        var findings = new[]
+        {
+            new AzureFinding("Blocker", "CLR", "MyAsm", "assembly", "CLR", "fix", "DROP ASSEMBLY [MyAsm];", 40),
+            new AzureFinding("Blocker", "CLR", "dbo.ClrProc", "clr stored procedure", "CLR", "fix", "DROP PROCEDURE [dbo].[ClrProc];", 20),
+            new AzureFinding("Blocker", "Cross-database", "dbo.Report", "view", "References another database: Other.", "fix", "DROP VIEW [dbo].[Report];", 10),
+            new AzureFinding("Blocker", "FILESTREAM", "dbo.Docs", "table", "FILESTREAM data", "Move the files to Azure Blob Storage", null, 70),
+        };
+        var sql = AzureRules.CleanupScript(findings, "Shop", "alice", new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc));
+        Assert.True(sql.IndexOf("DROP VIEW", StringComparison.Ordinal) < sql.IndexOf("DROP PROCEDURE", StringComparison.Ordinal));
+        Assert.True(sql.IndexOf("DROP PROCEDURE", StringComparison.Ordinal) < sql.IndexOf("DROP ASSEMBLY", StringComparison.Ordinal));
+        Assert.Contains("--   dbo.Docs (table): FILESTREAM data Fix: Move the files to Azure Blob Storage", sql);
+        Assert.Equal(4, BatchSplitter.Split(sql).ExecutableBatches);   // SET NOCOUNT + three drops, each in its own batch
+        Assert.False(BatchSplitter.Split(sql).Blocked);
+    }
+
+    [Fact]
+    public void A_saved_project_plan_reports_what_changed_in_the_library()
+    {
+        var plan = new ZupProjectPlan { Selected = new() { 1, 2, 9 }, Exclusions = new() { [2] = new PlanExclusion(new[] { 3 }, "OmsSavedCart not used", 20) }, Post = new() { 50, 51 } };
+        var w = ZupProjectPlan.Warnings(plan, new[] { (1, "a.sql", true, (int?)10), (2, "b.sql", true, (int?)21) }, new HashSet<int> { 50 });
+        Assert.Contains(w, x => x.Contains("1 script(s) of the saved plan are no longer"));
+        Assert.Contains(w, x => x.Contains("b.sql changed since the plan was saved") && x.Contains("(3)"));
+        Assert.Contains(w, x => x.Contains("1 post-migration script(s)"));
+        Assert.Empty(ZupProjectPlan.Warnings(new ZupProjectPlan { Selected = new() { 1 } }, new[] { (1, "a.sql", true, (int?)10) }, new HashSet<int>()));
+        Assert.True(ZupProjects.StageOrder("Dev") < ZupProjects.StageOrder("Stage") && ZupProjects.StageOrder("Stage") < ZupProjects.StageOrder("Production") && ZupProjects.StageOrder("Production") < ZupProjects.StageOrder("Hotfix"));
+        Assert.Equal(ZupRights.Run, ZupRights.Required("POST", "/api/znode-upgrade/projects"));
+        Assert.Equal(ZupRights.Run, ZupRights.Required("POST", "/api/znode-upgrade/projects/3/scripts/upload"));
+        Assert.Equal(ZupRights.View, ZupRights.Required("POST", "/api/znode-upgrade/azure/scan"));
+    }
+
     // ------------------------------------------------------------------ GO splitting
     [Fact]
     public void Go_inside_strings_comments_and_names_is_not_a_separator()
@@ -400,5 +511,93 @@ public class ZnodeUpgradeTests
     public void Errors_are_sanitized()
     {
         Assert.DoesNotContain("hunter2", ZupText.Sanitize("Login failed; Password=hunter2;"));
+    }
+
+    [Fact]
+    public void Execution_time_counts_every_attempt_and_leaves_out_the_wait_for_a_decision()
+    {
+        var t0 = new DateTime(2026, 11, 3, 8, 0, 0, DateTimeKind.Utc);
+        // ran 10 min, waited 50 min for a decision, retried and ran 5 more min: execution 15 min, elapsed 65 min, waiting 50 min
+        var done = ZupTiming.Of(15 * 60_000, false, t0.AddMinutes(60), t0, t0.AddMinutes(65), t0.AddHours(3));
+        Assert.Equal(15 * 60_000, done.ExecMs); Assert.Equal(65 * 60_000, done.ElapsedMs); Assert.Equal(50 * 60_000, done.WaitingMs);
+        // still running in its second attempt: the running attempt counts up to now
+        var live = ZupTiming.Of(10 * 60_000, true, t0.AddMinutes(60), t0, null, t0.AddMinutes(62));
+        Assert.Equal(12 * 60_000, live.ExecMs); Assert.Equal(62 * 60_000, live.ElapsedMs); Assert.Equal(50 * 60_000, live.WaitingMs);
+        // never started
+        var none = ZupTiming.Of(0, false, null, null, null, t0);
+        Assert.Equal(0, none.ExecMs); Assert.Null(none.ElapsedMs);
+        // wording: exact, never "about"
+        Assert.Equal("under a second", ZupNotify.Exact(400));
+        Assert.Equal("42 s", ZupNotify.Exact(42_300));
+        Assert.Equal("7 min 05 s", ZupNotify.Exact(425_000));
+        Assert.Equal("1 h 12 min", ZupNotify.Exact((72 * 60 + 30) * 1000L));
+        var run = new ReportScheduler.Data.ZupRun { Status = "Completed", ExecMs = 15 * 60_000, FirstStartedUtc = t0, StartedUtc = t0.AddMinutes(60), FinishedUtc = t0.AddMinutes(65) };
+        Assert.Equal("15 min 00 s (total elapsed 1 h 05 min, of which 50 min 00 s waiting for a decision)", ZupService.TimingText(run));
+    }
+
+    [Fact]
+    public void Azure_rules_accept_xml_json_and_spatial_methods_and_know_more_on_premises_only_features()
+    {
+        // the user's query: XML shredding is supported in Azure SQL Database and is no finding at all
+        const string xml = "CREATE PROCEDURE dbo.Filters @WhereClause xml AS\nSELECT\nTbl.Col.value('key[1]', 'varchar(max)') as filterName,\nTbl.Col.value('condition[1]', 'varchar(max)') WhereCondition\nFROM   @WhereClause.nodes('//filter') Tbl(Col);\n" +
+            "DECLARE @h int; EXEC sp_xml_preparedocument @h OUTPUT, @WhereClause; SELECT * FROM OPENXML(@h, '/r', 2) WITH (k varchar(10)); EXEC sp_xml_removedocument @h;\n" +
+            "SELECT * FROM OPENJSON(N'[]') WITH (k varchar(10) '$.k'); SELECT JSON_VALUE(N'{}', '$.a'), JSON_QUERY(N'{}', '$.b'), ISJSON(N'{}');\n" +
+            "SELECT x.h.GetLevel(), x.g.STDistance(x.g), x.d.query('/a') FROM dbo.T x FOR XML PATH('r');\nRAISERROR('plain text %s', 16, 1, 'x'); RAISERROR(50000, 16, 1); THROW 50001, 'thrown', 1;";
+        Assert.Empty(AzureRules.ScanModule("dbo", "Filters", "P", "SQL_STORED_PROCEDURE", xml));
+
+        // how the dependency catalog records them: Tbl.Col.value is an ambiguous three-part name with "database" Tbl
+        Assert.Null(AzureRules.ReferenceKind(null, "Tbl", "value", ambiguous: true, databaseExists: false, "Shop"));
+        Assert.Null(AzureRules.ReferenceKind(null, "n", "nodes", true, false, "Shop"));
+        Assert.Null(AzureRules.ReferenceKind(null, "a", "STAsText", true, false, "Shop"));
+        Assert.Null(AzureRules.ReferenceKind(null, "a", "GetAncestor", true, false, "Shop"));
+        Assert.Null(AzureRules.ReferenceKind(null, "Shop", "Orders", false, true, "Shop"));        // its own name
+        Assert.Null(AzureRules.ReferenceKind(null, "tempdb", "#x", false, true, "Shop"));
+        Assert.Equal("cross", AzureRules.ReferenceKind(null, "OtherDb", "Customers", false, false, "Shop"));
+        Assert.Equal("cross", AzureRules.ReferenceKind(null, "Reports", "fn_total", true, true, "Shop"));   // ambiguous, but a database of that name exists
+        Assert.Equal("unresolved", AzureRules.ReferenceKind(null, "Archive", "fn_total", true, false, "Shop"));
+        Assert.Equal("linked", AzureRules.ReferenceKind("Remote", "Db", "T", false, false, "Shop"));
+
+        // more features that exist only on SQL Server / Managed Instance
+        string[] Cats(string body) => AzureRules.ScanModule("dbo", "P", "P", "SQL_STORED_PROCEDURE", "CREATE PROCEDURE dbo.P AS\n" + body).Select(f => f.Category).ToArray();
+        Assert.Contains("Custom error messages", Cats("EXEC sp_addmessage 50001, 16, N'x';"));
+        Assert.Equal(new[] { "Custom error messages" }, Cats("RAISERROR(50001, 16, 1);"));
+        Assert.Contains("SQL Trace", Cats("EXEC sp_trace_create @id OUTPUT, 0, N'x';"));
+        Assert.Contains("Backup and restore", Cats("BACKUP DATABASE Shop TO DISK = 'c:\\x.bak';"));
+        Assert.Contains("File access", Cats("CREATE CERTIFICATE c FROM FILE = 'c:\\c.cer';"));
+        Assert.Contains("Machine Learning Services", Cats("EXEC sp_execute_external_script @language = N'R', @script = N'';"));
+        Assert.Contains("Undocumented procedure", Cats("EXEC sp_MSforeachtable 'UPDATE STATISTICS ?';"));
+        Assert.Contains("Linked server", Cats("EXEC sp_addlinkedsrvlogin 'x';"));
+        Assert.Contains("Server level", Cats("EXEC sp_addsrvrolemember 'x', 'sysadmin';"));
+        Assert.Contains("Event notifications", Cats("CREATE EVENT NOTIFICATION n ON DATABASE FOR DDL_DATABASE_LEVEL_EVENTS TO SERVICE 's', 'current database';"));
+        // line numbers survive block comments
+        var f = Assert.Single(AzureRules.ScanModule("dbo", "P", "P", "SQL_STORED_PROCEDURE", "CREATE PROCEDURE dbo.P AS\n/* one\ntwo\nthree */\nEXEC sp_MSforeachdb 'x';"));
+        Assert.Contains("line 5", f.Issue);
+    }
+
+    [Fact]
+    public void A_stopped_run_resumes_as_the_same_run_only_when_nothing_changed_since()
+    {
+        ResumeStep St(int seq, string status, string? kind = null) => new(seq, status, kind);
+        var stoppedMid = new[] { St(1, "Completed"), St(2, "Completed"), St(3, "Completed"), St(4, "Failed", "stopped"), St(5, "Pending"), St(6, "Pending"), St(7, "Pending") };
+        var c = ZupResume.Check("Stopped", stoppedMid, false, false);
+        Assert.True(c.Can); Assert.Equal(4, c.NextSeq); Assert.Equal(4, c.Left); Assert.False(c.NeedsDecision);   // continues at step 4 of 7, not at step 1
+
+        var queued = ZupResume.Check("Stopped", new[] { St(1, "Pending"), St(2, "Pending") }, false, false);       // stopped before it started
+        Assert.True(queued.Can); Assert.Equal(1, queued.NextSeq);
+        var onError = ZupResume.Check("Stopped", new[] { St(1, "Completed"), St(2, "Failed", "sql"), St(3, "Pending") }, false, false);
+        Assert.True(onError.Can); Assert.True(onError.NeedsDecision); Assert.Equal(2, onError.NextSeq);           // the decision comes back, nothing runs by itself
+
+        Assert.False(ZupResume.Check("Stopped", new[] { St(1, "Completed"), St(2, "Skipped") }, false, false).Can);  // nothing left
+        Assert.Contains("newer run", ZupResume.Check("Stopped", stoppedMid, true, false).Why);
+        Assert.Contains("Another run", ZupResume.Check("Stopped", stoppedMid, false, true).Why);
+        Assert.False(ZupResume.Check("Completed", stoppedMid, false, false).Can);
+        Assert.False(ZupResume.Check("Running", stoppedMid, false, false).Can);
+
+        Assert.Null(ZupResume.VersionGuard("9.7.2", null, "9.7.2"));
+        Assert.Null(ZupResume.VersionGuard(null, "could not read", "9.8"));                                       // not known at the stop: step checks guard it
+        Assert.Contains("changed since", ZupResume.VersionGuard("9.7.2", null, "9.8.0"));
+        Assert.Contains("Resume continues this run from Step 4", ZupNotify.Stopped("Shop", "9.6", 4, 7, "x.sql", "9.7", null));
+        Assert.DoesNotContain("Resume", ZupNotify.Stopped("Shop", "9.6", null, 7, null, "9.6", null));
+        Assert.Equal(ZupRights.Run, ZupRights.Required("POST", "/api/znode-upgrade/runs/5/resume"));
     }
 }

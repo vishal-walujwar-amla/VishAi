@@ -19,6 +19,7 @@
 
   function drawSteps() {
     bar.innerHTML = STEPS.map(function (s, i) { return '<button type="button" class="mgw-step no-busy ' + (i === S.step ? 'active' : i <= S.max ? 'done' : '') + '" data-i="' + i + '" ' + (i > S.max ? 'disabled' : '') + '><span>' + (i + 1) + '</span> ' + esc(s[1]) + '</button>'; }).join('');
+    var on = bar.querySelector('.mgw-step.active'); if (on && window.innerWidth < 576 && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center' });   // phones: the strip swipes, keep the current step in view
     bar.querySelectorAll('[data-i]').forEach(function (b) { b.addEventListener('click', function () { go(Number(b.dataset.i)); }); });
     nav.innerHTML = '<button class="btn btn-outline-secondary no-busy" id="mgw-back" type="button" ' + (S.step === 0 ? 'disabled' : '') + '>← Back</button><span class="text-muted small" id="mgw-hint"></span><button class="btn btn-primary no-busy ms-auto" id="mgw-next" type="button" ' + (S.step === STEPS.length - 1 ? 'disabled' : '') + '>Next →</button>';
     $('mgw-back').addEventListener('click', function () { go(S.step - 1); }); $('mgw-next').addEventListener('click', next);

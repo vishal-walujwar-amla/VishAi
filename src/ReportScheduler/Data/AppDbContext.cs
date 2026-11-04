@@ -74,6 +74,9 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ZupRevision> ZupRevisions => Set<ZupRevision>();
     public DbSet<ZupIssue> ZupIssues => Set<ZupIssue>();
     public DbSet<ZupDbOp> ZupDbOps => Set<ZupDbOp>();
+    public DbSet<ZupProject> ZupProjects => Set<ZupProject>();
+    public DbSet<ZupProjectEnv> ZupProjectEnvs => Set<ZupProjectEnv>();
+    public DbSet<ZupCompatScan> ZupCompatScans => Set<ZupCompatScan>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<VishAiSettings> VishAiSettings => Set<VishAiSettings>();
@@ -357,6 +360,9 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<ZupRunLog>(e => e.ToTable("ZupUpgradeLogs"));
         b.Entity<ZupIssue>(e => e.ToTable("ZupUpgradeIssues"));
         b.Entity<ZupDbOp>(e => e.ToTable("ZupDbOps"));
+        b.Entity<ZupProject>(e => e.ToTable("ZupProjects"));
+        b.Entity<ZupProjectEnv>(e => e.ToTable("ZupProjectEnvs"));
+        b.Entity<ZupCompatScan>(e => e.ToTable("ZupCompatScans"));
 
         b.Entity<AppUser>(e =>
         {

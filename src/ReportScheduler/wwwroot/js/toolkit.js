@@ -8,6 +8,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var access = null, servers = [], queries = [], tabs = [], curTab = null, vault = [], sheet = null, selected = {}, cat = 'All', lastRows = null, modalEditId = null, toolkitModal = null, entryModal = null, importModal = null, importFile = null;
 
+  var dbSel = {}, dbList = {}, dbOpen = {}, lastResults = null;   // per server: ticked databases, the loaded list, whether the list is open
   function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function api(method, path, body, extra) {
     return fetch('/api/toolkit' + path, Object.assign({ method: method, credentials: 'same-origin', headers: HDR, body: body ? JSON.stringify(body) : undefined }, extra || {})).then(function (r) {
@@ -44,7 +45,13 @@
     Object.keys(groups).forEach(function (g) {
       html += '<div class="tk-grp"><label class="tk-grp-h"><input type="checkbox" data-grp="' + esc(g) + '"> ' + esc(g) + ' <span class="text-muted">(' + groups[g].length + ')</span></label>';
       groups[g].forEach(function (s) {
-        html += '<label class="tk-srv" title="' + esc(s.host) + '"><input type="checkbox" data-ref="' + esc(s.ref) + '"' + (selected[s.ref] ? ' checked' : '') + '> <span>' + esc(s.name) + '</span><small class="text-muted ms-1">' + esc(s.host) + '</small>' + (s.allowChanges ? ' <span class="badge text-bg-warning ms-1">writes allowed</span>' : '') + '</label>';
+        var n = dbCount(s.ref);
+        // one row: checkbox | name over host | small chips on the right (never on top of the name)
+        html += '<div class="tk-srv-row' + (selected[s.ref] ? ' is-on' : '') + '"><input class="form-check-input" type="checkbox" id="tk-s-' + esc(s.ref.replace(':', '-')) + '" data-ref="' + esc(s.ref) + '"' + (selected[s.ref] ? ' checked' : '') + '>' +
+          '<label class="tk-srv-name" for="tk-s-' + esc(s.ref.replace(':', '-')) + '" title="' + esc(s.name + ' — ' + s.host) + '"><span class="tk-srv-title">' + esc(s.name) + '</span><span class="tk-srv-host">' + esc(s.host) + '</span></label>' +
+          '<span class="tk-srv-side">' + (s.allowChanges ? '<span class="tk-chip tk-chip-warn" title="Changes are allowed on this server">writes</span>' : '') +
+          '<button type="button" class="tk-chip tk-db-toggle no-busy" data-dbtoggle="' + esc(s.ref) + '" aria-expanded="' + (dbOpen[s.ref] ? 'true' : 'false') + '" title="Choose databases of ' + esc(s.name) + '">' + (dbOpen[s.ref] ? '▾' : '▸') + ' DBs' + (n ? ' <b>' + n + '</b>' : '') + '</button></span></div>';
+        if (dbOpen[s.ref]) html += dbPanel(s);
       });
       html += '</div>';
     });
@@ -52,20 +59,76 @@
     updateNote();
   }
   function chosen() { return Object.keys(selected).filter(function (k) { return selected[k]; }); }
-  function updateNote() {
-    var n = chosen().length; $('tk-sel-count').textContent = n + ' selected';
-    $('tk-allow-wrap').classList.toggle('d-none', n !== 1);
-    if (n !== 1) $('tk-allow').checked = false;
-    $('tk-mode-note').textContent = n > 1 ? 'Running on ' + n + ' servers at once: read-only (changes are rolled back), results are combined below. Select one server to allow changes.' : n === 1 ? 'One server: read-only unless you tick Allow changes (and the server allows it). GO separators work; SHUTDOWN, xp_cmdshell and DROP DATABASE are never allowed.' : 'Tick one or more servers on the left.';
+  function dbCount(ref) { return Object.keys(dbSel[ref] || {}).filter(function (d) { return dbSel[ref][d]; }).length; }
+  function dbPanel(s) {
+    var l = dbList[s.ref];
+    if (!l) return '<div class="tk-dbs small text-muted">Loading databases…</div>';
+    if (l.error) return '<div class="tk-dbs small text-danger">' + esc(l.error) + '</div>';
+    var f = (l.filter || '').toLowerCase(), sel = dbSel[s.ref] || {};
+    var items = l.databases.filter(function (d) { return !f || d.toLowerCase().indexOf(f) >= 0; });
+    return '<div class="tk-dbs">' + (l.databases.length > 8 ? '<input type="search" class="form-control form-control-sm mb-1" data-dbfilter="' + esc(s.ref) + '" placeholder="Filter databases…" value="' + esc(l.filter || '') + '" aria-label="Filter databases of ' + esc(s.name) + '">' : '') +
+      '<div class="d-flex gap-2 mb-1"><button type="button" class="btn btn-sm btn-link p-0 no-busy" data-dball="' + esc(s.ref) + '">All</button><button type="button" class="btn btn-sm btn-link p-0 no-busy" data-dbnone="' + esc(s.ref) + '">None</button><span class="text-muted">' + dbCount(s.ref) + ' of ' + l.databases.length + ' ticked</span></div>' +
+      items.map(function (d) { return '<label class="tk-db"><input type="checkbox" data-dbref="' + esc(s.ref) + '" data-db="' + esc(d) + '"' + (sel[d] ? ' checked' : '') + '> ' + esc(d) + (l.default === d ? ' <small class="text-muted">(default)</small>' : '') + '</label>'; }).join('') +
+      (items.length ? '' : '<div class="text-muted">No database matches.</div>') + '</div>';
   }
+  function loadDbs(ref) {
+    if (dbList[ref] && !dbList[ref].error) return;
+    dbList[ref] = null;
+    api('GET', '/servers/databases?ref=' + encodeURIComponent(ref)).then(function (r) { dbList[ref] = { databases: r.databases, default: r.default, filter: '' }; drawServers(); })
+      .catch(function (e) { dbList[ref] = { error: e.message }; drawServers(); });
+  }
+  // what will run: every ticked database of every ticked server; a server without ticked databases runs on the box value or its default
+  function targets() {
+    var box = $('tk-db').value.trim(), out = [];
+    chosen().forEach(function (ref) {
+      var dbs = Object.keys(dbSel[ref] || {}).filter(function (d) { return dbSel[ref][d]; });
+      if (dbs.length) dbs.forEach(function (d) { out.push({ ref: ref, database: d }); });
+      else out.push({ ref: ref, database: box || null });
+    });
+    return out;
+  }
+  function updateNote() {
+    var n = chosen().length, t = targets().length;
+    $('tk-sel-count').textContent = n + ' server' + (n === 1 ? '' : 's') + (t > n ? ' · ' + t + ' databases' : '');
+    $('tk-allow-wrap').classList.toggle('d-none', t !== 1);
+    if (t !== 1) $('tk-allow').checked = false;
+    $('tk-mode-note').textContent = t > 1 ? 'Running on ' + t + ' database(s) on ' + n + ' server(s) at once: read-only (changes are rolled back), results are combined below. Pick one database to allow changes.'
+      : t === 1 ? 'One database: read-only unless you tick Allow changes (and the server allows it). GO separators work; SHUTDOWN, xp_cmdshell and DROP DATABASE are never allowed.'
+      : 'Tick one or more servers on the left; open Databases under a server to pick its databases.';
+  }
+  $('tk-srv-list').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-dbtoggle],[data-dball],[data-dbnone]'); if (!b) return;
+    var ref = b.getAttribute('data-dbtoggle') || b.getAttribute('data-dball') || b.getAttribute('data-dbnone');
+    if (b.hasAttribute('data-dbtoggle')) { dbOpen[ref] = !dbOpen[ref]; if (dbOpen[ref]) loadDbs(ref); }
+    else {
+      var l = dbList[ref], on = b.hasAttribute('data-dball'), f = ((l && l.filter) || '').toLowerCase();
+      dbSel[ref] = dbSel[ref] || {};
+      (l ? l.databases : []).forEach(function (d) { if (!f || d.toLowerCase().indexOf(f) >= 0) dbSel[ref][d] = on; });
+      if (on) selected[ref] = true;
+    }
+    drawServers();
+  });
+  $('tk-srv-list').addEventListener('input', function (e) {
+    var ref = e.target.getAttribute('data-dbfilter'); if (!ref || !dbList[ref]) return;
+    dbList[ref].filter = e.target.value; drawServers();
+    var box = document.querySelector('[data-dbfilter="' + ref.replace(/"/g, '\\"') + '"]'); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+  });
   $('tk-srv-list').addEventListener('change', function (e) {
     var t = e.target, g = t.getAttribute('data-grp');
+    if (t.getAttribute('data-dbref')) {
+      var ref = t.getAttribute('data-dbref'); dbSel[ref] = dbSel[ref] || {}; dbSel[ref][t.getAttribute('data-db')] = t.checked;
+      if (t.checked && !selected[ref]) { selected[ref] = true; drawServers(); } else updateNote();
+      var badge = document.querySelector('[data-dbtoggle="' + ref.replace(/"/g, '\\"') + '"]'); if (badge) badge.innerHTML = '▾ DBs' + (dbCount(ref) ? ' <b>' + dbCount(ref) + '</b>' : '');
+      return;
+    }
     if (g) { servers.forEach(function (s) { if (s.group === g) selected[s.ref] = t.checked; }); drawServers(); return; }
-    if (t.getAttribute('data-ref')) { selected[t.getAttribute('data-ref')] = t.checked; updateNote(); }
+    if (t.getAttribute('data-ref')) { selected[t.getAttribute('data-ref')] = t.checked; var row = t.closest('.tk-srv-row'); if (row) row.classList.toggle('is-on', t.checked); updateNote(); }
+    if (t.id === 'tk-db') updateNote();
   });
   $('tk-srv-filter').addEventListener('input', drawServers);
   $('tk-sel-all').addEventListener('click', function () { var f = ($('tk-srv-filter').value || '').toLowerCase(); servers.forEach(function (s) { if (!f || (s.name + ' ' + s.host + ' ' + s.group).toLowerCase().indexOf(f) >= 0) selected[s.ref] = true; }); drawServers(); });
-  $('tk-sel-none').addEventListener('click', function () { selected = {}; drawServers(); });
+  $('tk-sel-none').addEventListener('click', function () { selected = {}; dbSel = {}; drawServers(); });
+  $('tk-db').addEventListener('input', updateNote);
   $('tk-copy').addEventListener('click', function () { copy($('tk-sql').value, 'SQL copied'); });
   $('tk-sql').addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } });
   $('tk-run').addEventListener('click', run);
@@ -82,14 +145,15 @@
   $('tk-pick').addEventListener('change', function () { var q = queries.filter(function (x) { return x.id === $('tk-pick').value; })[0]; if (q) { $('tk-sql').value = q.sql; if (q.changes) toast('This script changes data. Pick ONE server and tick Allow changes to run it.'); } });
 
   function run() {
-    var refs = chosen(), sql = $('tk-sql').value.trim(), db = $('tk-db').value.trim();
-    if (!refs.length) return toast('Tick at least one server');
+    var tg = targets(), sql = $('tk-sql').value.trim();
+    if (!tg.length) return toast('Tick at least one server');
     if (!sql) return toast('Enter a statement to run');
-    var out = $('tk-out'); out.innerHTML = '<div class="card p-3 text-muted">Running on ' + refs.length + ' server' + (refs.length > 1 ? 's' : '') + '…</div>';
+    var out = $('tk-out'); out.innerHTML = '<div class="card p-3 text-muted">Running on ' + tg.length + ' database' + (tg.length > 1 ? 's' : '') + '…</div>';
     $('tk-run').disabled = true;
-    var p = refs.length === 1
-      ? api('POST', '/run', { ref: refs[0], database: db || null, sql: sql, allowChanges: $('tk-allow').checked }, { vaLabel: 'Running your statement on ' + ((serverOf(refs[0]) || {}).name || 'the server'), vaKey: 'toolkit-run:' + refs[0] }).then(function (r) { var s = serverOf(refs[0]); return [{ ref: refs[0], name: s ? s.name : refs[0], group: s ? s.group : '', ok: !r.error && !r.blocked, error: r.error, blocked: r.blocked, ms: r.durationMs, sets: r.sets || [] }]; })
-      : api('POST', '/run-many', { refs: refs, database: db || null, sql: sql }, { vaLabel: 'Running one statement on ' + refs.length + ' servers', vaKey: 'toolkit-many:' + refs.length });
+    var one = tg[0];
+    var p = tg.length === 1
+      ? api('POST', '/run', { ref: one.ref, database: one.database, sql: sql, allowChanges: $('tk-allow').checked }, { vaLabel: 'Running your statement on ' + ((serverOf(one.ref) || {}).name || 'the server'), vaKey: 'toolkit-run:' + one.ref }).then(function (r) { var s = serverOf(one.ref); return [{ ref: one.ref, name: s ? s.name : one.ref, group: s ? s.group : '', database: one.database, ok: !r.error && !r.blocked, error: r.error, blocked: r.blocked, ms: r.durationMs, sets: r.sets || [] }]; })
+      : api('POST', '/run-many', { targets: tg, sql: sql }, { vaLabel: 'Running one statement on ' + tg.length + ' databases', vaKey: 'toolkit-many:' + tg.length });
     p.then(draw).catch(function (e) { out.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div>'; }).then(function () { $('tk-run').disabled = false; });
   }
   function serverOf(ref) { return servers.filter(function (s) { return s.ref === ref; })[0]; }
@@ -106,14 +170,17 @@
     var withSet = ok.filter(function (r) { return r.sets.length; });
     if (results.length > 1 && withSet.length) {
       var cols = withSet[0].sets[0].columns, same = withSet.filter(function (r) { return r.sets[0].columns.join('|') === cols.join('|'); });
-      merged = { columns: ['Server'].concat(cols), rows: [] };
-      same.forEach(function (r) { r.sets[0].rows.forEach(function (row) { merged.rows.push([r.name].concat(row)); }); });
-      h += '<div class="card mb-3"><div class="card-header d-flex align-items-center gap-2"><b>Combined</b><span class="text-muted small">' + merged.rows.length + ' row(s) from ' + same.length + ' of ' + results.length + ' servers' + (same.length < withSet.length ? ' (' + (withSet.length - same.length) + ' returned different columns, see below)' : '') + '</span><button class="btn btn-sm btn-outline-secondary ms-auto no-busy" id="tk-csv" type="button">Download CSV</button></div>' + table(merged) + '</div>';
+      merged = { columns: ['Server', 'Database'].concat(cols), rows: [] };
+      same.forEach(function (r) { r.sets[0].rows.forEach(function (row) { merged.rows.push([r.name, r.database || '(default)'].concat(row)); }); });
+      h += '<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center gap-2"><b>Combined</b><span class="text-muted small">' + merged.rows.length + ' row(s) from ' + same.length + ' of ' + results.length + ' database(s)' + (same.length < withSet.length ? ' (' + (withSet.length - same.length) + ' returned different columns, see below)' : '') + '</span>' +
+        '<span class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-outline-secondary no-busy" id="tk-csv" type="button">Download CSV</button><button class="btn btn-sm btn-outline-success no-busy" id="tk-xlsx" type="button">Download Excel</button></span></div>' + table(merged) + '</div>';
+    } else if (withSet.length) {
+      h += '<div class="d-flex justify-content-end gap-2 mb-2"><button class="btn btn-sm btn-outline-secondary no-busy" id="tk-csv" type="button">Download CSV</button><button class="btn btn-sm btn-outline-success no-busy" id="tk-xlsx" type="button">Download Excel</button></div>';
     }
-    lastRows = merged;
+    lastRows = merged || (withSet.length ? withSet[0].sets[0] : null); lastResults = results;
     results.forEach(function (r) {
       var badge = r.ok ? '<span class="badge text-bg-success">OK</span>' : r.blocked ? '<span class="badge text-bg-warning">Refused</span>' : '<span class="badge text-bg-danger">Failed</span>';
-      h += '<div class="card mb-2"><div class="card-header d-flex align-items-center gap-2"><b>' + esc(r.name) + '</b><span class="text-muted small">' + esc(r.group) + '</span>' + badge + '<span class="text-muted small ms-auto">' + (r.ms || 0) + ' ms</span></div>';
+      h += '<div class="card mb-2"><div class="card-header d-flex align-items-center gap-2"><b>' + esc(r.name) + '</b>' + (r.database ? '<span class="badge text-bg-light border">' + esc(r.database) + '</span>' : '') + '<span class="text-muted small">' + esc(r.group) + '</span>' + badge + '<span class="text-muted small ms-auto">' + (r.ms || 0) + ' ms</span></div>';
       if (r.error || r.blocked) h += '<div class="p-2 text-' + (r.blocked ? 'warning-emphasis' : 'danger') + ' small" style="white-space:pre-wrap">' + esc(r.blocked || r.error) + '</div>';
       else if (!r.sets.length) h += '<div class="p-2 text-muted small">Done. No result set was returned.</div>';
       else r.sets.forEach(function (s) { h += table(s); });
@@ -122,11 +189,27 @@
     $('tk-out').innerHTML = h;
   }
   $('tk-out').addEventListener('click', function (e) {
+    if (e.target.closest('#tk-xlsx') && lastResults) { downloadExcel(); return; }
     if (!e.target.closest('#tk-csv') || !lastRows) return;
     var q = function (v) { var t = v === null || v === undefined ? '' : String(v); t = /^[=+\-@\t\r]/.test(t) ? "'" + t : t; return '"' + t.replace(/"/g, '""') + '"'; };   // a leading = + - @ would run as a formula in Excel
     var csv = [lastRows.columns.map(q).join(',')].concat(lastRows.rows.map(function (r) { return r.map(q).join(','); })).join('\r\n');
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'toolkit-results.csv'; document.body.appendChild(a); a.click(); a.remove();
   });
+
+  // Excel: the combined table first (when there is one), then every result set of every server and database on its own sheet
+  function downloadExcel() {
+    var sheets = [];
+    if (lastRows && lastRows.columns[0] === 'Server' && lastRows.columns[1] === 'Database') sheets.push({ name: 'Combined', columns: lastRows.columns, rows: lastRows.rows });
+    lastResults.forEach(function (r) { (r.sets || []).forEach(function (s, i) { sheets.push({ name: r.name + (r.database ? ' ' + r.database : '') + (r.sets.length > 1 ? ' #' + (i + 1) : ''), columns: s.columns, rows: s.rows }); }); });
+    if (!sheets.length) return toast('There is nothing to export.');
+    var btn = $('tk-xlsx'); if (btn) btn.disabled = true;
+    fetch('/api/toolkit/export.xlsx', { method: 'POST', credentials: 'same-origin', headers: HDR, body: JSON.stringify({ sheets: sheets }) }).then(function (r) {
+      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'Export failed (' + r.status + ')'); });
+      return r.blob();
+    }).then(function (b) {
+      var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'toolkit-results.xlsx'; document.body.appendChild(a); a.click(); a.remove();
+    }).catch(function (e) { toast(e.message); }).then(function () { if (btn) btn.disabled = false; });
+  }
 
   // ------------------------------------------------------------------ library (built-in queries plus the tabs an administrator keeps or imports)
   function tabName(id) { var t = tabs.filter(function (x) { return x.id === id; })[0]; return t ? t.name : 'Library'; }

@@ -160,3 +160,35 @@ th.va-sortable:hover { background: rgba(99, 102, 241, .08); }
 tr.va-pg-hide { display: none !important; }
 .va-pager { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; padding: .5rem 1rem; flex-wrap: wrap; }
 .va-side-top { position: relative; }
+
+/* Floating helpers (Nexus, Toolkit, VishAI) never cover the menu or the end of a page.
+   Desktop: the left ones start beside the menu (a position the user dragged is an inline style and still wins).
+   Everywhere: the page ends with room for them, so the last lines can scroll above the buttons. */
+@media (min-width: 992px) {
+  body:has(.va-side) .sg-fab { left: calc(var(--va-side-w) + 18px); }
+  body:has(.va-side) .tkf-fab { left: calc(var(--va-side-w) + 18px); }
+  body.va-side-collapsed:has(.va-side) .sg-fab, body.va-side-collapsed:has(.va-side) .tkf-fab { left: calc(var(--va-side-rail) + 18px); }
+}
+.va-main::after { content: ""; display: block; height: 88px; }
+@media (max-width: 575.98px) {
+  .va-main::after { height: 76px; }
+  .sg-fab, .vh-fab, .tkf-fab { opacity: .92; }
+}
+/* Phones: small KPI cards two per row (one per row wasted the screen) */
+@media (max-width: 575.98px) {
+  .db-kpis, .dba-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .db-kpi { padding: .65rem .7rem; }
+  .db-kpi .k { font-size: .66rem; letter-spacing: .03em; }
+  .db-kpi .v { font-size: 1.35rem; }
+  .db-kpi .s { font-size: .7rem; }
+}
+/* Phones: step strips swipe sideways on one line instead of wrapping into many rows; the Toolkit helper lives in the menu */
+@media (max-width: 575.98px) {
+  .mgw-steps { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: .35rem; padding-bottom: .35rem; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .mgw-steps > * { flex: 0 0 auto; scroll-snap-align: start; }
+  .tkf-fab { display: none !important; }
+}
+/* Phones: regular buttons a little more compact so page toolbars wrap into fewer rows (touch size stays above 36px) */
+@media (max-width: 575.98px) {
+  .va-main .btn:not(.btn-lg):not(.btn-sm):not(.btn-link) { --bs-btn-padding-y: .4rem; --bs-btn-padding-x: .7rem; --bs-btn-font-size: .88rem; }
+}

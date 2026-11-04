@@ -17,6 +17,8 @@ database, create throwaway data (users, roles, an Agent job) and delete it again
 | `qa_vishai.py` | VishAI: teach a note and a fact, chat page and floating widget, sources, feedback, settings, refused internal URLs, who may teach, privacy between users (uses `fake_anthropic.py`) |
 | `qa_mobile.py` | The installable mobile app on a phone-size browser: install files, service worker, tabs, alerts, servers, jobs preview, Ask, offline page, Downloads page, no sideways scroll on any page, full-screen assistant |
 | `qa_profiler.py` | SQL Profiler end to end on LocalDB sample databases: top-level menus and badge, capture scope, only selected calls captured, nested/failed/cancelled/entity calls, sort/filter/group, pause vs stop, redacted and raw parameters, CSV export, diagnostics, generated candidate, test on the copy, four-eyes approval, typed apply, verify, Done, rollback, history, phone width |
+| `qa_znode_upgrade.py` | ZnodeUpgrade library upload, version read, gap refusal, stop on first error, ignore with a reason, changes not applied, history (app on a LocalDB application database) |
+| `qa_znode_flow.py` | ZnodeUpgrade everyday flow: one notification per upgrade (none on the upgrade page), reopened after another menu, step tracker, failing script rolled back and retried without a restore, Stop and Resume of the same run, history filters and cleanup, phone width (app on a LocalDB application database) |
 | `qa_modules.py` | all monitoring panels, CPU / memory / RPM / Jobs drill-downs, one-click fix lookup, Site24x7 page, Insights, viewer security (403s) |
 
 ```powershell

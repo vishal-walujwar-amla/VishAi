@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ReportScheduler.Data;
 
@@ -24,18 +25,21 @@ public sealed class MonitorAuditor
 
     public async Task WriteAsync(string? user, MonitorTarget? t, string? database, string action, string? statement, bool success, int durationMs, string? detail)
     {
+        var entry = new MonitorAuditEntry
+        {
+            UserName = Trim(user, 100), TargetId = t?.Id, TargetName = Trim(t?.Name, 100), DatabaseName = Trim(database, 128),
+            Action = Trim(action, 30)!, Statement = Trim(statement, 20_000), Success = success, DurationMs = durationMs, Detail = Trim(detail, 4000)
+        };
         try
         {
-            _db.MonitorAudit.Add(new MonitorAuditEntry
-            {
-                UserName = Trim(user, 100), TargetId = t?.Id, TargetName = Trim(t?.Name, 100), DatabaseName = Trim(database, 128),
-                Action = action, Statement = Trim(statement, 20_000), Success = success, DurationMs = durationMs, Detail = Trim(detail, 4000)
-            });
+            _db.MonitorAudit.Add(entry);
             await _db.SaveChangesAsync();
         }
         catch (Exception ex)
         {
-            // Never let an audit hiccup hide the result of what already ran, but never swallow it silently either.
+            // Never let an audit hiccup hide the result of what already ran, but never swallow it silently either. The failed row is detached:
+            // left in the shared context it would make every later save of the caller fail too.
+            _db.Entry(entry).State = EntityState.Detached;
             _log.LogError(ex, "Could not write the monitoring audit entry for {Action}.", action);
         }
     }

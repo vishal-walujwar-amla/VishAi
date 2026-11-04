@@ -19,10 +19,57 @@ public class ZupScript
     public int RevisionCount { get; set; }
     public string? Notes { get; set; }
     public bool IsArchived { get; set; }
+    /// <summary>Null: the shared upgrade library. Set: a post-migration script of that client project, run after the upgrade scripts.</summary>
+    public int? ProjectId { get; set; }
     public string? CreatedBy { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public string? ModifiedBy { get; set; }
     public DateTime? ModifiedUtc { get; set; }
+}
+
+/// <summary>One client migration project (UNEC, TCG, HYG...): its stages, its saved plan and its own post-migration scripts.</summary>
+public class ZupProject
+{
+    public int Id { get; set; }
+    public string ClientName { get; set; } = "";
+    public string? Description { get; set; }
+    /// <summary>JSON of the saved selection: scripts, skips with reasons, exclusions (with the revision they were made on).</summary>
+    public string? PlanJson { get; set; }
+    public string? PlanSavedBy { get; set; }
+    public DateTime? PlanSavedUtc { get; set; }
+    public bool IsArchived { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public string? ModifiedBy { get; set; }
+    public DateTime? ModifiedUtc { get; set; }
+}
+
+/// <summary>A stage of a project (Dev, Stage, Production...): the instance and database it upgrades.</summary>
+public class ZupProjectEnv
+{
+    public int Id { get; set; }
+    public int ProjectId { get; set; }
+    public string Stage { get; set; } = "Dev";
+    public int Seq { get; set; }
+    public string ConnRef { get; set; } = "";
+    public string InstanceName { get; set; } = "";
+    public string DatabaseName { get; set; } = "";
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>An Azure SQL Database readiness scan of one database: the findings as JSON, kept for the project history.</summary>
+public class ZupCompatScan
+{
+    public long Id { get; set; }
+    public int? ProjectId { get; set; }
+    public string? Stage { get; set; }
+    public string ConnRef { get; set; } = "";
+    public string DatabaseName { get; set; } = "";
+    public string FindingsJson { get; set; } = "[]";
+    public int Blockers { get; set; }
+    public int Warnings { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>One saved text of a library file. Never changed after it is written: runs point at the exact revision they used.</summary>
@@ -56,6 +103,8 @@ public class ZupRun
     public string TargetKey { get; set; } = "";
     /// <summary>@@SERVERNAME, DB_NAME() and the database's create date: a restored or swapped database is refused.</summary>
     public string TargetFingerprint { get; set; } = "";
+    public int? ProjectId { get; set; }
+    public string? Stage { get; set; }
     public string? StartVersion { get; set; }
     public string? StartDescription { get; set; }
     /// <summary>The record read by the same query when the run last stopped (completed, paused or stopped); null with <see cref="FinalError"/> when unavailable.</summary>
@@ -79,6 +128,10 @@ public class ZupRun
     public string? CreatedBy { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime? StartedUtc { get; set; }
+    /// <summary>When the first attempt started (StartedUtc moves on every retry or resume).</summary>
+    public DateTime? FirstStartedUtc { get; set; }
+    /// <summary>Execution time: how long the worker actually ran this upgrade, summed over every start (retries, resumes); waiting for a decision is not counted.</summary>
+    public long ExecMs { get; set; }
     public DateTime? FinishedUtc { get; set; }
     public DateTime? HeartbeatUtc { get; set; }
 }
@@ -117,7 +170,13 @@ public class ZupRunStep
     public int? ErrorNumber { get; set; }
     public int? ErrorLine { get; set; }
     public string? VersionAfter { get; set; }
+    /// <summary>The last attempt ran as one transaction (committed only at the end), so a failure rolled back everything it did.</summary>
+    public bool Atomic { get; set; }
+    /// <summary>The user chose to run this step without the protecting transaction (for a statement SQL Server refuses inside one).</summary>
+    public bool NoTransaction { get; set; }
     public int Attempts { get; set; }
+    /// <summary>Time spent running this script over every attempt (DurationMs is the last attempt only).</summary>
+    public long TotalMs { get; set; }
     public int? DurationMs { get; set; }
     public DateTime? StartedUtc { get; set; }
     public DateTime? FinishedUtc { get; set; }

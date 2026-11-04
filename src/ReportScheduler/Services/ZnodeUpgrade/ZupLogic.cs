@@ -80,9 +80,9 @@ public static class ZupFacts
             if (ch == '-' && next == '-') { while (i < n && text[i] != '\n') i++; continue; }
             if (ch == '/' && next == '*')
             {
-                var depth = 1; i += 2;
-                while (i < n && depth > 0) { if (text[i] == '/' && i + 1 < n && text[i + 1] == '*') { depth++; i += 2; } else if (text[i] == '*' && i + 1 < n && text[i + 1] == '/') { depth--; i += 2; } else i++; }
-                sb.Append(' '); continue;
+                var depth = 1; var lines = 0; i += 2;
+                while (i < n && depth > 0) { if (text[i] == '/' && i + 1 < n && text[i + 1] == '*') { depth++; i += 2; } else if (text[i] == '*' && i + 1 < n && text[i + 1] == '/') { depth--; i += 2; } else { if (text[i] == '\n') lines++; i++; } }
+                sb.Append(' ').Append('\n', lines); continue;   // keep the line count, so a finding names the right line
             }
             if (ch == '\'')
             {
@@ -153,11 +153,20 @@ public static class ZupApplicability
         var lib = library.OrderBy(l => l.Seq).ThenBy(l => l.Id).ToList();
         var en = lib.Where(l => l.Enabled).ToList();
         var start = en.FindIndex(l => ZupVersion.Same(l.From, current));
-        string msg;
+        string msg; var byNumbers = false;
         if (start < 0)
         {
             var last = en.FindLastIndex(l => ZupVersion.Same(l.To, current));
             if (last >= 0) start = last + 1;
+        }
+        // no exact match: the first file that records a newer version than the database (by version numbers) is where the upgrade starts
+        if (start < 0 && ZupVersion.Numbers(current).Length > 0 && en.Any(l => l.To is not null))
+        {
+            var newer = en.FindIndex(l => ZupVersion.CompareNumbers(l.To, current) > 0);
+            start = newer >= 0 ? newer : en.Count;
+            // files without a recorded version that come right before it belong to the same step
+            while (start > 0 && start < en.Count && en[start - 1].To is null) start--;
+            byNumbers = true;
         }
         var rows = new List<ProposalRow>();
         if (start < 0)
@@ -176,7 +185,7 @@ public static class ZupApplicability
         var startId = start < en.Count ? en[start].Id : (int?)null;
         var startAt = startId is null ? lib.Count : lib.FindIndex(l => l.Id == startId);
         msg = startId is null ? $"The database is already at {ZupVersion.Show(current)}, the last version recorded by the library. Nothing to run."
-            : $"Version {ZupVersion.Show(current)}: the upgrade starts at {en[start].FileName}.";
+            : $"Version {ZupVersion.Show(current)}: the upgrade starts at {en[start].FileName}{(byNumbers ? " (the first script that records a newer version)" : "")}.";
         for (var i = 0; i < lib.Count; i++)
         {
             var l = lib[i];
@@ -264,8 +273,37 @@ public static class ZupApplicability
 
 // ------------------------------------------------------------------ after a failure: retry and ignore
 
-/// <summary>The failed attempt of a step, as the executor recorded it.</summary>
-public sealed record StepState(string? FailureKind, int StartBatch, int? FailedBatch, int BatchesDone, bool TranOpenAtFailure, int? TranStartBatch, ISet<int> Excluded);
+/// <summary>
+/// Whether a script can run as one transaction: all of it or nothing, so a failure leaves the database exactly as it was before the script and a
+/// retry needs no restore. SQL Server refuses a few statements inside a user transaction; a script containing one runs batch by batch as before.
+/// </summary>
+public static class ZupAtomic
+{
+    private static readonly (Regex Re, string What)[] NotInTransaction =
+    {
+        (new(@"\bALTER\s+DATABASE\b(?!\s+SCOPED\b)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "ALTER DATABASE"),
+        (new(@"\b(?:CREATE|DROP)\s+DATABASE\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "CREATE/DROP DATABASE"),
+        (new(@"\b(?:CREATE|ALTER|DROP)\s+FULLTEXT\s+(?:CATALOG|INDEX|STOPLIST)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "full-text catalog or index"),
+        (new(@"\bsp_fulltext_\w+", RegexOptions.IgnoreCase | RegexOptions.Compiled), "full-text procedure"),
+        (new(@"\b(?:BACKUP|RESTORE)\s+(?:DATABASE|LOG)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "BACKUP/RESTORE"),
+        (new(@"\bRECONFIGURE\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "RECONFIGURE"),
+        (new(@"\bDBCC\s+SHRINK(?:FILE|DATABASE)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "DBCC SHRINK"),
+        (new(@"\bMEMORY_OPTIMIZED\s*=\s*ON\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "memory-optimized table"),
+        (new(@"\bRESUMABLE\s*=\s*ON\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "resumable index operation"),
+    };
+
+    /// <summary>SQL Server errors meaning "this statement cannot run inside a transaction".</summary>
+    public static readonly ISet<int> NotInTransactionErrors = new HashSet<int> { 226, 574, 3021, 15002 };
+
+    /// <summary>"batch 3 (line 41): ALTER DATABASE" for every statement (comments and strings ignored) that cannot run in a transaction.</summary>
+    public static List<string> Blockers(ScriptAnalysis a, ISet<int>? excluded = null) =>
+        a.Batches.Where(b => !b.Empty && excluded?.Contains(b.Index) != true)
+            .SelectMany(b => { var code = ZupFacts.Code(b.Text, keepStrings: false); return NotInTransaction.Where(x => x.Re.IsMatch(code)).Select(x => $"batch {b.Index} (line {b.StartLine}): {x.What}"); })
+            .ToList();
+}
+
+/// <summary>The failed attempt of a step, as the executor recorded it. <c>Atomic</c>: the attempt ran as one transaction, so a failure undid all of it.</summary>
+public sealed record StepState(string? FailureKind, int StartBatch, int? FailedBatch, int BatchesDone, bool TranOpenAtFailure, int? TranStartBatch, ISet<int> Excluded, bool Atomic = false);
 
 public sealed record RetryPlan(int? DefaultStart, int MaxStart, int CommittedThrough, bool PrefixChanged, List<string> Notes);
 
@@ -283,6 +321,10 @@ public static class ZupRecovery
         int committed; int? def;
         switch (st.FailureKind)
         {
+            case "check" when st.Atomic && st.TranOpenAtFailure:
+                committed = (st.TranStartBatch ?? st.StartBatch) - 1; def = committed + 1;
+                notes.Add($"Every batch ran, but the version recorded afterwards was not the expected one, so the whole script was rolled back. The database is as it was before this script; the default runs it again from batch {def}.");
+                break;
             case "check" when st.FailedBatch is null && st.BatchesDone == 0:
                 committed = st.StartBatch - 1; def = st.StartBatch;
                 notes.Add("The version check before the script failed; none of its batches ran in that attempt.");
@@ -295,10 +337,14 @@ public static class ZupRecovery
                 var failed = st.FailedBatch ?? st.StartBatch;
                 committed = (st.TranOpenAtFailure ? st.TranStartBatch ?? failed : failed) - 1;
                 def = committed + 1;
-                if (st.TranOpenAtFailure && (st.TranStartBatch ?? failed) < failed)
+                if (st.Atomic && st.TranOpenAtFailure)
+                    notes.Add($"This script ran as one transaction, so everything it changed in that attempt (batches {st.TranStartBatch ?? st.StartBatch}–{failed}) was rolled back. " +
+                              "Fix the cause and retry: the script runs again from the start, no restore needed.");
+                else if (st.TranOpenAtFailure && (st.TranStartBatch ?? failed) < failed)
                     notes.Add($"Batch {failed} failed inside a transaction that began in batch {st.TranStartBatch}; that transaction was rolled back, so batches {st.TranStartBatch}–{failed - 1} are undone and run again.");
                 if (committed >= st.StartBatch) notes.Add($"Batches {st.StartBatch}–{committed} completed and committed; they are not run again.");
-                if (st.FailureKind == "interrupted") { def = null; notes.Add($"The run was interrupted during batch {failed}: its outcome is unknown. Check the database, then choose where to continue."); }
+                if (st.FailureKind == "interrupted" && !(st.Atomic && st.TranOpenAtFailure)) { def = null; notes.Add($"The run was interrupted during batch {failed}: its outcome is unknown. Check the database, then choose where to continue."); }
+                else if (st.FailureKind == "interrupted") notes.Add($"The run was interrupted during batch {failed}. The script's transaction was never committed, so SQL Server rolled it back when the session ended.");
                 break;
         }
         var prefixChanged = false;
@@ -364,7 +410,10 @@ public static class ZupRecovery
         if (st.FailureKind != "sql" || st.FailedBatch is not int failed) bb.Add("There is no single failed batch to skip (the failure was a version check or an interruption).");
         else
         {
-            if (st.TranOpenAtFailure && st.TranStartBatch is int ts && ts < failed)
+            // a script that ran as one transaction was undone entirely: skipping the batch means running the script again without it
+            if (st.Atomic && st.TranOpenAtFailure && st.TranStartBatch is int ats && ats < failed)
+                notes.Add($"The whole script was rolled back, so skipping batch {failed} runs the script again from batch {ats} without batch {failed}.");
+            else if (st.TranOpenAtFailure && st.TranStartBatch is int ts && ts < failed)
                 bb.Add($"Batch {failed} failed inside a transaction that began in batch {ts}. SQL Server rolled it back, so batches {ts}–{failed - 1} are undone too; skipping batch {failed} alone would leave them out. Retry from batch {ts} after a fix, or skip the whole script.");
             foreach (var (dep, obj) in ZupFacts.Dependents(f, a, failed, st.Excluded))
                 bb.Add($"Batch {dep} uses {obj}, which the failed batch {failed} creates or changes. Fix the script, or skip the whole script.");
@@ -379,9 +428,78 @@ public static class ZupRecovery
 
 // ------------------------------------------------------------------ wording
 
+/// <summary>How long a run took. Execution = time the worker actually ran it (every attempt). Elapsed = first start to finish (or now). Waiting = the rest (paused for a decision, queued).</summary>
+public sealed record ZupTimes(long ExecMs, long? ElapsedMs, long WaitingMs);
+
+public static class ZupTiming
+{
+    public static ZupTimes Of(long execMs, bool running, DateTime? startedUtc, DateTime? firstStartedUtc, DateTime? finishedUtc, DateTime nowUtc)
+    {
+        // a running attempt is not in ExecMs yet (it is added when the attempt ends)
+        var exec = execMs + (running && startedUtc is DateTime s ? Math.Max(0, (long)(nowUtc - s).TotalMilliseconds) : 0);
+        var first = firstStartedUtc ?? startedUtc;
+        long? elapsed = first is DateTime f ? Math.Max(exec, (long)((finishedUtc ?? nowUtc) - f).TotalMilliseconds) : exec > 0 ? exec : null;
+        return new(exec, elapsed, elapsed is long e ? Math.Max(0, e - exec) : 0);
+    }
+}
+
+/// <summary>One step of a stopped run, as far as resuming it is concerned.</summary>
+public sealed record ResumeStep(int Seq, string Status, string? FailureKind);
+
+/// <summary>
+/// Whether a stopped run can continue as the SAME run (its counter, attempts, execution time and history carry on) instead of a new run that
+/// numbers its steps from 1 again. <see cref="NeedsDecision"/>: the run was stopped while it waited for a decision on a real failure, so resuming
+/// reopens that decision (Retry After Fix / Ignore) instead of running anything.
+/// </summary>
+public sealed record ResumeCheck(bool Can, string? Why, int? NextSeq, int Left, bool NeedsDecision);
+
+/// <summary>Pure rules for resuming a stopped run. Unit-tested.</summary>
+public static class ZupResume
+{
+    public static ResumeCheck Check(string status, IReadOnlyList<ResumeStep> steps, bool newerRunOnTarget, bool otherRunOpen)
+    {
+        var failed = steps.Where(s => s.Status == "Failed").OrderBy(s => s.Seq).FirstOrDefault();
+        var left = steps.Count(s => s.Status is "Pending" or "Failed");
+        var next = failed ?? steps.Where(s => s.Status == "Pending").OrderBy(s => s.Seq).FirstOrDefault();
+        if (status != "Stopped") return new(false, $"Only a stopped run can be resumed; this one is {status}.", next?.Seq, left, false);
+        if (next is null) return new(false, "Nothing is left to run: every step of this run finished or was skipped.", null, 0, false);
+        // a later run decided again from the version it found; continuing this one would run its old plan over that run's work
+        if (newerRunOnTarget) return new(false, "A newer run was started on this database after this one stopped. Start a new run, so the scripts are chosen again from the current version.", next.Seq, left, false);
+        if (otherRunOpen) return new(false, "Another run is open on this database (queued, running or waiting for a decision). Finish or stop it first.", next.Seq, left, false);
+        return new(true, null, next.Seq, left, failed is not null && failed.FailureKind != "stopped");
+    }
+
+    /// <summary>
+    /// The database must still be where the run left it: a known version that differs means someone changed the database since the stop (another
+    /// tool, a manual script, a restore), and the run's remaining plan no longer fits. Null = may resume.
+    /// </summary>
+    public static string? VersionGuard(string? leftAt, string? leftAtError, string? now)
+    {
+        if (leftAtError is not null || leftAt is null) return null;   // not read at the stop: each step's own version check still guards it
+        return string.Equals(leftAt.Trim(), now?.Trim(), StringComparison.OrdinalIgnoreCase) ? null
+            : $"The database now reports version {ZupVersion.Show(now)}, but this run stopped at {ZupVersion.Show(leftAt)}: it was changed since. Check Version and start a new run.";
+    }
+}
+
 public static class ZupNotify
 {
+    /// <summary>A measured time, exact: "under a second", "42 s", "7 min 05 s", "1 h 12 min".</summary>
+    public static string Exact(long ms)
+    {
+        if (ms < 1000) return "under a second";
+        var t = TimeSpan.FromMilliseconds(ms);
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes:00} min" : t.TotalMinutes >= 1 ? $"{t.Minutes} min {t.Seconds:00} s" : $"{t.Seconds} s";
+    }
+
     public static string Progress(int step, int total, string file) => $"Running Step {step} of {total} — {file}";
+
+    /// <summary>Whole-run percentage: steps before this one, plus the share of this script's batches already done. Never 100 while a step is running.</summary>
+    public static int Percent(int step, int total, int batchesDone, int batchesTotal)
+    {
+        if (total <= 0) return 0;
+        var inStep = batchesTotal > 0 ? Math.Clamp((double)batchesDone / batchesTotal, 0, 1) : 0;
+        return (int)Math.Clamp(Math.Floor(((Math.Max(1, step) - 1) + inStep) * 100.0 / total), 0, 99);
+    }
 
     /// <summary>"under a minute", "about 7 min", "about 1 h 20 min".</summary>
     public static string Duration(long ms)
@@ -405,7 +523,7 @@ public static class ZupNotify
         $"Upgrade of database {db} paused at Step {step} of {total} — {file}{(batch is null ? "" : $", batch {batch}")}: {ZupText.Clip(error, 300)} Current version: {Version(cur, curError)}. Choose Retry after fix, Ignore this change & continue, or Stop upgrade.";
 
     public static string Stopped(string db, string? prev, int? step, int total, string? file, string? cur, string? curError) =>
-        $"Upgrade of database {db} was stopped{(step is null ? " before the first step" : $" at Step {step} of {total} — {file}")}. It started at {ZupVersion.Show(prev)}; the database now reports {Version(cur, curError)}. This is not a completed upgrade.";
+        $"Upgrade of database {db} was stopped{(step is null ? " before the first step" : $" at Step {step} of {total} — {file}")}. It started at {ZupVersion.Show(prev)}; the database now reports {Version(cur, curError)}. This is not a completed upgrade.{(step is null ? "" : $" Resume continues this run from Step {step}.")}";
 }
 
 // ------------------------------------------------------------------ how long, and what to check before starting

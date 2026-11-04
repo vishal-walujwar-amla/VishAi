@@ -26,3 +26,10 @@
 @media (prefers-reduced-motion: reduce) { .vp-card, .vp-spin, .vp-bar.vp-ind > i { animation: none !important; } .vp-bar > i { transition: none; } }
 @media (max-width: 575px) { .vp-host { bottom: 76px; } }
 @media print { .vp-host { display: none; } }
+/* waiting for a person (nothing runs) and stopped by a person: no spinning, no moving bar */
+.vp-card.vp-attention { border-left-color: #d97706; }
+.vp-card.vp-stopped { border-left-color: #64748b; }
+.vp-attention .vp-spin, .vp-stopped .vp-spin { animation: none; border-color: #d97706; background: #d97706; box-shadow: inset 0 0 0 3px #fff; }
+.vp-stopped .vp-spin { border-color: #64748b; background: #64748b; }
+.vp-attention .vp-bar > i { background: #d97706; }
+.vp-stopped .vp-bar > i { background: #64748b; }

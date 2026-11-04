@@ -9,7 +9,7 @@ public sealed class OpDto
     public string Id { get; set; } = "";
     public string Kind { get; set; } = "";
     public string Label { get; set; } = "";
-    public string State { get; set; } = "running";           // running | done | failed
+    public string State { get; set; } = "running";           // running | attention (waiting for a person; nothing runs) | done | failed | stopped
     public long ElapsedMs { get; set; }
     public long? ExpectedMs { get; set; }
     public long? RemainingMs { get; set; }

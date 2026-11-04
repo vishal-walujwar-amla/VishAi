@@ -6,7 +6,13 @@ using ReportScheduler.Services.Monitoring;
 namespace ReportScheduler.Services.Toolkit;
 
 public sealed record ToolkitRunBody(string? Ref, string? Database, string? Sql, bool AllowChanges);
-public sealed record ToolkitRunManyBody(string[]? Refs, string? Database, string? Sql);
+/// <summary>One server and one database to run on (null database: the server's default).</summary>
+public sealed record ToolkitTarget(string? Ref, string? Database);
+/// <summary>Many targets: either <see cref="Targets"/> (server and database pairs) or <see cref="Refs"/> with one <see cref="Database"/> for all.</summary>
+public sealed record ToolkitRunManyBody(string[]? Refs, string? Database, string? Sql, ToolkitTarget[]? Targets = null);
+/// <summary>Result tables the page already shows, turned into an Excel workbook (one sheet each).</summary>
+public sealed record ToolkitExportSheet(string? Name, string[]? Columns, System.Text.Json.JsonElement[][]? Rows);
+public sealed record ToolkitExportBody(ToolkitExportSheet[]? Sheets);
 
 /// <summary>Stops reading a request body after a fixed number of bytes, so a huge upload can not fill memory.</summary>
 internal sealed class LimitedStream : Stream
@@ -35,6 +41,8 @@ internal sealed class LimitedStream : Stream
 public static class ToolkitApi
 {
     public const int MaxFanOut = 25, FanOutParallel = 4;
+    /// <summary>Server and database pairs per run (at most <see cref="MaxFanOut"/> different servers).</summary>
+    public const int MaxTargets = 200;
 
     public static void MapToolkitApi(this WebApplication app)
     {
@@ -272,40 +280,117 @@ public static class ToolkitApi
             return Results.Ok(result);
         });
 
+        // The databases of one server, for the database checkboxes. Only online databases the login may open.
+        api.MapGet("/servers/databases", async (string? @ref, HttpContext http, ServerVault vault, MonitorTargets targets, CancellationToken ct) =>
+        {
+            var r = await vault.RightsAsync(http.User.Identity?.Name, IsAdmin(http), ct);
+            if (!r.CanRun) return Denied();
+            var t = await Resolve(@ref, r, vault, targets, ct);
+            if (t is null) return Results.NotFound(new { error = "That server is not available to you." });
+            var b = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(t.Connection.ConnectionString) { ApplicationName = "VishAi Toolkit", ConnectTimeout = 15 };
+            try
+            {
+                await using var c = new Microsoft.Data.SqlClient.SqlConnection(b.ConnectionString); await c.OpenAsync(ct);
+                // Azure SQL Database connected to a user database sees only that database
+                await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("IF CAST(SERVERPROPERTY('EngineEdition') AS int) = 5 AND DB_NAME() <> N'master' SELECT DB_NAME() ELSE SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY CASE WHEN database_id <= 4 THEN 1 ELSE 0 END, name", c) { CommandTimeout = 30 };
+                await using var rd = await cmd.ExecuteReaderAsync(ct);
+                var list = new List<string>();
+                while (await rd.ReadAsync(ct)) list.Add(rd.GetString(0));
+                return Results.Ok(new { databases = list, @default = string.IsNullOrEmpty(b.InitialCatalog) ? null : b.InitialCatalog });
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) { return Results.BadRequest(new { error = "Could not list the databases: " + ex.Message }); }
+        });
+
+        // Result tables as an Excel file: built from what the page already received, so nothing is run again.
+        api.MapPost("/export.xlsx", async (HttpContext http, ToolkitExportBody body, ServerVault vault, CancellationToken ct) =>
+        {
+            var r = await vault.RightsAsync(http.User.Identity?.Name, IsAdmin(http), ct);
+            if (!r.CanRun) return Denied();
+            var sheets = (body.Sheets ?? Array.Empty<ToolkitExportSheet>()).Where(x => x.Columns is { Length: > 0 }).Take(100).ToList();
+            if (sheets.Count == 0) return Results.BadRequest(new { error = "There is nothing to export." });
+            using var wb = new ClosedXML.Excel.XLWorkbook();
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var sh in sheets)
+            {
+                var name = SheetName(sh.Name, used);
+                var ws = wb.Worksheets.Add(name);
+                for (var c = 0; c < sh.Columns!.Length; c++) ws.Cell(1, c + 1).Value = sh.Columns[c];
+                var row = 2;
+                foreach (var cells in (sh.Rows ?? Array.Empty<System.Text.Json.JsonElement[]>()).Take(1_000_000))
+                {
+                    for (var c = 0; c < cells.Length && c < sh.Columns.Length; c++) ws.Cell(row, c + 1).Value = CellValue(cells[c]);
+                    row++;
+                }
+                ws.Row(1).Style.Font.Bold = true; ws.SheetView.FreezeRows(1);
+                if (row <= 2000) ws.Columns().AdjustToContents(1, Math.Min(row, 200), 8, 60);
+            }
+            var ms = new MemoryStream(); wb.SaveAs(ms);
+            return Results.File(ms.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"toolkit-results-{DateTime.UtcNow:yyyyMMdd-HHmm}.xlsx");
+        });
+
         // One statement, many servers. Always read-only (the console's read-only transaction is rolled back), so a mistake can never change a whole fleet.
         api.MapPost("/run-many", async (HttpContext http, ToolkitRunManyBody body, ServerVault vault, MonitorTargets targets, IServiceScopeFactory scopes, ReportScheduler.Services.Operations.OperationTracker tracker, CancellationToken ct) =>
         {
             var r = await vault.RightsAsync(http.User.Identity?.Name, IsAdmin(http), ct);
             if (!r.CanRun) return Denied();
-            var refs = (body.Refs ?? Array.Empty<string>()).Distinct().ToArray();
-            if (refs.Length == 0) return Results.BadRequest(new { error = "Pick at least one server." });
-            if (refs.Length > MaxFanOut) return Results.BadRequest(new { error = $"Pick {MaxFanOut} servers at most." });
+            // server and database pairs: chosen per server on the page, or one database (or the default) for every server
+            var pairs = (body.Targets is { Length: > 0 }
+                    ? body.Targets.Where(x => !string.IsNullOrWhiteSpace(x.Ref)).Select(x => (Ref: x.Ref!, Db: string.IsNullOrWhiteSpace(x.Database) ? null : x.Database.Trim()))
+                    : (body.Refs ?? Array.Empty<string>()).Select(x => (Ref: x, Db: string.IsNullOrWhiteSpace(body.Database) ? null : body.Database.Trim())))
+                .Distinct().ToArray();
+            if (pairs.Length == 0) return Results.BadRequest(new { error = "Pick at least one server." });
+            if (pairs.Select(x => x.Ref).Distinct().Count() > MaxFanOut) return Results.BadRequest(new { error = $"Pick {MaxFanOut} servers at most." });
+            if (pairs.Length > MaxTargets) return Results.BadRequest(new { error = $"Pick {MaxTargets} databases at most in one run." });
+            if (pairs.Any(x => x.Db is { Length: > 128 })) return Results.BadRequest(new { error = "A database name is too long." });
             if (string.IsNullOrWhiteSpace(body.Sql)) return Results.BadRequest(new { error = "Enter a statement to run." });
 
-            var resolved = new List<(string Ref, MonitorTarget? T)>();
-            foreach (var rf in refs) resolved.Add((rf, await Resolve(rf, r, vault, targets, ct)));
+            var byRef = new Dictionary<string, MonitorTarget?>();
+            foreach (var rf in pairs.Select(x => x.Ref).Distinct()) byRef[rf] = await Resolve(rf, r, vault, targets, ct);
+            var resolved = pairs.Select(x => (x.Ref, T: byRef[x.Ref], x.Db)).ToList();
 
             var user = http.User.Identity?.Name;
-            using var op = tracker.BeginFor(http, "toolkit-many", $"Running one statement on {resolved.Count} server(s)", "query");
+            using var op = tracker.BeginFor(http, "toolkit-many", $"Running one statement on {resolved.Count} database(s)", "query");
             var finished = 0;
             op.Report(step: 0, total: resolved.Count, message: "Starting…");
             using var gate = new SemaphoreSlim(FanOutParallel);
             var tasks = resolved.Select(async x =>
             {
-                if (x.T is null) return new { @ref = x.Ref, name = x.Ref, group = "", ok = false, error = (string?)"Not available to you.", blocked = (string?)null, ms = 0, sets = new List<ResultSetDto>() };
+                if (x.T is null) return new { @ref = x.Ref, name = x.Ref, group = "", database = x.Db, ok = false, error = (string?)"Not available to you.", blocked = (string?)null, ms = 0, sets = new List<ResultSetDto>() };
                 await gate.WaitAsync(ct);
                 try
                 {
                     // each server gets its own scope: the audit writer uses a database context that is not safe to share between threads
                     using var scope = scopes.CreateScope();
-                    var res = await scope.ServiceProvider.GetRequiredService<QueryConsole>().RunOnAsync(user, x.T, body.Database, body.Sql!, false, ct);
-                    return new { @ref = x.Ref, name = x.T.Name, group = x.T.Group, ok = res.Error is null && res.Blocked is null, error = res.Error, blocked = res.Blocked, ms = res.DurationMs, sets = res.Sets };
+                    var res = await scope.ServiceProvider.GetRequiredService<QueryConsole>().RunOnAsync(user, x.T, x.Db, body.Sql!, false, ct);
+                    return new { @ref = x.Ref, name = x.T.Name, group = x.T.Group, database = x.Db, ok = res.Error is null && res.Blocked is null, error = res.Error, blocked = res.Blocked, ms = res.DurationMs, sets = res.Sets };
                 }
-                finally { gate.Release(); op.Report(step: Interlocked.Increment(ref finished), total: resolved.Count, message: $"{finished} of {resolved.Count} server(s) answered"); }
+                finally { gate.Release(); op.Report(step: Interlocked.Increment(ref finished), total: resolved.Count, message: $"{finished} of {resolved.Count} database(s) answered"); }
             }).ToArray();
             return Results.Ok(await Task.WhenAll(tasks));
         });
     }
+
+    /// <summary>Excel sheet names: at most 31 characters, none of : \ / ? * [ ], unique in the workbook.</summary>
+    internal static string SheetName(string? wanted, HashSet<string> used)
+    {
+        var baseName = System.Text.RegularExpressions.Regex.Replace(string.IsNullOrWhiteSpace(wanted) ? "Result" : wanted.Trim(), @"[:\\/?*\[\]]", "-").Trim('\'');
+        if (baseName.Length == 0) baseName = "Result";
+        if (baseName.Length > 31) baseName = baseName[..31];
+        var name = baseName; var n = 2;
+        while (!used.Add(name)) { var suffix = " (" + n++ + ")"; name = (baseName.Length + suffix.Length > 31 ? baseName[..(31 - suffix.Length)] : baseName) + suffix; }
+        return name;
+    }
+
+    /// <summary>A JSON cell as an Excel value: numbers stay numbers, true/false booleans, null empty; a text starting with = + - @ is kept as text.</summary>
+    internal static ClosedXML.Excel.XLCellValue CellValue(System.Text.Json.JsonElement e) => e.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.Number => e.TryGetDouble(out var d) ? d : e.GetRawText(),
+        System.Text.Json.JsonValueKind.True => true,
+        System.Text.Json.JsonValueKind.False => false,
+        System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined => ClosedXML.Excel.Blank.Value,
+        System.Text.Json.JsonValueKind.String => e.GetString() ?? "",
+        _ => e.GetRawText()
+    };
 
     /// <summary>"v:12" is a vault entry (needs the sheet), "m:3" a registered server (administrators only).</summary>
     private static async Task<MonitorTarget?> Resolve(string? reference, VaultRights r, ServerVault vault, MonitorTargets targets, CancellationToken ct)

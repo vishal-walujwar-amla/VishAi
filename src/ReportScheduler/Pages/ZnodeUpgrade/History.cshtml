@@ -1,7 +1,8 @@
 @page
-@{ ViewData["Title"] = "Upgrade history"; }
+@using ReportScheduler.Services.ZnodeUpgrade
+@{ ViewData["Title"] = "Upgrade history"; var canManage = ZupRights.Has(User, ZupRights.Manage); }
 
-<div id="zu-root" data-no-filter data-mode="history">
+<div id="zu-root" data-no-filter data-va-own-progress="znode" data-mode="history" data-can-manage="@(canManage ? "1" : "0")">
     <partial name="_ZupTabs" />
     <div class="mb-3">
         <h3 class="mb-0">🗂️ Upgrade history</h3>
@@ -10,7 +11,14 @@
     <section class="card p-3 mb-3" aria-label="Runs">
         <div class="d-flex flex-wrap gap-2 align-items-end mb-2">
             <div><label class="form-label small mb-0" for="zu-h-q">Search</label><input id="zu-h-q" type="search" class="form-control form-control-sm" placeholder="database, instance, user" /></div>
+            <div><label class="form-label small mb-0" for="zu-h-age">Started</label><select id="zu-h-age" class="form-select form-select-sm"><option value="0">any time</option><option value="7">more than 7 days ago</option><option value="30">more than 30 days ago</option><option value="90">more than 90 days ago</option></select></div>
+            <div><label class="form-label small mb-0" for="zu-h-st">Status</label><select id="zu-h-st" class="form-select form-select-sm"><option value="">all</option><option value="ok">completed</option><option value="stopped">stopped</option><option value="open">open (running or waiting)</option></select></div>
+            @if (canManage)
+            {
+                <button type="button" id="zu-h-clear" class="btn btn-sm btn-outline-danger ms-auto" title="Delete the finished runs in the list, with their logs">🗑️ Clear history</button>
+            }
         </div>
+        <div id="zu-h-msg" class="small mb-2" role="status" aria-live="polite"></div>
         <div id="zu-history" class="table-responsive"><div class="text-muted small">Loading…</div></div>
     </section>
     <section class="card p-3 mb-3 d-none" id="zu-run-card" aria-label="Run detail">

@@ -18,7 +18,7 @@ public static class ZupApi
         // (a file of MaxFileBytes in base64 inside JSON) instead of the server-wide 30 MB.
         app.Use(async (ctx, next) =>
         {
-            if (HttpMethods.IsPost(ctx.Request.Method) && ctx.Request.Path.StartsWithSegments("/api/znode-upgrade/scripts")
+            if (HttpMethods.IsPost(ctx.Request.Method) && (ctx.Request.Path.StartsWithSegments("/api/znode-upgrade/scripts") || ctx.Request.Path.StartsWithSegments("/api/znode-upgrade/projects"))
                 && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f)
             {
                 var max = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<ZupOptions>>().Value.MaxFileBytes;
@@ -55,7 +55,64 @@ public static class ZupApi
 
         api.MapGet("/databases", async (string? @ref, ZupService svc, CancellationToken ct) => Results.Ok(await svc.DatabasesAsync(@ref, ct)));
 
-        api.MapGet("/check", async (string? @ref, string? db, ZupService svc, HttpContext http, CancellationToken ct) => Results.Ok(await svc.CheckAsync(@ref, db, ct, ZupRights.Has(http.User, ZupRights.Manage))));
+        api.MapGet("/check", async (string? @ref, string? db, int? projectId, ZupService svc, HttpContext http, CancellationToken ct) => Results.Ok(await svc.CheckAsync(@ref, db, ct, ZupRights.Has(http.User, ZupRights.Manage), projectId)));
+
+        // ---- client projects: stages, saved plan, post-migration scripts
+        api.MapGet("/projects", async (ZupProjects pr, CancellationToken ct) => Results.Ok(await pr.ListAsync(ct)));
+        api.MapPost("/projects", async (ZupProjectBody b, ZupProjects pr, HttpContext http, CancellationToken ct) => Results.Ok(new { id = await pr.CreateAsync(b, http.User.Identity?.Name, ct) }));
+        api.MapPut("/projects/{id:int}", async (int id, ZupProjectBody b, ZupProjects pr, HttpContext http, CancellationToken ct) => { await pr.UpdateAsync(id, b, http.User.Identity?.Name, ct); return Results.Ok(new { ok = true }); });
+        api.MapDelete("/projects/{id:int}", async (int id, ZupProjects pr, HttpContext http, CancellationToken ct) => { await pr.ArchiveAsync(id, http.User.Identity?.Name, ct); return Results.Ok(new { ok = true }); });
+        api.MapPut("/projects/{id:int}/envs", async (int id, ZupEnvBody b, ZupProjects pr, HttpContext http, CancellationToken ct) => { await pr.SaveEnvAsync(id, b, http.User.Identity?.Name, ct); return Results.Ok(new { ok = true }); });
+        api.MapDelete("/projects/{id:int}/envs/{envId:int}", async (int id, int envId, ZupProjects pr, CancellationToken ct) => { await pr.DeleteEnvAsync(id, envId, ct); return Results.Ok(new { ok = true }); });
+        api.MapPost("/projects/save", async (ZupSaveProjectBody b, ZupProjects pr, HttpContext http, CancellationToken ct) => Results.Ok(new { id = await pr.SaveAllAsync(b, http.User.Identity?.Name, ct) }));
+        api.MapPut("/projects/{id:int}/plan", async (int id, ZupPlanBody b, ZupProjects pr, HttpContext http, CancellationToken ct) => { await pr.SavePlanAsync(id, b, http.User.Identity?.Name, ct); return Results.Ok(new { ok = true }); });
+        api.MapGet("/projects/{id:int}/scripts", async (int id, ZupService svc, CancellationToken ct) => Results.Ok(await svc.ProjectScriptListAsync(id, ct)));
+        api.MapPost("/projects/{id:int}/scripts/upload", async (int id, ZupUpload[] files, ZupService svc, AppDbContext ctx, HttpContext http, CancellationToken ct) =>
+        {
+            if (!await ctx.ZupProjects.AnyAsync(p => p.Id == id && !p.IsArchived, ct)) return Results.NotFound(new { error = "Project not found." });
+            if (files is null || files.Length == 0) return Results.BadRequest(new { error = "Choose one or more .sql files." });
+            return Results.Ok(await svc.UploadAsync(files, http.User.Identity?.Name, ct, id));
+        });
+        api.MapPost("/projects/{id:int}/scripts/order", async (int id, ZupOrderBody b, ZupService svc, HttpContext http, CancellationToken ct) => { await svc.OrderAsync(b.Ids ?? Array.Empty<int>(), http.User.Identity?.Name, ct, id); return Results.Ok(new { ok = true }); });
+        api.MapPost("/projects/{id:int}/scripts/{sid:int}/revisions", async (int id, int sid, ZupRevisionBody b, ZupService svc, HttpContext http, CancellationToken ct) =>
+        { await svc.EnsureProjectScriptAsync(id, sid, ct); return Results.Ok(await svc.SaveRevisionAsync(sid, b, http.User.Identity?.Name, ct)); });
+        api.MapPut("/projects/{id:int}/scripts/{sid:int}", async (int id, int sid, ZupScriptSettings b, ZupService svc, HttpContext http, CancellationToken ct) =>
+        { await svc.EnsureProjectScriptAsync(id, sid, ct); await svc.UpdateSettingsAsync(sid, b with { FromVersion = null, ToVersion = null, UseDetected = null }, http.User.Identity?.Name, ct); return Results.Ok(new { ok = true }); });
+        api.MapDelete("/projects/{id:int}/scripts/{sid:int}", async (int id, int sid, ZupService svc, HttpContext http, CancellationToken ct) =>
+        { await svc.EnsureProjectScriptAsync(id, sid, ct); await svc.ArchiveAsync(sid, http.User.Identity?.Name, ct); return Results.Ok(new { ok = true }); });
+
+        // ---- Azure SQL Database readiness: read-only scan; a cleanup script becomes a post-migration script of the project (never run here)
+        api.MapPost("/azure/scan", async (ZupAzureBody b, ZupService svc, AppDbContext ctx, HttpContext http, CancellationToken ct) =>
+        {
+            await using var c = await svc.OpenAsync(b.Ref, b.Database, ct);
+            var findings = await ZupAzureReadiness.ScanAsync(c, ct);
+            var scan = new ZupCompatScan { ProjectId = b.ProjectId, Stage = b.Stage, ConnRef = b.Ref!, DatabaseName = b.Database!.Trim(), FindingsJson = ZupAzureReadiness.Json(findings),
+                Blockers = findings.Count(f => f.Severity == "Blocker"), Warnings = findings.Count(f => f.Severity != "Blocker"), CreatedBy = http.User.Identity?.Name };
+            ctx.ZupCompatScans.Add(scan); await ctx.SaveChangesAsync(ct);
+            return Results.Ok(new { scan.Id, scan.Blockers, scan.Warnings, scan.CreatedUtc, findings });
+        });
+        api.MapGet("/azure/scans/{id:long}", async (long id, AppDbContext ctx, CancellationToken ct) =>
+            await ctx.ZupCompatScans.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct) is { } s
+                ? Results.Ok(new { s.Id, s.ProjectId, s.Stage, s.DatabaseName, s.Blockers, s.Warnings, s.CreatedBy, s.CreatedUtc, findings = ZupAzureReadiness.Parse(s.FindingsJson) })
+                : Results.NotFound(new { error = "Scan not found." }));
+        api.MapGet("/azure/scans/{id:long}/cleanup.sql", async (long id, string? pick, AppDbContext ctx, HttpContext http, CancellationToken ct) =>
+        {
+            var s = await ctx.ZupCompatScans.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (s is null) return Results.NotFound(new { error = "Scan not found." });
+            var sql = AzureRules.CleanupScript(Pick(ZupAzureReadiness.Parse(s.FindingsJson), pick), s.DatabaseName, http.User.Identity?.Name ?? "", DateTime.UtcNow);
+            return Results.File(Bom(sql), "application/sql", $"AzureSqlCleanup_{s.DatabaseName}_{DateTime.UtcNow:yyyyMMdd}.sql");
+        });
+        api.MapPost("/projects/{id:int}/cleanup", async (int id, ZupCleanupBody b, ZupService svc, AppDbContext ctx, HttpContext http, CancellationToken ct) =>
+        {
+            var s = await ctx.ZupCompatScans.AsNoTracking().FirstOrDefaultAsync(x => x.Id == b.ScanId, ct);
+            if (s is null) return Results.NotFound(new { error = "Scan not found." });
+            if (!await ctx.ZupProjects.AnyAsync(p => p.Id == id && !p.IsArchived, ct)) return Results.NotFound(new { error = "Project not found." });
+            var chosen = Pick(ZupAzureReadiness.Parse(s.FindingsJson), b.Pick);
+            if (chosen.Count == 0) return Results.BadRequest(new { error = "Tick the objects to remove." });
+            var sql = AzureRules.CleanupScript(chosen, s.DatabaseName, http.User.Identity?.Name ?? "", DateTime.UtcNow);
+            var name = $"AzureSqlCleanup_{s.DatabaseName}_{DateTime.UtcNow:yyyyMMdd_HHmm}.sql";
+            return Results.Ok(await svc.UploadAsync(new[] { new ZupUpload(name, Convert.ToBase64String(Encoding.UTF8.GetBytes(sql))) }, http.User.Identity?.Name, ct, id));
+        });
 
         // ---- shared script library
         api.MapGet("/scripts", async (ZupService svc, CancellationToken ct) => Results.Ok(await svc.ScriptListAsync(ct)));
@@ -130,11 +187,44 @@ public static class ZupApi
             var q = ctx.ZupRuns.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(@ref)) q = q.Where(r => r.ConnRef == @ref);
             if (!string.IsNullOrWhiteSpace(db)) q = q.Where(r => r.DatabaseName == db);
-            return Results.Ok(await q.OrderByDescending(r => r.Id).Take(200).Select(r => new
+            var now = DateTime.UtcNow;
+            return Results.Ok((await q.OrderByDescending(r => r.Id).Take(200).ToListAsync(ct)).Select(r =>
             {
-                r.Id, r.InstanceName, r.DatabaseName, r.Status, r.StartVersion, r.FinalVersion, r.FinalError, r.TotalSteps, r.CompletedSteps, r.HoldsLock,
-                r.CreatedBy, r.CreatedUtc, r.StartedUtc, r.FinishedUtc, r.Notification
-            }).ToListAsync(ct));
+                var t = ZupTiming.Of(r.ExecMs, r.Status == "Running", r.StartedUtc, r.FirstStartedUtc, r.FinishedUtc, now);
+                return new
+                {
+                    r.Id, r.InstanceName, r.DatabaseName, r.Status, r.StartVersion, r.FinalVersion, r.FinalError, r.TotalSteps, r.CompletedSteps, r.HoldsLock,
+                    r.CreatedBy, r.CreatedUtc, r.StartedUtc, r.FinishedUtc, r.Notification, execMs = t.ExecMs, elapsedMs = t.ElapsedMs, waitingMs = t.WaitingMs
+                };
+            }));
+        });
+
+        // Clear history (administrators): finished runs and their logs; open runs are always kept
+        api.MapPost("/history/clear", async (ZupClearBody b, ZupService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var (deleted, kept) = await svc.ClearHistoryAsync(b.RunIds ?? Array.Empty<long>(), http.User.Identity?.Name, ct);
+            return Results.Ok(new { deleted, kept });
+        });
+
+        // every run that still holds its database (queued, running or waiting for a decision): the page reopens them after any navigation
+        api.MapGet("/runs/open", async (AppDbContext ctx, ZupService svc, CancellationToken ct) =>
+        {
+            await svc.SweepAsync(ct);
+            var runs = await ctx.ZupRuns.AsNoTracking().Where(r => r.HoldsLock).OrderByDescending(r => r.Id).Take(50).ToListAsync(ct);
+            var since = DateTime.UtcNow.AddDays(-14);
+            var stopped = await ctx.ZupRuns.AsNoTracking()
+                .Where(r => r.Status == "Stopped" && r.FinishedUtc > since && !ctx.ZupRuns.Any(n => n.TargetKey == r.TargetKey && n.Id > r.Id))
+                .OrderByDescending(r => r.Id).Take(20).ToListAsync(ct);
+            var resumable = new List<(ZupRun Run, ResumeCheck Check)>();
+            foreach (var r in stopped) { var c = await svc.ResumeInfoAsync(r, ct); if (c.Can) resumable.Add((r, c)); }
+            return Results.Ok(runs.Select(r => (r, (ResumeCheck?)null)).Concat(resumable.Select(x => (x.Run, (ResumeCheck?)x.Check))).Select(x => new
+            {
+                x.Item1.Id, x.Item1.ConnRef, x.Item1.InstanceName, x.Item1.DatabaseName, x.Item1.Status, x.Item1.ProjectId, x.Item1.Stage, x.Item1.TotalSteps, x.Item1.CompletedSteps,
+                x.Item1.ActiveFile, x.Item1.CreatedBy, x.Item1.CreatedUtc, x.Item1.StartedUtc, x.Item1.FinishedUtc,
+                progress = x.Item1.Status == "Running" && x.Item1.ActiveSeq is int a ? ZupNotify.Progress(a, x.Item1.TotalSteps, x.Item1.ActiveFile ?? "")
+                    : x.Item2 is { } rc ? $"Stopped at Step {rc.NextSeq} of {x.Item1.TotalSteps}: can be resumed" : null,
+                resume = x.Item2 is { } c2 ? new { nextSeq = c2.NextSeq, left = c2.Left } : null
+            }));
         });
 
         api.MapGet("/runs/{id:long}", async (long id, long? afterLog, AppDbContext ctx, ZupService svc, CancellationToken ct) =>
@@ -151,22 +241,27 @@ public static class ZupApi
             var sizes = await ctx.ZupRevisions.AsNoTracking().Where(x => revIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.SizeBytes, ct);
             var est = ZupEstimate.For(steps.Select(x => (x.ScriptId, sizes.GetValueOrDefault(x.RevisionId))).DistinctBy(x => x.ScriptId), await svc.HistoryAsync(ct));
             var now = DateTime.UtcNow;
+            var times = ZupTiming.Of(r.ExecMs, r.Status == "Running", r.StartedUtc, r.FirstStartedUtc, r.FinishedUtc, now);
             var left = ZupEstimate.Remaining(steps.Select(x => (x.Status, est[x.ScriptId].Ms, x.Status == "Running" && x.StartedUtc is DateTime st ? (long)(now - st).TotalMilliseconds : 0L)));
+            var resume = r.Status == "Stopped" ? await svc.ResumeInfoAsync(r, ct) : null;
             return Results.Ok(new
             {
                 run = new
                 {
                     r.Id, r.ConnRef, r.InstanceName, r.DatabaseName, r.Status, r.StartVersion, r.StartDescription, r.FinalVersion, r.FinalDescription, r.FinalError, r.FinalReadUtc,
                     r.TotalSteps, r.CompletedSteps, r.ActiveSeq, r.ActiveFile, r.CancelRequested, r.HoldsLock, r.CreatedBy, r.CreatedUtc, r.StartedUtc, r.FinishedUtc,
-                    r.Notification, r.Error, server = r.TargetFingerprint.Split('|')[0],
+                    r.Notification, r.Error, server = r.TargetFingerprint.Split('|')[0], r.FirstStartedUtc,
+                    execMs = times.ExecMs, elapsedMs = times.ElapsedMs, waitingMs = times.WaitingMs,
                     progress = r.Status == "Running" && r.ActiveSeq is int a ? ZupNotify.Progress(a, r.TotalSteps, r.ActiveFile ?? "") : null,
-                    remainingMs = r.Status is "Queued" or "Running" or "Paused" ? left.Ms : null, remainingComplete = left.Complete
+                    remainingMs = r.Status is "Queued" or "Running" or "Paused" ? left.Ms : null, remainingComplete = left.Complete,
+                    queuedMs = r.Status == "Queued" ? (long?)(now - (r.HeartbeatUtc ?? r.CreatedUtc)).TotalMilliseconds : null,
+                    resume = resume is null ? null : new { can = resume.Can, why = resume.Why, nextSeq = resume.NextSeq, left = resume.Left, needsDecision = resume.NeedsDecision }
                 },
                 steps = steps.Select(s => new
                 {
                     s.Id, s.Seq, s.ScriptId, s.RevisionId, s.RevisionNo, latestRevisionId = latest.GetValueOrDefault(s.ScriptId), s.FileName, s.Sha256, s.FromVersion, s.ToVersion,
                     status = s.Status == "Skipped" ? "Skipped by User" : s.Status, s.Note, s.ExcludedBatches, s.ExclusionReason, s.StartBatch, s.BatchesDone, s.BatchesTotal,
-                    s.FailedBatch, s.FailureKind, s.Error, s.ErrorNumber, s.ErrorLine, s.TranOpenAtFailure, s.TranStartBatch, s.VersionAfter, s.Attempts, s.DurationMs, s.StartedUtc, s.FinishedUtc,
+                    s.FailedBatch, s.FailureKind, s.Error, s.ErrorNumber, s.ErrorLine, s.TranOpenAtFailure, s.TranStartBatch, s.Atomic, s.NoTransaction, s.TotalMs, s.VersionAfter, s.Attempts, s.DurationMs, s.StartedUtc, s.FinishedUtc,
                     estimateMs = est[s.ScriptId].Ms, estimateSource = est[s.ScriptId].Source
                 }),
                 issues = issues.Select(i => new
@@ -197,6 +292,10 @@ public static class ZupApi
         api.MapPost("/runs/{id:long}/stop", async (long id, ZupService svc, HttpContext http, CancellationToken ct) =>
             Results.Ok(new { message = await svc.StopAsync(id, http.User.Identity?.Name, ct) }));
 
+        // a stopped run continues as the same run (same counter, attempts, execution time and history); refused with the reason when it cannot
+        api.MapPost("/runs/{id:long}/resume", async (long id, ZupService svc, HttpContext http, CancellationToken ct) =>
+            Results.Ok(new { message = await svc.ResumeAsync(id, http.User.Identity?.Name, ct) }));
+
         api.MapGet("/runs/{id:long}/report.csv", async (long id, ZupService svc, CancellationToken ct) =>
         {
             var (_, _, issues) = await svc.ReportDataAsync(id, ct);
@@ -211,6 +310,13 @@ public static class ZupApi
 
         api.MapGet("/runs/{id:long}/files.zip", async (long id, ZupService svc, CancellationToken ct) =>
             Results.File(await svc.ReportZipAsync(id, ct), "application/zip", $"znode-upgrade-{id}-changes-and-scripts.zip"));
+    }
+
+    /// <summary>The findings at the given positions ("0,3,7"); the client never sends SQL, only which rows of the stored scan it means.</summary>
+    private static List<AzureFinding> Pick(List<AzureFinding> all, string? pick)
+    {
+        var idx = (pick ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => int.TryParse(x, out var n) ? n : -1).Where(n => n >= 0 && n < all.Count).ToHashSet();
+        return all.Where((_, i) => idx.Contains(i)).ToList();
     }
 
     private static byte[] Bom(string text) => new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes(text)).ToArray();

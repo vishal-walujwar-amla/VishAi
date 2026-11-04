@@ -35,8 +35,8 @@ public static class ZupText
 
 public sealed class ZupException : Exception { public ZupException(string message) : base(message) { } }
 
-/// <summary>The single ZnodeMultifront record returned by <see cref="ZupVersion.Query"/>.</summary>
-public sealed record ZupVersionInfo(string? VersionName, string? Descriptions);
+/// <summary>The latest ZnodeMultifront record, the column that decided "latest" and the exact query that read it.</summary>
+public sealed record ZupVersionInfo(string? VersionName, string? Descriptions, string? OrderedBy = null, string? Query = null);
 
 /// <summary>
 /// Reads the database version with exactly the query the Znode team uses (ORDER BY 1 = VersionName, as text, highest first).
@@ -44,16 +44,35 @@ public sealed record ZupVersionInfo(string? VersionName, string? Descriptions);
 /// </summary>
 public static class ZupVersion
 {
-    public const string Query = "SELECT TOP 1 VersionName, Descriptions\nFROM ZnodeMultifront\nORDER BY 1 DESC;";
+    /// <summary>The query for the latest record: ordered by the table's own row order (its identity / ZnodeMultifrontId), never by VersionName text.</summary>
+    public static string QueryFor(string orderColumn) => $"SELECT TOP (1) VersionName, Descriptions\nFROM ZnodeMultifront\nORDER BY {ZupText.Quote(orderColumn)} DESC;";
+
+    /// <summary>
+    /// Which column says "inserted last": ZnodeMultifrontId, else the identity column, else CreatedDate / ModifiedDate. VersionName text order is
+    /// not used (as text "Znode_9_9" sorts after "Znode_9_10", so ORDER BY VersionName returned an old record).
+    /// </summary>
+    public static string? PickOrderColumn(IReadOnlyCollection<(string Name, bool Identity)> columns)
+    {
+        string? Find(Func<(string Name, bool Identity), bool> f) => columns.Where(f).Select(c => c.Name).FirstOrDefault();
+        return Find(c => c.Name.Equals("ZnodeMultifrontId", StringComparison.OrdinalIgnoreCase)) ?? Find(c => c.Identity)
+            ?? Find(c => c.Name.Equals("CreatedDate", StringComparison.OrdinalIgnoreCase)) ?? Find(c => c.Name.Equals("ModifiedDate", StringComparison.OrdinalIgnoreCase));
+    }
 
     public static async Task<ZupVersionInfo> ReadAsync(SqlConnection c, CancellationToken ct)
     {
         try
         {
-            await using var cmd = new SqlCommand(Query, c) { CommandTimeout = 60 };
+            var cols = new List<(string, bool)>();
+            await using (var meta = new SqlCommand("SELECT c.name, c.is_identity FROM sys.columns c WHERE c.object_id = OBJECT_ID(N'ZnodeMultifront')", c) { CommandTimeout = 30 })
+            await using (var mr = await meta.ExecuteReaderAsync(ct))
+                while (await mr.ReadAsync(ct)) cols.Add((mr.GetString(0), mr.GetBoolean(1)));
+            if (cols.Count == 0) throw new ZupException("Table ZnodeMultifront was not found in this database (is it a Znode database?).");
+            var order = PickOrderColumn(cols) ?? throw new ZupException("ZnodeMultifront has no ZnodeMultifrontId, identity or CreatedDate column, so the latest record cannot be told apart.");
+            var query = QueryFor(order);
+            await using var cmd = new SqlCommand(query, c) { CommandTimeout = 60 };
             await using var r = await cmd.ExecuteReaderAsync(ct);
             if (!await r.ReadAsync(ct)) throw new ZupException("ZnodeMultifront has no record, so the version cannot be read.");
-            return new ZupVersionInfo(Text(r.GetValue(0)), Text(r.GetValue(1)));
+            return new ZupVersionInfo(Text(r.GetValue(0)), Text(r.GetValue(1)), order, query);
         }
         catch (SqlException ex) when (ex.Number == 208) { throw new ZupException("Table ZnodeMultifront was not found in this database (is it a Znode database?)."); }
         catch (SqlException ex) when (ex.Number == 207) { throw new ZupException("ZnodeMultifront does not have the columns VersionName and Descriptions: " + ZupText.Sanitize(ex.Message, 300)); }
@@ -67,6 +86,19 @@ public static class ZupVersion
         !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     public static string Show(string? v) => string.IsNullOrWhiteSpace(v) ? "(empty)" : v.Trim();
+
+    /// <summary>The numbers in a VersionName ("Znode_Multifront_9_6_3_GA" = 9.6.3); empty when it has none.</summary>
+    public static int[] Numbers(string? v) => string.IsNullOrWhiteSpace(v) ? Array.Empty<int>()
+        : Regex.Matches(v, @"\d+").Select(m => int.TryParse(m.Value, out var n) ? n : int.MaxValue).ToArray();
+
+    /// <summary>Compares two versions by their numbers (9.6.10 after 9.6.2, 9.0.5.1 after 9.0.5); null when either has no numbers.</summary>
+    public static int? CompareNumbers(string? a, string? b)
+    {
+        var x = Numbers(a); var y = Numbers(b);
+        if (x.Length == 0 || y.Length == 0) return null;
+        for (var i = 0; i < Math.Min(x.Length, y.Length); i++) if (x[i] != y[i]) return x[i].CompareTo(y[i]);
+        return x.Length.CompareTo(y.Length);
+    }
 }
 
 /// <summary>
@@ -96,9 +128,14 @@ public static class ZupRights
         var p = path.TrimEnd('/');
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return View;
         // restoring replaces or creates a database (and reading a backup creates a server credential): administrators only; a backup copies data out
+        // client projects (stages, plan, post-migration scripts, cleanup scripts) belong to the people who run upgrades; the readiness scan only reads
+        if (p.Contains("/api/znode-upgrade/projects", StringComparison.OrdinalIgnoreCase)) return Run;
+        if (p.Contains("/api/znode-upgrade/azure", StringComparison.OrdinalIgnoreCase)) return View;
         if (p.Contains("/api/znode-upgrade/dbops/restore", StringComparison.OrdinalIgnoreCase)) return Manage;
         if (p.Contains("/api/znode-upgrade/dbops/backup", StringComparison.OrdinalIgnoreCase)) return Run;
         if (p.Contains("/api/znode-upgrade/scripts", StringComparison.OrdinalIgnoreCase)) return Manage;
+        // deleting finished runs and their logs destroys the record of what was done to a database: administrators only
+        if (p.Contains("/api/znode-upgrade/history", StringComparison.OrdinalIgnoreCase)) return Manage;
         if (p.Contains("/api/znode-upgrade/runs", StringComparison.OrdinalIgnoreCase)) return Run;
         return Manage;
     }

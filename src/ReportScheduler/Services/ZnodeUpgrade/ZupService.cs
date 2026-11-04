@@ -29,17 +29,33 @@ public sealed record ZupRevisionBody(string? Content, string? Comment);
 public sealed record ZupOrderBody(int[]? Ids);
 public sealed record ZupSkip(int Id, string? Reason);
 public sealed record ZupExclude(int Id, int[]? Batches, string? Reason);
-public sealed record ZupRunBody(string? Ref, string? Database, int[]? Selected, ZupSkip[]? Skipped, ZupExclude[]? Exclusions, string? ExpectedVersion);
-public sealed record ZupRetryBody(int? RevisionId, int? StartBatch, bool RerunAcknowledged);
+/// <summary>A reviewed run. <see cref="Post"/>: post-migration scripts of <see cref="ProjectId"/>, run after the upgrade scripts in their own order.</summary>
+public sealed record ZupRunBody(string? Ref, string? Database, int[]? Selected, ZupSkip[]? Skipped, ZupExclude[]? Exclusions, string? ExpectedVersion,
+    int? ProjectId = null, string? Stage = null, int[]? Post = null);
+/// <summary><c>NoTransaction</c>: run the step without the protecting transaction (for a statement SQL Server refuses inside one).</summary>
+public sealed record ZupRetryBody(int? RevisionId, int? StartBatch, bool RerunAcknowledged, bool NoTransaction = false);
 public sealed record ZupIgnoreBody(string? Scope, string? Reason, bool Confirm);
+public sealed record ZupClearBody(long[]? RunIds);
 
 public sealed class ZupService
 {
     private readonly AppDbContext _db; private readonly EndpointResolver _resolver; private readonly IBackgroundJobClient _jobs; private readonly MonitorAuditor _audit;
     private readonly Microsoft.Extensions.Options.IOptions<ZupOptions> _opt;
 
-    public ZupService(AppDbContext db, EndpointResolver resolver, IBackgroundJobClient jobs, MonitorAuditor audit, Microsoft.Extensions.Options.IOptions<ZupOptions> opt)
-    { _db = db; _resolver = resolver; _jobs = jobs; _audit = audit; _opt = opt; }
+    public ZupService(AppDbContext db, EndpointResolver resolver, IBackgroundJobClient jobs, MonitorAuditor audit, Microsoft.Extensions.Options.IOptions<ZupOptions> opt, IServiceProvider? sp = null)
+    {
+        _db = db; _resolver = resolver; _jobs = jobs; _audit = audit; _opt = opt;
+        // the job storage registered by AddHangfire (none in tests: then a job's state is "unknown" and never triggers a re-enqueue)
+        JobStateOf = id =>
+        {
+            try
+            {
+                if (sp?.GetService(typeof(JobStorage)) is not JobStorage storage) return "unknown";
+                using var c = storage.GetConnection(); return c.GetJobData(id)?.State;
+            }
+            catch (Exception) { return "unknown"; }
+        };
+    }
 
     public ZupOptions Options => _opt.Value;
 
@@ -75,7 +91,7 @@ public sealed class ZupService
     // ------------------------------------------------------------------ shared script library
 
     private async Task<List<ZupScript>> LibraryAsync(CancellationToken ct) =>
-        await _db.ZupScripts.AsNoTracking().Where(s => !s.IsArchived).OrderBy(s => s.Seq).ThenBy(s => s.Id).ToListAsync(ct);
+        await _db.ZupScripts.AsNoTracking().Where(s => !s.IsArchived && s.ProjectId == null).OrderBy(s => s.Seq).ThenBy(s => s.Id).ToListAsync(ct);
 
     /// <summary>What lists need from a revision. Never the script text: the library can hold many large files.</summary>
     public sealed record RevMeta(int Id, int ScriptId, int RevisionNo, string Sha256, string Validation, string? DetectedFrom, string? DetectedTo, int SizeBytes);
@@ -118,7 +134,7 @@ public sealed class ZupService
             .Select(x => new { x.Id, x.RevisionNo, x.Sha256, x.Comment, x.CreatedBy, x.CreatedUtc, x.Validation }).ToListAsync(ct);
         return new
         {
-            scriptId = s.Id, s.FileName, s.FromVersion, s.ToVersion, s.Enabled, s.VersionsManual, currentRevisionId = s.CurrentRevisionId,
+            scriptId = s.Id, projectId = s.ProjectId, s.FileName, s.FromVersion, s.ToVersion, s.Enabled, s.VersionsManual, currentRevisionId = s.CurrentRevisionId,
             revision = new { r.Id, r.RevisionNo, r.Sha256, r.Comment, r.CreatedBy, r.CreatedUtc, r.Validation, r.DetectedFrom, r.DetectedTo },
             r.Content, problems = a.Problems, compared = f.Compared,
             batches = f.Batches.Where(b => !b.Empty).Select(b => new { b.Index, b.StartLine, b.Repeat, b.Creates, temp = b.TempCreated, b.WritesVersion, b.Preview }),
@@ -137,7 +153,7 @@ public sealed class ZupService
         };
     }
 
-    public async Task<object> UploadAsync(IEnumerable<ZupUpload> files, string? user, CancellationToken ct)
+    public async Task<object> UploadAsync(IEnumerable<ZupUpload> files, string? user, CancellationToken ct, int? projectId = null)
     {
         var added = new List<object>(); var skipped = new List<object>();
         // inside one upload the files are appended in natural name order; the user sets the real order afterwards
@@ -150,7 +166,7 @@ public sealed class ZupService
             if (bytes.Length == 0 || bytes.Length > _opt.Value.MaxFileBytes) { skipped.Add(new { name, reason = bytes.Length == 0 ? "The file is empty." : $"Larger than {_opt.Value.MaxFileBytes / 1024 / 1024} MB." }); continue; }
             var content = ScriptInspector.Decode(bytes);
             var sha = ZupText.Sha256(content);
-            var existing = await _db.ZupScripts.FirstOrDefaultAsync(s => s.FileName == name && !s.IsArchived, ct);
+            var existing = await _db.ZupScripts.FirstOrDefaultAsync(s => s.FileName == name && !s.IsArchived && s.ProjectId == projectId, ct);
             if (existing is not null)
             {
                 var cur = await _db.ZupRevisions.AsNoTracking().FirstAsync(r => r.Id == existing.CurrentRevisionId, ct);
@@ -161,10 +177,10 @@ public sealed class ZupService
                     note = "Replaced (its place in the order is kept)." + (kept ? " The previous text stays only in the history of the upgrade runs that used it." : "") });
                 continue;
             }
-            var s = new ZupScript { FileName = name, Seq = (await _db.ZupScripts.Where(x => !x.IsArchived).MaxAsync(x => (int?)x.Seq, ct) ?? 0) + 1, CreatedBy = user, CreatedUtc = DateTime.UtcNow };
+            var s = new ZupScript { FileName = name, Seq = (await _db.ZupScripts.Where(x => !x.IsArchived && x.ProjectId == projectId).MaxAsync(x => (int?)x.Seq, ct) ?? 0) + 1, ProjectId = projectId, CreatedBy = user, CreatedUtc = DateTime.UtcNow };
             _db.ZupScripts.Add(s); await _db.SaveChangesAsync(ct);
             var r1 = await AddRevisionAsync(s, content, bytes.Length, "Uploaded", user, ct);
-            await PlaceByVersionAsync(s, ct);
+            if (projectId is null) await PlaceByVersionAsync(s, ct);   // post-migration scripts keep the order they were uploaded in
             added.Add(new { id = s.Id, name, revision = 1, validation = r1.Validation, from = s.FromVersion, to = s.ToVersion });
         }
         if (added.Count > 0) await _audit.WriteAsync(user, null, null, "ZnodeUpgradeScripts", null, true, 0, $"Uploaded {added.Count} upgrade file(s) to the shared library");
@@ -251,7 +267,7 @@ public sealed class ZupService
     private async Task PlaceByVersionAsync(ZupScript s, CancellationToken ct)
     {
         if (s.ToVersion is null) return;
-        var lib = await _db.ZupScripts.Where(x => !x.IsArchived && x.Id != s.Id).OrderBy(x => x.Seq).ThenBy(x => x.Id).ToListAsync(ct);
+        var lib = await _db.ZupScripts.Where(x => !x.IsArchived && x.ProjectId == null && x.Id != s.Id).OrderBy(x => x.Seq).ThenBy(x => x.Id).ToListAsync(ct);
         var after = lib.FindLastIndex(x => x.ToVersion is not null && NaturalComparer.Instance.Compare(x.ToVersion, s.ToVersion) <= 0);
         if (after == lib.Count - 1) return;                       // already last
         lib.Insert(after + 1, s);
@@ -265,15 +281,15 @@ public sealed class ZupService
 
     public async Task ArrangeByVersionAsync(string? user, CancellationToken ct)
     {
-        var lib = ByVersion(await _db.ZupScripts.Where(s => !s.IsArchived).OrderBy(s => s.Seq).ThenBy(s => s.Id).ToListAsync(ct));
+        var lib = ByVersion(await _db.ZupScripts.Where(s => !s.IsArchived && s.ProjectId == null).OrderBy(s => s.Seq).ThenBy(s => s.Id).ToListAsync(ct));
         for (var i = 0; i < lib.Count; i++) lib[i].Seq = i + 1;
         await _db.SaveChangesAsync(ct);
         await _audit.WriteAsync(user, null, null, "ZnodeUpgradeScripts", null, true, 0, "Arranged the upgrade script library by target version");
     }
 
-    public async Task OrderAsync(int[] ids, string? user, CancellationToken ct)
+    public async Task OrderAsync(int[] ids, string? user, CancellationToken ct, int? projectId = null)
     {
-        var lib = await _db.ZupScripts.Where(s => !s.IsArchived).ToListAsync(ct);
+        var lib = await _db.ZupScripts.Where(s => !s.IsArchived && s.ProjectId == projectId).ToListAsync(ct);
         if (ids.Length != lib.Count || ids.Distinct().Count() != ids.Length || ids.Any(i => lib.All(s => s.Id != i))) throw new ZupException("The order must list every library script once. Reload the page and try again.");
         for (var i = 0; i < ids.Length; i++) lib.First(s => s.Id == ids[i]).Seq = i + 1;
         await _db.SaveChangesAsync(ct);
@@ -291,6 +307,26 @@ public sealed class ZupService
     }
 
     private static string? Clean(string? s, int max) => string.IsNullOrWhiteSpace(s) ? null : s.Trim().Length > max ? s.Trim()[..max] : s.Trim();
+
+    /// <summary>The post-migration scripts of a project, in their order.</summary>
+    public async Task<List<ZupScript>> ProjectScriptsAsync(int projectId, CancellationToken ct) =>
+        await _db.ZupScripts.AsNoTracking().Where(s => !s.IsArchived && s.ProjectId == projectId).OrderBy(s => s.Seq).ThenBy(s => s.Id).ToListAsync(ct);
+
+    public async Task<List<object>> ProjectScriptListAsync(int projectId, CancellationToken ct)
+    {
+        var list = await ProjectScriptsAsync(projectId, ct); var revs = await CurrentRevisionsAsync(list, ct);
+        return list.Select((s, i) => (object)new
+        {
+            s.Id, order = i + 1, s.FileName, s.Enabled, s.Notes, revisionNo = revs.GetValueOrDefault(s.Id)?.RevisionNo, revisionId = s.CurrentRevisionId,
+            validation = revs.GetValueOrDefault(s.Id)?.Validation, sizeBytes = revs.GetValueOrDefault(s.Id)?.SizeBytes, modifiedBy = s.ModifiedBy ?? s.CreatedBy, modifiedUtc = s.ModifiedUtc ?? s.CreatedUtc
+        }).ToList();
+    }
+
+    /// <summary>Stops a project request from touching a script of the shared library or of another project.</summary>
+    public async Task EnsureProjectScriptAsync(int projectId, int scriptId, CancellationToken ct)
+    {
+        if (!await _db.ZupScripts.AnyAsync(s => s.Id == scriptId && s.ProjectId == projectId && !s.IsArchived, ct)) throw new ZupException("That script does not belong to this project.");
+    }
 
     // ------------------------------------------------------------------ check version + proposal
 
@@ -312,7 +348,7 @@ public sealed class ZupService
         return new DbFacts(size is long l ? l : null, azure, backup is int m ? m : null, !Equals(backup, "error"), sessions is int n ? n : null);
     }
 
-    public async Task<object> CheckAsync(string? connRef, string? database, CancellationToken ct, bool canManage = true)
+    public async Task<object> CheckAsync(string? connRef, string? database, CancellationToken ct, bool canManage = true, int? projectId = null)
     {
         await SweepAsync(ct);
         await using var c = await OpenAsync(connRef, database, ct);
@@ -328,17 +364,34 @@ public sealed class ZupService
         var doneHere = await (from st in _db.ZupRunSteps.AsNoTracking() join r in _db.ZupRuns.AsNoTracking() on st.RunId equals r.Id
                               where r.TargetKey == key && st.Status == "Completed" select new { st.ScriptId, st.Sha256, r.Id, st.FinishedUtc }).ToListAsync(ct);
         var active = await _db.ZupRuns.AsNoTracking().Where(r => r.TargetKey == key && r.HoldsLock).Select(r => (long?)r.Id).FirstOrDefaultAsync(ct);
+        var stoppedRun = active is null ? await _db.ZupRuns.AsNoTracking().Where(r => r.TargetKey == key).OrderByDescending(r => r.Id).FirstOrDefaultAsync(ct) : null;
+        if (stoppedRun is not null && stoppedRun.Status != "Stopped") stoppedRun = null;
+        var resumeInfo = stoppedRun is null ? null : await ResumeInfoAsync(stoppedRun, ct);
         var est = ZupEstimate.For(lib.Select(s => (s.Id, revs.GetValueOrDefault(s.Id)?.SizeBytes ?? 0)), await HistoryAsync(ct));
         var facts = await FactsAsync(c, ct);
         var proposed = proposal.Rows.Where(r => r.Checked).Select(r => est[r.Id]).ToList();
         var proposedMs = proposed.Count > 0 && proposed.All(e => e.Ms is not null) ? proposed.Sum(e => e.Ms!.Value) : (long?)null;
         var outOfOrder = !ByVersion(lib).Select(x => x.Id).SequenceEqual(lib.Select(x => x.Id));
+        var post = projectId is int pid ? await ProjectScriptsAsync(pid, ct) : new List<ZupScript>();
+        var postRevs = await CurrentRevisionsAsync(post, ct);
+        var postEst = ZupEstimate.For(post.Select(s => (s.Id, postRevs.GetValueOrDefault(s.Id)?.SizeBytes ?? 0)), await HistoryAsync(ct));
+        var plan = projectId is int pp ? await _db.ZupProjects.AsNoTracking().FirstOrDefaultAsync(x => x.Id == pp, ct) : null;
+        var savedPlan = ZupProjectPlan.Parse(plan?.PlanJson);
         return new
         {
+            post = post.Select((s, i) => new { s.Id, order = i + 1, s.FileName, s.Enabled, revisionNo = postRevs.GetValueOrDefault(s.Id)?.RevisionNo, validation = postRevs.GetValueOrDefault(s.Id)?.Validation,
+                estimateMs = postEst[s.Id].Ms, estimateSource = postEst[s.Id].Source }),
+            plan = savedPlan is null ? null : new
+            {
+                savedPlan.Selected, savedPlan.Skipped, savedPlan.Post, savedBy = plan!.PlanSavedBy, savedUtc = plan.PlanSavedUtc,
+                // exclusions only stay when the script still has the revision they were made on (batch numbers may differ in another text)
+                exclusions = savedPlan.Exclusions.Where(e => revs.TryGetValue(e.Key, out var r) && r.Id == e.Value.RevisionId).ToDictionary(e => e.Key, e => new { e.Value.Batches, e.Value.Reason }),
+                warnings = ZupProjectPlan.Warnings(savedPlan, lib.Select(x => (x.Id, x.FileName, x.Enabled, revs.GetValueOrDefault(x.Id)?.Id)).ToList(), post.Select(x => x.Id).ToHashSet())
+            },
             facts = new { facts.SizeMb, facts.Azure, facts.LastFullBackupMinutesAgo, facts.OtherSessions },
             advice = ZupAdvice.For(facts, proposedMs, outOfOrder, canManage).Select(a => new { level = a.Level, text = a.Text }),
             instance = await InstanceNameAsync(connRef!, ct), database = database!.Trim(), server = fp.Split('|')[0],
-            query = ZupVersion.Query, version = v is null ? null : new { versionName = v.VersionName, descriptions = v.Descriptions }, versionError,
+            query = v?.Query, orderedBy = v?.OrderedBy, version = v is null ? null : new { versionName = v.VersionName, descriptions = v.Descriptions }, versionError,
             proposal = new { proposal.Determined, proposal.Message, proposal.StartId },
             scripts = proposal.Rows.Select(row =>
             {
@@ -347,13 +400,16 @@ public sealed class ZupService
                 return new { row.Id, row.Order, row.Selectable, row.Checked, row.Status, s.FileName, s.FromVersion, s.ToVersion, revisionNo = r?.RevisionNo, revisionId = r?.Id, validation = r?.Validation, ranInRun = ran?.Id,
                     estimateMs = est[s.Id].Ms, estimateSource = est[s.Id].Source };
             }),
-            activeRunId = active
+            activeRunId = active,
+            // the latest run of this database was stopped with work left: offer to continue it instead of starting over from Step 1
+            stoppedRun = stoppedRun is null || resumeInfo is null || !resumeInfo.Can ? null
+                : new { id = stoppedRun.Id, nextSeq = resumeInfo.NextSeq, left = resumeInfo.Left, total = stoppedRun.TotalSteps, completed = stoppedRun.CompletedSteps, stoppedRun.FinishedUtc, stoppedRun.CreatedBy, resumeInfo.NeedsDecision }
         };
     }
 
     // ------------------------------------------------------------------ runs
 
-    private async Task<(ZupVersionInfo Version, string Fingerprint, List<ZupScript> Lib, Dictionary<int, RevMeta> Revs, Proposal Proposal, (List<string> Errors, List<string> Warnings) Check)>
+    private async Task<(ZupVersionInfo Version, string Fingerprint, List<ZupScript> Lib, Dictionary<int, RevMeta> Revs, Proposal Proposal, (List<string> Errors, List<string> Warnings) Check, List<ZupScript> Post)>
         PrepareAsync(ZupRunBody b, CancellationToken ct)
     {
         await using var c = await OpenAsync(b.Ref, b.Database, ct);
@@ -367,14 +423,24 @@ public sealed class ZupService
             (b.Exclusions ?? Array.Empty<ZupExclude>()).Where(x => x.Batches is { Length: > 0 }).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => new ZupApplicability.Exclusion(g.First().Batches!.Distinct().ToArray(), g.First().Reason)));
         // only scripts with exclusions are read in full (their batches are checked)
         var texts = await ContentsAsync(sel.Exclusions.Keys.Where(revs.ContainsKey).Select(id => revs[id].Id), ct);
-        var check = ZupApplicability.Validate(proposal, items, v.VersionName, sel, id =>
+        // post-migration scripts: of this project, enabled, runnable; a run may consist of them alone (for example an Azure SQL cleanup)
+        var postIds = (b.Post ?? Array.Empty<int>()).Distinct().ToList();
+        var post = postIds.Count == 0 ? new List<ZupScript>() : b.ProjectId is int pid
+            ? (await ProjectScriptsAsync(pid, ct)).Where(x => postIds.Contains(x.Id)).ToList() : throw new ZupException("Post-migration scripts belong to a project: choose the project first.");
+        foreach (var (k, r) in await CurrentRevisionsAsync(post, ct)) revs[k] = r;
+        var postErrors = new List<string>();
+        if (post.Count != postIds.Count) postErrors.Add("A selected post-migration script is not part of this project any more. Check the version again.");
+        foreach (var x in post.Where(x => !x.Enabled || revs.GetValueOrDefault(x.Id)?.Validation == "Blocked")) postErrors.Add($"Post-migration script {x.FileName} cannot run: {(x.Enabled ? "open it to see why it is blocked" : "it is disabled")}.");
+        var onlyPost = sel.Selected.Count == 0 && sel.Skipped.Count == 0 && post.Count > 0;
+        (List<string> Errors, List<string> Warnings) check = onlyPost ? (new List<string>(), new List<string>()) : ZupApplicability.Validate(proposal, items, v.VersionName, sel, id =>
         {
             if (!revs.TryGetValue(id, out var r) || !texts.TryGetValue(r.Id, out var text)) return null;
             var a = BatchSplitter.Split(text); return (ZupFacts.Of(a), a);
         });
+        check.Errors.AddRange(postErrors);
         if (b.ExpectedVersion is not null && !string.Equals(b.ExpectedVersion.Trim(), v.VersionName ?? "", StringComparison.OrdinalIgnoreCase))
             check.Errors.Insert(0, $"The database version changed since you checked it (now {ZupVersion.Show(v.VersionName)}). Check the version again.");
-        return (v, fp, lib, revs, proposal, check);
+        return (v, fp, lib, revs, proposal, check, post);
     }
 
     public async Task<object> ValidateAsync(ZupRunBody b, CancellationToken ct)
@@ -395,10 +461,11 @@ public sealed class ZupService
         var selected = (b.Selected ?? Array.Empty<int>()).ToHashSet();
         var skipped = (b.Skipped ?? Array.Empty<ZupSkip>()).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Reason!.Trim());
         var excl = (b.Exclusions ?? Array.Empty<ZupExclude>()).Where(x => x.Batches is { Length: > 0 }).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First());
-        var chosen = p.Lib.Where(s => selected.Contains(s.Id) || skipped.ContainsKey(s.Id)).ToList();
+        var chosen = p.Lib.Where(s => selected.Contains(s.Id) || skipped.ContainsKey(s.Id)).Concat(p.Post).ToList();
         var run = new ZupRun
         {
             ConnRef = b.Ref!, InstanceName = await InstanceNameAsync(b.Ref!, ct), DatabaseName = b.Database!.Trim(), TargetKey = key, TargetFingerprint = p.Fingerprint,
+            ProjectId = b.ProjectId, Stage = string.IsNullOrWhiteSpace(b.Stage) ? null : b.Stage.Trim(),
             StartVersion = p.Version.VersionName, StartDescription = ZupText.Clip(p.Version.Descriptions, 1990), Status = "Queued", HoldsLock = true,
             TotalSteps = chosen.Count, CreatedBy = user, CreatedUtc = DateTime.UtcNow
         };
@@ -429,9 +496,7 @@ public sealed class ZupService
         }
         _db.ZupRunLogs.Add(new ZupRunLog { RunId = run.Id, Text = $"Run created by {user} on {run.InstanceName} / {run.DatabaseName}. Original version: {ZupVersion.Show(run.StartVersion)} ({ZupText.Clip(run.StartDescription, 300)}). {chosen.Count} step(s), {skipped.Count} skipped by the user." });
         foreach (var w in p.Check.Warnings) _db.ZupRunLogs.Add(new ZupRunLog { RunId = run.Id, Level = "warn", Text = "Reviewed warning: " + w });
-        await _db.SaveChangesAsync(ct);
-        Enqueue(run);
-        await _db.SaveChangesAsync(ct);
+        await EnqueueAsync(run, ct);
         await _audit.WriteAsync(user, null, run.DatabaseName, "ZnodeUpgradeStarted", null, true, 0,
             $"Run #{run.Id} on {run.InstanceName}/{run.DatabaseName} from {ZupVersion.Show(run.StartVersion)}: " + string.Join(", ", steps.Select(x => $"{x.Step.Seq}. {x.Step.FileName} r{x.Step.RevisionNo}{(x.Step.Status == "Skipped" ? " (skipped)" : "")}")));
         return (run.Id, new(), p.Check.Warnings);
@@ -443,10 +508,16 @@ public sealed class ZupService
         Kind = kind, Batch = batch, SqlText = sql, Error = error, Reason = reason, UserName = user, Resolution = resolution, Utc = DateTime.UtcNow
     };
 
-    private void Enqueue(ZupRun run)
+    /// <summary>
+    /// Saves the run as Queued (with whatever else the caller changed) BEFORE handing it to Hangfire: the job only claims a run that is Queued in the
+    /// database, and a worker can pick the job up within milliseconds. Enqueueing first let a retried run be seen as still Paused and left Queued forever.
+    /// </summary>
+    private async Task EnqueueAsync(ZupRun run, CancellationToken ct)
     {
-        run.Status = "Queued"; run.CancelRequested = false; run.Error = null; run.FinishedUtc = null;
+        run.Status = "Queued"; run.CancelRequested = false; run.Error = null; run.FinishedUtc = null; run.HangfireJobId = null; run.HeartbeatUtc = DateTime.UtcNow;   // "queued since"
+        await _db.SaveChangesAsync(ct);
         run.HangfireJobId = _jobs.Enqueue<ZupJob>(j => j.RunAsync(run.Id, null, CancellationToken.None));
+        await _db.SaveChangesAsync(CancellationToken.None);
     }
 
     private async Task<(ZupRun Run, ZupRunStep? Failed)> PausedAsync(long runId, CancellationToken ct)
@@ -457,7 +528,7 @@ public sealed class ZupService
         return (run, failed);
     }
 
-    private static StepState StateOf(ZupRunStep s) => new(s.FailureKind, s.StartBatch, s.FailedBatch, s.BatchesDone, s.TranOpenAtFailure, s.TranStartBatch, ZupExecutor.ParseBatches(s.ExcludedBatches));
+    private static StepState StateOf(ZupRunStep s) => new(s.FailureKind, s.StartBatch, s.FailedBatch, s.BatchesDone, s.TranOpenAtFailure, s.TranStartBatch, ZupExecutor.ParseBatches(s.ExcludedBatches), s.Atomic);
 
     public async Task<object> RetryPlanAsync(long runId, int? revisionId, CancellationToken ct)
     {
@@ -473,7 +544,9 @@ public sealed class ZupService
         {
             resume = false, stepSeq = step.Seq, step.FileName, attachedRevision = new { oldRev.Id, oldRev.RevisionNo }, useRevision = new { newRev.Id, newRev.RevisionNo, newRev.Validation },
             latestRevisionId = latest, plan.DefaultStart, plan.MaxStart, plan.CommittedThrough, plan.PrefixChanged, plan.Notes, errors = check.Item1, warnings = check.Item2,
-            batches = newF.Batches.Where(b => !b.Empty).Select(b => new { b.Index, b.StartLine, b.Preview, b.Creates, temp = b.TempCreated })
+            batches = newF.Batches.Where(b => !b.Empty).Select(b => new { b.Index, b.StartLine, b.Preview, b.Creates, temp = b.TempCreated }),
+            step.Atomic, step.NoTransaction, cannotBeAtomic = ZupAtomic.Blockers(newA),
+            suggestNoTransaction = step.ErrorNumber is int en && ZupAtomic.NotInTransactionErrors.Contains(en)
         };
     }
 
@@ -492,7 +565,7 @@ public sealed class ZupService
         if (step is null)
         {
             _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Level = "warn", Text = $"{user} resumed the run." });
-            Enqueue(run); await _db.SaveChangesAsync(ct);
+            await EnqueueAsync(run, ct);
             return (true, new(), new());
         }
         var (oldRev, newRev) = await RevisionsForRetryAsync(step, b.RevisionId ?? step.RevisionId, ct);
@@ -511,11 +584,13 @@ public sealed class ZupService
         if (changed && step.ExcludedBatches is not null) { note += $" The exclusions of revision {oldRev.RevisionNo} (batches {step.ExcludedBatches}) no longer apply to the edited text."; step.ExcludedBatches = null; }
         if (changed) { step.RevisionId = newRev.Id; step.RevisionNo = newRev.RevisionNo; step.Sha256 = newRev.Sha256; step.BatchesTotal = newA.ExecutableBatches; }
         step.StartBatch = start.Value; step.Status = "Pending";
+        if (b.NoTransaction != step.NoTransaction) note += b.NoTransaction ? " Runs without the protecting transaction." : " Runs as one transaction again.";
+        step.NoTransaction = b.NoTransaction;
         // a re-check only: the batches already ran, only the checkpoint after them is repeated
         if (start == plan.MaxStart && step.FailureKind == "check" && step.FromVersion is not null) note += " (The prerequisite check is skipped because batches already ran.)";
         _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = note });
         foreach (var w in warnings) _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = "Accepted: " + w });
-        Enqueue(run); await _db.SaveChangesAsync(ct);
+        await EnqueueAsync(run, ct);
         await _audit.WriteAsync(user, null, run.DatabaseName, "ZnodeUpgradeRetry", null, true, 0, $"Run #{runId}: " + note);
         return (true, new(), warnings);
     }
@@ -562,7 +637,16 @@ public sealed class ZupService
         {
             _db.ZupIssues.Add(Issue(run, step, "IgnoredBatch", step.FailedBatch, failedSql, step.Error, reason, user, "Skipped"));
             note = $"{user} chose Ignore this change & continue: batch {step.FailedBatch} of step {step.Seq} ({step.FileName}, revision {rev.RevisionNo}) is skipped. Reason: {reason}";
-            step.StartBatch = step.FailedBatch!.Value + 1; step.Status = "Pending";
+            if (step.Atomic && step.TranOpenAtFailure && step.TranStartBatch is int ts && ts < step.FailedBatch)
+            {
+                // the attempt was rolled back as a whole: run the script again from where the attempt began, leaving the failed batch out
+                step.ExcludedBatches = string.Join(",", ZupExecutor.ParseBatches(step.ExcludedBatches).Append(step.FailedBatch!.Value).Distinct().OrderBy(x => x));
+                step.ExclusionReason = ZupText.Clip(string.IsNullOrEmpty(step.ExclusionReason) ? reason : step.ExclusionReason + " / " + reason, 490);
+                step.StartBatch = ts;
+                note += $" The script ran as one transaction and was rolled back, so it runs again from batch {ts} without batch {step.FailedBatch}.";
+            }
+            else step.StartBatch = step.FailedBatch!.Value + 1;
+            step.Status = "Pending";
             step.Note = $"Batch {step.FailedBatch} skipped by {user}: {reason}";
         }
         else
@@ -572,20 +656,124 @@ public sealed class ZupService
             step.Status = "Skipped"; step.Note = $"Skipped by {user} after an error: {reason}";
         }
         _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = note });
-        Enqueue(run); await _db.SaveChangesAsync(ct);
+        await EnqueueAsync(run, ct);
         await _audit.WriteAsync(user, null, run.DatabaseName, "ZnodeUpgradeIgnore", null, true, 0, $"Run #{runId}: {note}");
     }
 
-    /// <summary>Stop: a queued or paused run stops now (remaining steps stay pending, the database is released); a running one stops after the current script.</summary>
+    /// <summary>
+    /// Clear history: deletes finished runs with their steps, logs and failure records, in one transaction. A run that still holds its
+    /// database (queued, running or waiting for a decision) is never deleted. Returns how many runs were deleted and how many were kept.
+    /// </summary>
+    public async Task<(int Deleted, int Kept)> ClearHistoryAsync(long[] runIds, string? user, CancellationToken ct)
+    {
+        var ids = runIds.Distinct().Take(1000).ToArray();
+        if (ids.Length == 0) throw new ZupException("Choose the runs to delete.");
+        var finished = await _db.ZupRuns.Where(r => ids.Contains(r.Id) && !r.HoldsLock).Select(r => new { r.Id, r.DatabaseName }).ToListAsync(ct);
+        var del = finished.Select(r => r.Id).ToArray();
+        if (del.Length > 0)
+        {
+            // the app's context retries on transient errors, which only allows a transaction run through its execution strategy (as one retriable unit)
+            await _db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                await using var tx = await _db.Database.BeginTransactionAsync(ct);
+                await _db.ZupRunLogs.Where(x => del.Contains(x.RunId)).ExecuteDeleteAsync(ct);
+                await _db.ZupIssues.Where(x => del.Contains(x.RunId)).ExecuteDeleteAsync(ct);
+                await _db.ZupRunSteps.Where(x => del.Contains(x.RunId)).ExecuteDeleteAsync(ct);
+                // finished runs never reopen; HoldsLock is checked again here only as a safety net
+                await _db.ZupRuns.Where(r => del.Contains(r.Id) && !r.HoldsLock).ExecuteDeleteAsync(ct);
+                await tx.CommitAsync(ct);
+            });
+            await _audit.WriteAsync(user, null, string.Join(", ", finished.Select(r => r.DatabaseName).Distinct().Take(5)), "ZnodeUpgradeHistoryCleared", null, true, 0,
+                $"Deleted {del.Length} finished upgrade run(s) with their steps, logs and failure records: #{string.Join(", #", del.OrderBy(x => x).Take(50))}");
+        }
+        return (del.Length, ids.Length - del.Length);
+    }
+
+    /// <summary>Whether this stopped run can be resumed as the same run (no database access: the version is checked when Resume is pressed).</summary>
+    public async Task<ResumeCheck> ResumeInfoAsync(ZupRun run, CancellationToken ct)
+    {
+        var steps = await _db.ZupRunSteps.AsNoTracking().Where(s => s.RunId == run.Id).Select(s => new ResumeStep(s.Seq, s.Status, s.FailureKind)).ToListAsync(ct);
+        var newer = await _db.ZupRuns.AnyAsync(r => r.TargetKey == run.TargetKey && r.Id > run.Id, ct);
+        var open = await _db.ZupRuns.AnyAsync(r => r.TargetKey == run.TargetKey && r.HoldsLock && r.Id != run.Id, ct);
+        return ZupResume.Check(run.Status, steps, newer, open);
+    }
+
+    /// <summary>
+    /// Resume: the stopped run continues as the same run, from the step it stopped at (counter, attempts, execution time and history carry on).
+    /// The step that was cancelled by Stop starts again where its rolled-back work began (a protected script runs again as a whole); steps that
+    /// completed are never run again. A run stopped while it waited for a decision on a real failure goes back to waiting for that decision.
+    /// Refused when a newer run was started on the database, another run holds it, it is no longer the same database, or its version changed.
+    /// </summary>
+    public async Task<string> ResumeAsync(long runId, string? user, CancellationToken ct)
+    {
+        await SweepAsync(ct);
+        var run = await _db.ZupRuns.FirstOrDefaultAsync(r => r.Id == runId, ct) ?? throw new ZupException("Run not found.");
+        var check = await ResumeInfoAsync(run, ct);
+        if (!check.Can) throw new ZupException(check.Why!);
+        string? now;
+        await using (var c = await OpenAsync(run.ConnRef, run.DatabaseName, ct))
+        {
+            var fp = await ZupExecutor.FingerprintAsync(c, ct);
+            if (!fp.Equals(run.TargetFingerprint, StringComparison.OrdinalIgnoreCase))
+                throw new ZupException("The connection no longer reaches the database this run was created for (it was recreated, restored or renamed). Start a new run.");
+            now = (await ZupVersion.ReadAsync(c, ct)).VersionName;
+        }
+        if (ZupResume.VersionGuard(run.FinalVersion, run.FinalError, now) is string moved) throw new ZupException(moved);
+
+        var steps = await _db.ZupRunSteps.Where(s => s.RunId == runId).OrderBy(s => s.Seq).ToListAsync(ct);
+        var failed = steps.FirstOrDefault(s => s.Status == "Failed");
+        var issues = failed is null ? new List<ZupIssue>() : await _db.ZupIssues.Where(i => i.StepId == failed.Id && i.Kind == "Failed" && i.Resolution == "Stopped").ToListAsync(ct);
+        var note = $"{user} resumed run #{runId} at Step {check.NextSeq} of {steps.Count} ({check.Left} step(s) left). Database version {ZupVersion.Show(now)}.";
+        if (failed is not null && !check.NeedsDecision)
+        {
+            var rev = await _db.ZupRevisions.AsNoTracking().FirstAsync(r => r.Id == failed.RevisionId, ct);
+            var a = BatchSplitter.Split(rev.Content);
+            var plan = ZupRecovery.Propose(StateOf(failed), a, a, false);
+            var start = plan.DefaultStart ?? failed.FailedBatch ?? failed.StartBatch;
+            note += failed.Atomic && failed.TranOpenAtFailure
+                ? $" Step {failed.Seq} was rolled back when it was stopped, so it runs again from batch {start}."
+                : $" Step {failed.Seq} ran without the protecting transaction: batches before {start} stay applied and it continues from batch {start} (the batch that was cancelled).";
+            failed.StartBatch = start; failed.Status = "Pending";
+            foreach (var i in issues) { i.Resolution = "Resumed"; i.ResolvedBy = user; i.ResolvedUtc = DateTime.UtcNow; }
+        }
+        run.HoldsLock = true; run.FinishedUtc = null; run.CancelRequested = false; run.CancelRequestedBy = null; run.Error = null;
+        _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = check.NextSeq, Level = "warn", Text = note });
+        try
+        {
+            if (check.NeedsDecision)
+            {
+                // the failure is the same as before the stop: the user decides again (Retry After Fix / Ignore), nothing runs now
+                foreach (var i in issues) { i.Resolution = "Open"; i.ResolvedBy = null; i.ResolvedUtc = null; }
+                run.Status = "Paused";
+                run.Notification = ZupNotify.Paused(run.DatabaseName, failed!.Seq, steps.Count, failed.FileName, failed.FailedBatch, failed.Error, now, null);
+                await _db.SaveChangesAsync(ct);
+            }
+            else await EnqueueAsync(run, ct);
+        }
+        catch (DbUpdateException)
+        {
+            throw new ZupException("Another run took this database at the same moment. Only one run per database is allowed.");
+        }
+        await _audit.WriteAsync(user, null, run.DatabaseName, "ZnodeUpgradeResumed", null, true, 0, $"Run #{runId}: " + note);
+        return check.NeedsDecision ? $"Run #{runId} is open again at Step {check.NextSeq}: decide how to continue (Retry After Fix or Ignore)." : $"Run #{runId} continues at Step {check.NextSeq} of {steps.Count}.";
+    }
+
+    /// <summary>
+    /// The Hangfire state of a job id (null = the job no longer exists). Replaceable in tests; a storage that cannot be read returns "unknown",
+    /// which never triggers a re-enqueue.
+    /// </summary>
+    public Func<string, string?> JobStateOf { get; set; }
+
+    /// <summary>Stop: a queued or paused run stops now (remaining steps stay pending, the database is released); a running one: its current batch is cancelled at once.</summary>
     public async Task<string> StopAsync(long runId, string? user, CancellationToken ct)
     {
         var run = await _db.ZupRuns.FirstOrDefaultAsync(r => r.Id == runId, ct) ?? throw new ZupException("Run not found.");
         if (run.Status == "Running")
         {
             run.CancelRequested = true; run.CancelRequestedBy = user;
-            _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Level = "warn", Text = $"{user} asked to stop: the run stops after the current script." });
+            _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Level = "warn", Text = $"{user} pressed Stop: the running batch is being cancelled." });
             await _db.SaveChangesAsync(ct);
-            return "The run stops after the current script finishes.";
+            return "Stopping now: the running batch is cancelled within a few seconds. A script protected by a transaction is rolled back; the run report shows exactly where it stopped.";
         }
         if (run.Status is not ("Queued" or "Paused")) throw new ZupException($"Run #{runId} is already {run.Status}.");
         if (run.Status == "Queued" && run.HangfireJobId is not null) _jobs.Delete(run.HangfireJobId);
@@ -637,14 +825,25 @@ public sealed class ZupService
         var limit = DateTime.UtcNow.AddMinutes(-Math.Max(1, _opt.Value.StaleMinutes));
         var stale = await _db.ZupRuns.Where(r => r.Status == "Running" && (r.HeartbeatUtc ?? r.StartedUtc ?? r.CreatedUtc) < limit).ToListAsync(ct);
         foreach (var r in stale) await MarkInterruptedAsync(r, "The worker stopped reporting", ct);
+        // a queued run waits for its Hangfire job; when that job can never run (deleted on the dashboard, failed before it claimed the run,
+        // finished without claiming it, or lost with the storage) the run would wait forever. The job only claims a Queued run, so a new job is safe.
+        // (no job id yet = EnqueueAsync is between saving the run and handing it to Hangfire: never touched, or the run would get two jobs)
+        foreach (var r in await _db.ZupRuns.Where(r => r.Status == "Queued" && r.HangfireJobId != null).ToListAsync(ct))
+        {
+            var state = JobStateOf(r.HangfireJobId!);
+            if (state is "Enqueued" or "Processing" or "Scheduled" or "Awaiting" or "unknown") continue;
+            _db.ZupRunLogs.Add(new ZupRunLog { RunId = r.Id, Level = "warn", Text = $"The background job of this queued run {(state is null ? "no longer exists" : "is " + state)}: it was queued again." });
+            await EnqueueAsync(r, ct);
+        }
     }
 
     internal async Task MarkInterruptedAsync(ZupRun r, string why, CancellationToken ct)
     {
         foreach (var s in await _db.ZupRunSteps.Where(s => s.RunId == r.Id && s.Status == "Running").ToListAsync(ct))
         {
-            s.Status = "Failed"; s.FailureKind = "interrupted"; s.FailedBatch = s.FailedBatch ?? (s.StartBatch + s.BatchesDone); s.TranOpenAtFailure = true; s.TranStartBatch ??= s.FailedBatch;
-            s.Error = $"{why} during this script: the outcome of batch {s.FailedBatch} is unknown."; s.FinishedUtc = DateTime.UtcNow;
+            s.Status = "Failed"; s.FailureKind = "interrupted"; s.FailedBatch = s.FailedBatch ?? (s.StartBatch + s.BatchesDone); s.TranOpenAtFailure = true; s.TranStartBatch ??= s.Atomic ? s.StartBatch : s.FailedBatch;
+            s.Error = s.Atomic ? $"{why} during this script (batch {s.FailedBatch}). It ran as one transaction that was never committed, so SQL Server rolled it back when the session ended."
+                               : $"{why} during this script: the outcome of batch {s.FailedBatch} is unknown."; s.FinishedUtc = DateTime.UtcNow;
             _db.ZupIssues.Add(Issue(r, s, "Failed", s.FailedBatch, null, s.Error, null, r.CreatedBy, "Open"));
         }
         r.Error = $"{why} during {r.ActiveFile ?? "the run"}.";
@@ -659,7 +858,7 @@ public sealed class ZupService
 
     public static string StatusOf(ZupIssue i) => i.Kind switch
     {
-        "Failed" => i.Resolution switch { "Retried" => "Failed, then retried", "Ignored" => "Failed, then skipped by user", "Stopped" => "Failed (run stopped)", _ => "Failed (waiting for a decision)" },
+        "Failed" => i.Resolution switch { "Retried" => "Failed, then retried", "Ignored" => "Failed, then skipped by user", "Stopped" => "Failed (run stopped)", "Resumed" => "Stopped by user, then resumed", _ => "Failed (waiting for a decision)" },
         "IgnoredBatch" => "Skipped by user (batch)", "IgnoredScript" => "Skipped by user (rest of script)", "Excluded" => "Excluded for this run", "SkippedScript" => "Skipped by user (script)", _ => i.Kind
     };
 
@@ -673,6 +872,14 @@ public sealed class ZupService
             await _db.ZupIssues.AsNoTracking().Where(i => i.RunId == runId).OrderBy(i => i.Id).ToListAsync(ct));
     }
 
+    /// <summary>"7 min 05 s (total elapsed 1 h 02 min, of which 55 min waiting for a decision)" for reports and e-mails.</summary>
+    public static string TimingText(ZupRun run)
+    {
+        var t = ZupTiming.Of(run.ExecMs, run.Status == "Running", run.StartedUtc, run.FirstStartedUtc, run.FinishedUtc, DateTime.UtcNow);
+        if (t.ExecMs == 0 && t.ElapsedMs is null) return "not started";
+        return ZupNotify.Exact(t.ExecMs) + (t.ElapsedMs is long e && t.WaitingMs >= 1000 ? $" (total elapsed {ZupNotify.Exact(e)}, of which {ZupNotify.Exact(t.WaitingMs)} waiting for a decision)" : "");
+    }
+
     public static string ReportHtml(ZupRun run, List<ZupRunStep> steps, List<ZupIssue> issues)
     {
         string E(object? o) => WebUtility.HtmlEncode(Convert.ToString(o) ?? "");
@@ -682,9 +889,11 @@ public sealed class ZupService
         sb.Append("<table><tr><th>Instance</th><td>").Append(E(run.InstanceName)).Append("</td></tr><tr><th>Database</th><td>").Append(E(run.DatabaseName))
           .Append("</td></tr><tr><th>Previous version</th><td>").Append(E(run.StartVersion)).Append(" — ").Append(E(run.StartDescription))
           .Append("</td></tr><tr><th>Current version</th><td>").Append(E(ZupNotify.Version(run.FinalVersion, run.FinalError))).Append(run.FinalDescription is null ? "" : " — " + E(run.FinalDescription))
-          .Append("</td></tr><tr><th>Status</th><td>").Append(E(run.Status)).Append("</td></tr><tr><th>Started by</th><td>").Append(E(run.CreatedBy)).Append(", ").Append(E(run.CreatedUtc.ToString("u"))).Append("</td></tr></table>");
-        sb.Append("<h3>Steps</h3><table><tr><th>Order</th><th>Script</th><th>Revision</th><th>Status</th><th>Note / error</th></tr>");
-        foreach (var s in steps) sb.Append("<tr><td>").Append(s.Seq).Append("</td><td>").Append(E(s.FileName)).Append("</td><td>").Append(s.RevisionNo).Append("</td><td>").Append(E(s.Status == "Skipped" ? "Skipped by User" : s.Status)).Append("</td><td>").Append(E(s.Error ?? s.Note)).Append("</td></tr>");
+          .Append("</td></tr><tr><th>Status</th><td>").Append(E(run.Status)).Append("</td></tr><tr><th>Started by</th><td>").Append(E(run.CreatedBy)).Append(", ").Append(E(run.CreatedUtc.ToString("u")))
+          .Append("</td></tr><tr><th>Execution time</th><td>").Append(E(TimingText(run))).Append("</td></tr></table>");
+        sb.Append("<h3>Steps</h3><table><tr><th>Order</th><th>Script</th><th>Revision</th><th>Status</th><th>Time</th><th>Note / error</th></tr>");
+        foreach (var s in steps) sb.Append("<tr><td>").Append(s.Seq).Append("</td><td>").Append(E(s.FileName)).Append("</td><td>").Append(s.RevisionNo).Append("</td><td>").Append(E(s.Status == "Skipped" ? "Skipped by User" : s.Status))
+          .Append("</td><td>").Append(s.TotalMs > 0 ? E(ZupNotify.Exact(s.TotalMs) + (s.Attempts > 1 ? $" ({s.Attempts} attempts)" : "")) : "").Append("</td><td>").Append(E(s.Error ?? s.Note)).Append("</td></tr>");
         sb.Append("</table><h3>Changes not applied</h3><table><tr><th>Script</th><th>Revision</th><th>Batch</th><th>Statement / batch</th><th>Error</th><th>User's reason</th><th>Execution status</th><th>By / when</th></tr>");
         foreach (var i in issues.Where(NotApplied))
             sb.Append("<tr><td>").Append(E(i.FileName)).Append("</td><td>").Append(i.RevisionNo).Append("</td><td>").Append(i.Batch).Append(i.Line is null ? "" : $" (line {i.Line})").Append("</td><td><pre>").Append(E(ZupText.Clip(i.SqlText, 4000)))
@@ -767,8 +976,9 @@ public sealed class ZupJob
     [JobDisplayName("Znode upgrade run {0}")]
     public async Task RunAsync(long runId, PerformContext? context, CancellationToken ct)
     {
+        var now = DateTime.UtcNow;
         var claimed = await _db.ZupRuns.Where(r => r.Id == runId && r.Status == "Queued")
-            .ExecuteUpdateAsync(u => u.SetProperty(r => r.Status, "Running").SetProperty(r => r.StartedUtc, DateTime.UtcNow).SetProperty(r => r.HeartbeatUtc, DateTime.UtcNow), CancellationToken.None);
+            .ExecuteUpdateAsync(u => u.SetProperty(r => r.Status, "Running").SetProperty(r => r.StartedUtc, now).SetProperty(r => r.FirstStartedUtc, r => r.FirstStartedUtc ?? now).SetProperty(r => r.HeartbeatUtc, now), CancellationToken.None);
         var run = await _db.ZupRuns.FirstOrDefaultAsync(r => r.Id == runId, CancellationToken.None);
         if (run is null) return;
         if (claimed == 0)
@@ -778,15 +988,21 @@ public sealed class ZupJob
             return;
         }
         await _db.Entry(run).ReloadAsync(CancellationToken.None);
-        using var op = _tracker.Begin("zup:" + runId, "znode-upgrade", $"Znode upgrade: {run.DatabaseName}", run.CreatedBy, "upgrade", link: "/ZnodeUpgrade?run=" + runId);
+        // the same id as the run-table entry in OperationsApi ("znode:"), so the progress card shows one upgrade once, with live detail
+        using var op = _tracker.Begin("znode:" + runId, "znode-upgrade", $"Znode upgrade: {run.DatabaseName}", run.CreatedBy, "upgrade", link: "/ZnodeUpgrade?run=" + runId);
         using var beat = new CancellationTokenSource();
+        using var stop = new CancellationTokenSource();
         var heartbeat = HeartbeatAsync(runId, beat.Token);
+        var watcher = WatchStopAsync(runId, stop, beat.Token);
         var exec = new ZupExecutor(_db, t => _svc.OpenAsync(run.ConnRef, run.DatabaseName, t))
         {
             BatchTimeoutSeconds = _svc.Options.BatchTimeoutSeconds,
-            Progress = (i, n, file) => op.Report(step: i, total: n, message: ZupNotify.Progress(i, n, file))
+            Progress = (i, n, file) => op.Report(percent: ZupNotify.Percent(i, n, 0, 0), step: i, total: n, message: ZupNotify.Progress(i, n, file)),
+            BatchProgress = (i, n, file, done, of) => op.Report(percent: ZupNotify.Percent(i, n, done, of), step: i, total: n, message: ZupNotify.Progress(i, n, file) + (of > 0 ? $" · batch {done} of {of}" : "")),
+            StopToken = stop.Token,
         };
         string outcome;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         try { outcome = await exec.RunAsync(runId, ct); }
         catch (Exception ex)
         {
@@ -803,13 +1019,19 @@ public sealed class ZupJob
             await _db.SaveChangesAsync(CancellationToken.None);
             if (ex is not ZupException) _log.LogError(ex, "Znode upgrade run {Id} stopped unexpectedly.", runId);
         }
-        finally { beat.Cancel(); try { await heartbeat; } catch (OperationCanceledException) { } }
+        finally
+        {
+            beat.Cancel(); try { await heartbeat; } catch (OperationCanceledException) { } try { await watcher; } catch (OperationCanceledException) { }
+            // execution time adds up over every start of the run (retry, resume); the time it waited for a person is not counted
+            var ran = clock.ElapsedMilliseconds;
+            await _db.ZupRuns.Where(r => r.Id == runId).ExecuteUpdateAsync(u => u.SetProperty(r => r.ExecMs, r => r.ExecMs + ran), CancellationToken.None);
+        }
 
         _db.ChangeTracker.Clear();
         var final = await _db.ZupRuns.FirstAsync(r => r.Id == runId, CancellationToken.None);
         await _svc.FinalizeAsync(final, outcome, CancellationToken.None);
         if (outcome != "Completed") op.Fail(final.Notification);
-        await _audit.WriteAsync(final.CreatedBy, null, final.DatabaseName, "ZnodeUpgrade" + final.Status, null, final.Status.StartsWith("Completed"), 0, $"Run #{runId}: {final.Notification}");
+        await _audit.WriteAsync(final.CreatedBy, null, final.DatabaseName, final.Status == "CompletedWithExclusions" ? "ZnodeUpgradeDoneWithExclusions" : "ZnodeUpgrade" + final.Status, null, final.Status.StartsWith("Completed"), 0, $"Run #{runId}: {final.Notification}");
         await NotifyAsync(final);
     }
 
@@ -819,12 +1041,32 @@ public sealed class ZupJob
         {
             var to = await _db.AppUsers.AsNoTracking().Where(u => u.UserName == run.CreatedBy && u.Email != null).Select(u => u.Email!).FirstOrDefaultAsync();
             if (string.IsNullOrWhiteSpace(to)) return;
-            var html = $"<p>{WebUtility.HtmlEncode(run.Notification)}</p><p>Instance: {WebUtility.HtmlEncode(run.InstanceName)}<br/>Database: {WebUtility.HtmlEncode(run.DatabaseName)}<br/>Run #{run.Id}</p>";
+            var html = $"<p>{WebUtility.HtmlEncode(run.Notification)}</p><p>Instance: {WebUtility.HtmlEncode(run.InstanceName)}<br/>Database: {WebUtility.HtmlEncode(run.DatabaseName)}<br/>Execution time: {WebUtility.HtmlEncode(ZupService.TimingText(run))}<br/>Run #{run.Id}</p>";
             await _email.SendAsync(new[] { to }, Array.Empty<string>(), $"Znode upgrade {run.Status}: {run.DatabaseName}", html, Array.Empty<EmailAttachment>(), CancellationToken.None);
             _db.ZupRunLogs.Add(new ZupRunLog { RunId = run.Id, Text = "Notification e-mailed to the person who started the run." });
         }
         catch (Exception ex) { _db.ZupRunLogs.Add(new ZupRunLog { RunId = run.Id, Level = "warn", Text = "The e-mail notification was not sent: " + ZupText.Sanitize(ex.Message, 300) }); }
         try { await _db.SaveChangesAsync(CancellationToken.None); } catch (Exception ex) { _log.LogWarning(ex, "Could not log the upgrade notification."); }
+    }
+
+    /// <summary>
+    /// Watches the run's stop flag (set by the Stop button, possibly from another process) every two seconds and cancels the executor's
+    /// stop token, which cancels the running batch on the server. Reading the database keeps it correct whichever instance runs the job.
+    /// </summary>
+    private async Task WatchStopAsync(long runId, CancellationTokenSource stop, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            try
+            {
+                using var scope = _scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                if (await db.ZupRuns.AsNoTracking().Where(r => r.Id == runId).Select(r => r.CancelRequested).FirstOrDefaultAsync(ct)) { stop.Cancel(); return; }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { _log.LogWarning(ex, "Stop check of upgrade run {Id} failed.", runId); }
+        }
     }
 
     private async Task HeartbeatAsync(long runId, CancellationToken ct)

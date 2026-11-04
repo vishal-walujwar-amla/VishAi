@@ -6,28 +6,55 @@
     var canRun = ZupRights.Has(User, ZupRights.Run);
 }
 
-<div id="zu-root" data-no-filter data-mode="upgrade" data-can-manage="@(canManage ? "1" : "0")" data-can-run="@(canRun ? "1" : "0")">
+<div id="zu-root" data-no-filter data-va-own-progress="znode" data-mode="upgrade" data-can-manage="@(canManage ? "1" : "0")" data-can-run="@(canRun ? "1" : "0")">
     <partial name="_ZupTabs" />
     <div class="mb-3">
         <h3 class="mb-0">⏫ ZnodeUpgrade from 9x to 10x</h3>
-        <div class="text-muted small">Select instance → select database → check version → review scripts → start upgrade → view result. Scripts run one at a time, in the order you set, and the upgrade stops at the first error so you can decide.</div>
+        <div class="text-muted small">Scripts run one at a time, in the order you set. Each script is all-or-nothing: if one fails it is rolled back and the upgrade waits for you. The upgrade keeps running on the server while you use other menus.</div>
     </div>
+    <ol id="zu-steps" class="zu-steps" aria-label="Where you are">
+        <li data-s="1"><span>Choose database</span></li><li data-s="2"><span>Review &amp; start</span></li><li data-s="3"><span>Running</span></li><li data-s="4"><span>Result</span></li>
+    </ol>
 
+    <div id="zu-open" aria-live="polite"></div>
     <div id="zu-bar" class="zu-bar card px-3 py-2 mb-3" role="status" aria-live="polite"><span class="text-muted small">No database selected.</span></div>
 
     <section class="card p-3 mb-3" aria-labelledby="zu-h1">
         <h5 id="zu-h1" class="mb-2"><span class="zu-num">1</span> Database</h5>
+        <div class="row g-2 align-items-end mb-2">
+            <div class="col-12 col-md-5"><label class="form-label small mb-0" for="zu-proj2">Project <span class="text-muted">(reuse saved steps)</span></label><select id="zu-proj2" class="form-select form-select-sm"><option value="">No project (one-off upgrade)</option></select></div>
+            <div class="col-12 col-md-7 small" id="zu-proj-stage"></div>
+        </div>
         <div class="row g-2 align-items-end">
             <div class="col-12 col-md-5"><label class="form-label small mb-0" for="zu-inst">Instance</label><select id="zu-inst" class="form-select form-select-sm"><option value="">Loading…</option></select></div>
             <div class="col-12 col-md-4"><label class="form-label small mb-0" for="zu-db">Database</label><select id="zu-db" class="form-select form-select-sm" disabled><option value="">Choose an instance first</option></select></div>
             <div class="col-12 col-md-3"><button id="zu-check" type="button" class="btn btn-sm btn-primary w-100" disabled>Check Version</button></div>
         </div>
         <div id="zu-version" class="mt-2"></div>
-        <details class="mt-2 d-none" id="zu-br-box">
-            <summary class="fw-semibold small">Backup &amp; restore (optional)</summary>
-            <div id="zu-br" class="mt-2"></div>
-        </details>
     </section>
+
+    <details class="card p-3 mb-3 zu-opt" id="zu-proj-box">
+        <summary><b>📁 Client project</b> <span class="zu-tag">optional</span> <span id="zu-proj-sum" class="text-muted small">Stages (Dev, UAT, Production), the reviewed plan and post-migration scripts of one client, reused on every stage.</span></summary>
+        <div class="row g-2 align-items-end mt-2">
+            <div class="col-12 col-md-5"><label class="form-label small mb-0" for="zu-proj">Client project</label><select id="zu-proj" class="form-select form-select-sm"><option value="">No project (one-off upgrade)</option></select></div>
+            @if (canRun)
+            {
+                <div class="col-12 col-md-5"><label class="form-label small mb-0" for="zu-proj-new">Create a project</label>
+                    <div class="input-group input-group-sm"><input id="zu-proj-new" class="form-control" maxlength="100" placeholder="Client name, e.g. UNEC" /><button id="zu-proj-create" type="button" class="btn btn-outline-primary">Create project</button></div></div>
+            }
+        </div>
+        <div id="zu-proj-detail" class="mt-2"></div>
+    </details>
+
+    <details class="card p-3 mb-3 zu-opt" id="zu-br-box">
+        <summary><b>🛟 Backup &amp; restore</b> <span class="zu-tag">optional</span> <span class="text-muted small">Back the database up before upgrading, or restore a copy from a file or URL.</span></summary>
+        <div id="zu-br" class="mt-2"><div class="text-muted small">Choose an instance and a database and press <b>Check Version</b>. Then you can back the database up before upgrading, or restore it from a backup file or URL.</div></div>
+    </details>
+
+    <details class="card p-3 mb-3 zu-opt" id="zu-az-box">
+        <summary><b>☁️ Azure SQL readiness</b> <span class="zu-tag">optional</span> <span class="text-muted small">Objects Azure SQL Database does not support, and a cleanup script for them.</span></summary>
+        <div id="zu-az" class="mt-2"><div class="text-muted small">Check a database first. Then list the objects Azure SQL Database does not support, and turn the ones to remove into a cleanup script for the project.</div></div>
+    </details>
 
     <section class="card p-3 mb-3" aria-labelledby="zu-h2">
         <h5 id="zu-h2" class="mb-2"><span class="zu-num">2</span> Upgrade</h5>
@@ -74,7 +101,7 @@
     <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
         <div class="modal-header"><h5 class="modal-title" id="zu-file-h">Script</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
         <div class="modal-body" id="zu-file-body"></div>
-        <div class="modal-footer"><span id="zu-file-msg" class="small me-auto"></span><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>@if (canManage) {<button type="button" class="btn btn-sm btn-primary" id="zu-file-save">Save revision</button>}</div>
+        <div class="modal-footer"><span id="zu-file-msg" class="small me-auto"></span><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button><button type="button" class="btn btn-sm btn-primary d-none" id="zu-file-save">Save revision</button></div>
     </div></div>
 </div>
 

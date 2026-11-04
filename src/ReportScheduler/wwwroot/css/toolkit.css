@@ -25,3 +25,22 @@
 .tkf-item a { color: #0f766e; font-size: .85rem; }
 .tkf-pw code { user-select: all; }
 @media (max-width: 575px) { .tkf-fab { left: 12px; bottom: 74px; width: 40px; height: 40px; } .tkf-panel { left: 12px; bottom: 122px; } }
+/* server rows: checkbox | name over host | chips. The name gets the room; chips stay small and never overlap it. */
+.tk-srv-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .45rem; align-items: start; padding: .3rem .35rem .3rem .9rem; border-radius: 6px; }
+.tk-srv-row:hover { background: rgba(79, 70, 229, .06); }
+.tk-srv-row.is-on { background: rgba(79, 70, 229, .09); }
+.tk-srv-row > .form-check-input { margin-top: .2rem; }
+.tk-srv-name { display: flex; flex-direction: column; min-width: 0; cursor: pointer; line-height: 1.25; }
+.tk-srv-title { font-size: .88rem; font-weight: 500; overflow-wrap: anywhere; }
+.tk-srv-host { font-size: .74rem; color: var(--bs-secondary-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-srv-side { display: flex; flex-direction: column; align-items: flex-end; gap: .2rem; }
+.tk-chip { display: inline-flex; align-items: center; gap: .2rem; font-size: .7rem; line-height: 1; padding: .22rem .45rem; border-radius: 999px; border: 1px solid var(--bs-border-color); background: var(--bs-body-bg); color: var(--bs-body-color); white-space: nowrap; }
+button.tk-chip { cursor: pointer; color: var(--bs-primary); }
+button.tk-chip:hover, button.tk-chip[aria-expanded="true"] { background: rgba(79, 70, 229, .1); border-color: rgba(79, 70, 229, .4); }
+.tk-chip b { background: var(--bs-primary); color: #fff; border-radius: 999px; padding: .05rem .35rem; font-weight: 600; }
+.tk-chip-warn { background: #fff3cd; border-color: #ffe08a; color: #6b4f00; }
+[data-bs-theme="dark"] .tk-chip-warn { background: rgba(255, 193, 7, .15); border-color: rgba(255, 193, 7, .35); color: #ffda6a; }
+/* database checkboxes under a server: full width, indented under the name */
+.tk-dbs { margin: .1rem .35rem .5rem 2.1rem; padding: .35rem .5rem; border-left: 2px solid rgba(79, 70, 229, .35); background: var(--bs-tertiary-bg); border-radius: 0 6px 6px 0; max-height: 260px; overflow: auto; font-size: .82rem; }
+.tk-db { display: flex; align-items: center; gap: .4rem; padding: .12rem .2rem; cursor: pointer; border-radius: 4px; overflow-wrap: anywhere; }
+.tk-db:hover { background: rgba(79, 70, 229, .08); }

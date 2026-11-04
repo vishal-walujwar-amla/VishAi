@@ -18,14 +18,19 @@ public static class OperationsApi
 
         api.MapGet("/active", async (HttpContext http, OperationTracker tracker, AppDbContext db, CancellationToken ct) =>
         {
-            var user = http.User.Identity?.Name; var admin = http.User.IsInRole("Admin");
-            var list = tracker.Active(user, admin);
-            var jobs = await JobsAsync(db, tracker, user, admin, ct);
-            list.RemoveAll(o => jobs.Any(j => j.Id == o.Id));      // the run table is the truth for a job that is also tracked in memory
-            list.AddRange(jobs);
             http.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(list);
+            return Results.Ok(await ActiveAsync(db, tracker, http.User.Identity?.Name, http.User.IsInRole("Admin"), ct));
         });
+    }
+
+    /// <summary>One entry per operation: a job that is both tracked in memory and stored in its run table appears once (the run table wins, the tracker adds live detail).</summary>
+    internal static async Task<List<OpDto>> ActiveAsync(AppDbContext db, OperationTracker tracker, string? user, bool admin, CancellationToken ct)
+    {
+        var list = tracker.Active(user, admin);
+        var jobs = await JobsAsync(db, tracker, user, admin, ct);
+        list.RemoveAll(o => jobs.Any(j => j.Id == o.Id));
+        list.AddRange(jobs);
+        return list;
     }
 
     private static bool Mine(string? owner, string? user, bool admin) => admin || string.Equals(owner, user, StringComparison.OrdinalIgnoreCase);
@@ -81,6 +86,42 @@ public static class OperationsApi
         {
             if (!admin && !string.Equals(r.TriggeredBy, user, StringComparison.OrdinalIgnoreCase)) continue;
             list.Add(Job(tracker, "backup:" + r.Id, "backup", $"Backup of {r.DatabaseName ?? r.Job?.DatabaseName ?? "database"}", r.StartedUtc, r.EstimatedMs, "Running", "/Backups", r.Phase));
+        }
+
+        // Znode upgrades can run for hours, so no age cutoff: HoldsLock is the truth (the run's own sweep releases dead ones). A paused run waits for a person.
+        // A run that ended in the last two minutes is reported once more with its real outcome, so an open card closes as "stopped", not as "finished".
+        var recent = DateTime.UtcNow.AddMinutes(-2);
+        foreach (var r in await db.ZupRuns.AsNoTracking().Where(x => (x.HoldsLock && (x.Status == "Queued" || x.Status == "Running" || x.Status == "Paused")) || (!x.HoldsLock && x.FinishedUtc > recent)).ToListAsync(ct))
+        {
+            if (!Mine(r.CreatedBy, user, admin)) continue;
+            var link = $"/ZnodeUpgrade?run={r.Id}&ref={Uri.EscapeDataString(r.ConnRef)}&db={Uri.EscapeDataString(r.DatabaseName)}";
+            var label = $"Znode upgrade of {r.DatabaseName}";
+            // the card's clock is execution time over every attempt: a retried run does not start again from 0:00, and waiting for a person does not count
+            var started = r.Status == "Running" && r.StartedUtc is DateTime st ? st.AddMilliseconds(-r.ExecMs) : (r.StartedUtc ?? r.CreatedUtc);
+            OpDto op;
+            if (!r.HoldsLock)
+            {
+                var stopped = !r.Status.StartsWith("Completed");
+                op = new OpDto { Id = "znode:" + r.Id, Kind = "znode", Label = label, Link = link, State = stopped ? "stopped" : "done",
+                    ElapsedMs = r.ExecMs, Error = stopped ? r.Notification : null };
+            }
+            else if (r.Status == "Paused")
+            {
+                // nothing runs while a person decides: no spinner, no ticking clock, no "time left"
+                var at = r.TotalSteps > 0 ? $" at step {Math.Min(r.CompletedSteps + 1, r.TotalSteps)} of {r.TotalSteps}" : "";
+                op = new OpDto { Id = "znode:" + r.Id, Kind = "znode", Label = label, Link = link, State = "attention",
+                    ElapsedMs = r.ExecMs,
+                    Message = $"Stopped on an error{at}. Nothing is running: open the run and choose Retry, Skip or Stop." };
+            }
+            else
+            {
+                var msg = r.Status == "Running" && r.CancelRequested ? "Stopping: cancelling the running batch…"
+                        : r.Status == "Running" && r.ActiveSeq is int a ? ZnodeUpgrade.ZupNotify.Progress(a, r.TotalSteps, r.ActiveFile ?? "") : null;
+                op = Job(tracker, "znode:" + r.Id, "znode", label, started, null, r.Status == "Queued" ? "Queued" : "Running", link, msg);
+                if (r.CancelRequested) { op.Message = msg; op.RemainingMs = null; op.Overrun = false; }
+            }
+            if (r.TotalSteps > 0) { op.Percent ??= (int)Math.Round(100.0 * r.CompletedSteps / r.TotalSteps); op.Step ??= r.CompletedSteps; op.Total ??= r.TotalSteps; }
+            list.Add(op);
         }
         return list;
     }
