@@ -1,0 +1,51 @@
+@page
+@using ReportScheduler.Services.ScriptJobs
+@{ ViewData["Title"] = "Scheduled script jobs"; }
+
+<div id="sj-root" data-no-filter data-can-edit="@(SjRights.Has(User, SjRights.Edit) ? "1" : "0")" data-can-run="@(SjRights.Has(User, SjRights.Run) ? "1" : "0")" data-can-approve="@(SjRights.Has(User, SjRights.Approve) ? "1" : "0")" data-mode="overview">
+    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <div class="me-auto">
+            <div class="small"><a href="/UpgradeCenter">ZnodeUpgrade</a> ›</div>
+            <h3 class="mb-0">⏱️ Scheduled script jobs</h3>
+            <div class="text-muted small">Jobs of sequential T-SQL steps. Each step runs a stored procedure or script on one database of any added instance: on-premises SQL Server, Managed Instance or Azure SQL Database. A job runs on its schedule or on demand, only after an administrator approved its current steps.</div>
+        </div>
+        @if (SjRights.Has(User, SjRights.Edit))
+        {
+            <a class="btn btn-sm btn-primary" href="/ScriptJobs/Edit">➕ New job</a>
+        }
+    </div>
+
+    <div id="sj-kpis" class="sj-kpis mb-3" aria-live="polite"></div>
+    <section id="sj-active-card" class="card p-3 mb-3 d-none" aria-labelledby="sj-active-h">
+        <h5 id="sj-active-h" class="mb-2">▶️ Running now</h5>
+        <div id="sj-active"></div>
+    </section>
+    <section class="card p-3 mb-3" aria-labelledby="sj-tl-h">
+        <div class="d-flex flex-wrap align-items-baseline gap-2 mb-1">
+            <h5 id="sj-tl-h" class="mb-0 me-auto">🗓️ Schedule timeline</h5>
+            <span class="small text-muted">last 24 hours · next 24 hours, your local time</span>
+        </div>
+        <div id="sj-legend" class="va-legend small mb-1"></div>
+        <div id="sj-timeline" class="va-diagram"><div class="text-muted small">Loading…</div></div>
+    </section>
+    <section class="card p-3 mb-3" aria-labelledby="sj-jobs-h">
+        <h5 id="sj-jobs-h" class="mb-2">📋 Jobs</h5>
+        <div id="sj-jobs"><div class="text-muted small">Loading…</div></div>
+    </section>
+    <section class="card p-3 mb-3" aria-labelledby="sj-runs-h" id="history">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <h5 id="sj-runs-h" class="mb-0 me-auto">🗂️ Run history</h5>
+            <select id="sj-runs-filter" class="form-select form-select-sm w-auto" aria-label="Show runs of">
+                <option value="">All jobs</option>
+            </select>
+        </div>
+        <div id="sj-runs"><div class="text-muted small">Loading…</div></div>
+    </section>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="~/css/va-flow.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/script-jobs.css" asp-append-version="true" />
+    <script src="~/js/va-flow.js" asp-append-version="true"></script>
+    <script src="~/js/script-jobs.js" asp-append-version="true"></script>
+}

@@ -80,7 +80,7 @@
     var ac = alertCounts[s.id] || { warn: 0, crit: 0 };
     var open = ac.warn + ac.crit;
     return '<div class="srv-tile card p-3 state-' + esc(s.state) + '" data-tile-id="srv-' + s.id + '">' +
-      '<div class="d-flex justify-content-between align-items-start gap-2"><div style="min-width:0"><div class="fw-semibold text-truncate">' + M.dot(s.state) + ' <a class="stretched-link text-reset text-decoration-none" href="/Monitor/Instance?id=' + s.id + '" title="Open the detailed view">' + esc(s.name) + '</a></div>' +
+      '<div class="d-flex justify-content-between align-items-start gap-2"><div style="min-width:0"><div class="fw-semibold d-flex align-items-center gap-1" style="min-width:0">' + M.dot(s.state) + '<a class="stretched-link text-reset text-decoration-none text-truncate" href="/Monitor/Instance?id=' + s.id + '" title="Open the detailed view">' + esc(s.name) + '</a></div>' +
       '<div class="small text-muted text-truncate">' + esc(s.platform || 'connecting…') + (s.database && s.platform === 'Azure SQL Database' ? ' · ' + esc(s.database) : '') + '</div></div>' +
       (open ? '<span class="badge ' + (ac.crit ? 'bg-danger' : 'bg-warning text-dark') + '" title="Open alerts">🔔 ' + open + '</span>' : '') + '</div>' +
       '<div class="my-2">' + gauges(s, t, big ? 104 : 88) + '</div>' + kpis(s) + details(s) +

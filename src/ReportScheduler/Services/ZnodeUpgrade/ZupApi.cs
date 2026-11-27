@@ -12,6 +12,19 @@ namespace ReportScheduler.Services.ZnodeUpgrade;
 /// <summary>/api/znode-upgrade: rights per request from <see cref="ZupRights"/> (library writes administrators only, runs need znode.run). Credentials never leave the server.</summary>
 public static class ZupApi
 {
+    /// <summary>The instances a person may pick (registered servers, their Server Vault sheets, saved connections), as references only.</summary>
+    public static async Task<List<object>> InstancesAsync(ServerVault vault, MonitorTargets targets, MigrationConnectionStore saved, AppDbContext db, HttpContext http, CancellationToken ct)
+    {
+        var list = new List<object>();
+        if (await targets.GetAsync(MonitorTargets.SchedulerDbId, ct) is { } own) list.Add(new { @ref = "m:0", name = own.Name, group = "Registered servers", host = own.Server });
+        foreach (var t in await db.TargetDatabases.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.Name).ToListAsync(ct))
+            if (await targets.GetAsync(t.Id, ct) is { } tt) list.Add(new { @ref = "m:" + t.Id, name = tt.Name, group = "Registered servers", host = tt.Server });
+        var rights = await vault.RightsAsync(http.User.Identity?.Name, http.User.IsInRole("Admin"), ct);
+        foreach (var s in await vault.ListAsync(rights, ct)) list.Add(new { @ref = "v:" + s.Id, name = s.Name, group = "Server Vault · " + s.Sheet, host = s.Host });
+        foreach (var c in await saved.ListAsync(ct)) { var o = JsonSerializer.SerializeToElement(c, ZupText.Json); list.Add(new { @ref = o.GetProperty("ref").GetString(), name = o.GetProperty("name").GetString(), group = "Saved connections", host = o.GetProperty("summary").GetString() }); }
+        return list;
+    }
+
     public static void MapZnodeUpgradeApi(this WebApplication app)
     {
         // Upgrade scripts can be large: the browser sends one file per request, so only these requests get a higher body limit
@@ -42,16 +55,7 @@ public static class ZupApi
         });
 
         api.MapGet("/instances", async (ServerVault vault, MonitorTargets targets, MigrationConnectionStore saved, AppDbContext db, HttpContext http, CancellationToken ct) =>
-        {
-            var list = new List<object>();
-            if (await targets.GetAsync(MonitorTargets.SchedulerDbId, ct) is { } own) list.Add(new { @ref = "m:0", name = own.Name, group = "Registered servers", host = own.Server });
-            foreach (var t in await db.TargetDatabases.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.Name).ToListAsync(ct))
-                if (await targets.GetAsync(t.Id, ct) is { } tt) list.Add(new { @ref = "m:" + t.Id, name = tt.Name, group = "Registered servers", host = tt.Server });
-            var rights = await vault.RightsAsync(http.User.Identity?.Name, http.User.IsInRole("Admin"), ct);
-            foreach (var s in await vault.ListAsync(rights, ct)) list.Add(new { @ref = "v:" + s.Id, name = s.Name, group = "Server Vault · " + s.Sheet, host = s.Host });
-            foreach (var c in await saved.ListAsync(ct)) { var o = JsonSerializer.SerializeToElement(c, ZupText.Json); list.Add(new { @ref = o.GetProperty("ref").GetString(), name = o.GetProperty("name").GetString(), group = "Saved connections", host = o.GetProperty("summary").GetString() }); }
-            return Results.Ok(list);
-        });
+            Results.Ok(await InstancesAsync(vault, targets, saved, db, http, ct)));
 
         api.MapGet("/databases", async (string? @ref, ZupService svc, CancellationToken ct) => Results.Ok(await svc.DatabasesAsync(@ref, ct)));
 

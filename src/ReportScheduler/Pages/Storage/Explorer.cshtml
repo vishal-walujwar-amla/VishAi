@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Containers & files"; ViewData["AzsMode"] = "explorer"; ViewData["AzsIcon"] = "🗂️"; ViewData["AzsBlurb"] = "Storage account › container › folder › file. Folders are name prefixes (virtual) unless the account has a hierarchical namespace."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-explorer.js" asp-append-version="true"></script>
+}

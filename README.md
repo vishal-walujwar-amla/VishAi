@@ -190,7 +190,7 @@ Also included: performance, blocking, deadlock, query and index/statistics advic
 
 - **Administrators** create accounts under **Users & roles** and choose **Administrator** (everything) or **Viewer** (read-only: dashboards, health, alerts, scores, report history; no queries, console, audit log, job dashboard, edits or administration). Passwords are stored as salted hashes; five wrong passwords lock an account for ten minutes; disabling an account signs the person out within about half a minute. Everyone can change their own password under **My account**.
 - **Every account, `admin` included, is a database account** (`rpt.AppUsers`). There is no configuration or hard-coded sign-in. Create, verify and reset the administrator with `dotnet ReportScheduler.dll admin provision | verify | reset-password` or the scripts in `sql/admin/` (see `sql/admin/README.md`). The last active administrator cannot be disabled, demoted or deleted. Changing a password, role or status ends that person's other sessions within about 30 seconds.
-- **Navigation.** Signed out, every address leads to the sign-in page (API calls get `401`). Signed in, the left menu starts with **Dashboard** and shows only the modules your role may open; the header shows the page title, breadcrumbs and your account menu (profile, change password, sign out). The full map of menu labels, routes and required permissions is `docs/NAVIGATION-MAP.md`. List tables can be sorted by clicking a column header and are paged at 50 rows.
+- **Navigation.** Signed out, every address leads to the sign-in page (API calls get `401`). Signed in, the left menu starts with **Dashboard** and shows only the modules your role may open; the header shows the page title, breadcrumbs and your account menu (profile, change password, sign out). The **bell** opens the alerts in a side panel on the page you are on: read the details, Fix, Acknowledge or Clear there without leaving the page (Ctrl+click opens the full Alerts page). When a session ends, signing in again returns you to the page you were on. The full map of menu labels, routes and required permissions is `docs/NAVIGATION-MAP.md`. List tables can be sorted by clicking a column header and are paged at 50 rows.
 - Everything the console stores lives in one SQL Server database. See what it holds under **Application database**. Back it up like production data.
 
 ## Customizing the tiles
@@ -200,6 +200,25 @@ Press **Customize layout** above any group of tiles (home, dashboard, Command ce
 ## DB Migration (its own menu)
 
 **DB Migration** (top menu, administrators only) moves data between SQL Server, Azure SQL Database and Managed Instance, in both directions, without linked servers: the application opens two independent connections and carries the data. Three modes: **generate SQL scripts**, **direct transfer** and **hybrid** (generate, approve, then run exactly those scripts). The **wizard** walks through source, destination, tables, dependencies, column mapping, strategy, mode, SQL preview, dry run, execution and reconciliation. Batches are idempotent with durable checkpoints, transient and Azure throttling errors are retried, and the destination is only written after an explicit approval. **Compare databases** keeps the older tools: records matched by business key, structure and procedures, row counts and leftover tables, module diagrams. Full guide: `docs/migration/README.md`; deployment (workstation, on-prem server, Docker, VPN, firewall, Entra, private endpoint): `docs/migration/DEPLOYMENT.md`.
+
+**ZnodeUpgrade menu.** One menu holds the whole 9x to 10x journey:
+- **Upgrade Center** (`/UpgradeCenter`): a live hub with what is running, what needs attention, the journey as a diagram and recent activity across the three tools.
+- **ZnodeUpgrade from 9x to 10x**: each run now shows a flow diagram (one box per script with its From → To version, coloured by status) and a script timeline.
+- **Post Migration Scripts**, with the menus you add nested under it. Runs show the same flow diagram.
+- **Scheduled script jobs.**
+
+Each part can be granted to custom roles (view/run; script jobs also create and edit); approving script jobs and managing the shared upgrade scripts stay with administrators.
+
+**Scheduled script jobs** (ZnodeUpgrade › Scheduled script jobs, `/ScriptJobs`) run sequential T-SQL steps, each on one database of any added instance: SQL Server, Managed Instance or Azure SQL Database, mixed in one job. They run on a schedule (every N minutes up to monthly, or cron, in a chosen time zone) or on demand, but only after an administrator approved exactly the current steps by typing the job name. Each step is one transaction with optional retries and stop-or-continue on failure. Registered servers need **Allow changes**. The page shows the jobs, the runs going now, a 48-hour schedule timeline, flow diagrams and a step timeline per run. Guide: `docs/script-jobs/README.md`.
+
+**Azure Storage Command Center** (menu **Azure Storage**, `/Storage`) connects any number of Azure Storage accounts. Sign-in can be a connection string, a key, a SAS, a Microsoft Entra service principal or a managed identity; secrets are encrypted and never shown.
+- **Browse and manage files:** containers, folders, search, upload, download, zip, preview, copy, rename, delete, tiers, metadata, tags, temporary links.
+- **Backup center:** recognises backup files (full, differential, log, .bacpac, archives) and shows a recovery view per backup set. Retention policies (daily / weekly / monthly / yearly, newest kept, restore chains kept, protection) decide what a cleanup may delete.
+- **Cleanups are a dry run first.** Deleting the files of a dry run, or approving a deleting job, is for administrators, with a typed confirmation. Every delete is checked by ETag, Azure leases / holds / immutability are never bypassed, and every operation is audited.
+- **Scheduled jobs** (inventory scans and cleanups) run on Hangfire.
+- **Overview:** shows consumption, growth and the largest and oldest files from real inventory scans.
+
+Custom roles can get read-only, developer (files) or storage-administrator rights. Guide, Azure permissions per operation and settings: `docs/azure-storage/README.md`.
 
 ## Insights: AI Query Assistant, Data Quality Monitor, Performance Advisor
 

@@ -77,6 +77,24 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ZupProject> ZupProjects => Set<ZupProject>();
     public DbSet<ZupProjectEnv> ZupProjectEnvs => Set<ZupProjectEnv>();
     public DbSet<ZupCompatScan> ZupCompatScans => Set<ZupCompatScan>();
+    public DbSet<PmMenu> PmMenus => Set<PmMenu>();
+    public DbSet<PmScript> PmScripts => Set<PmScript>();
+    public DbSet<PmRun> PmRuns => Set<PmRun>();
+    public DbSet<PmRunStep> PmRunSteps => Set<PmRunStep>();
+    public DbSet<PmRunLog> PmRunLogs => Set<PmRunLog>();
+    public DbSet<SjJob> SjJobs => Set<SjJob>();
+    public DbSet<SjStep> SjSteps => Set<SjStep>();
+    public DbSet<SjRun> SjRuns => Set<SjRun>();
+    public DbSet<SjRunStep> SjRunSteps => Set<SjRunStep>();
+    public DbSet<SjRunLog> SjRunLogs => Set<SjRunLog>();
+    public DbSet<AzsAccount> AzsAccounts => Set<AzsAccount>();
+    public DbSet<AzsClassRule> AzsClassRules => Set<AzsClassRule>();
+    public DbSet<AzsPolicy> AzsPolicies => Set<AzsPolicy>();
+    public DbSet<AzsJob> AzsJobs => Set<AzsJob>();
+    public DbSet<AzsRun> AzsRuns => Set<AzsRun>();
+    public DbSet<AzsRunItem> AzsRunItems => Set<AzsRunItem>();
+    public DbSet<AzsMark> AzsMarks => Set<AzsMark>();
+    public DbSet<AzsAuditEntry> AzsAudit => Set<AzsAuditEntry>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<VishAiSettings> VishAiSettings => Set<VishAiSettings>();
@@ -97,6 +115,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<MigrationPlanRow> MigrationPlans => Set<MigrationPlanRow>();
     public DbSet<MigrationRun> MigrationRuns => Set<MigrationRun>();
     public DbSet<MigrationRunTable> MigrationRunTables => Set<MigrationRunTable>();
+    public DbSet<MigrationRunAttempt> MigrationRunAttempts => Set<MigrationRunAttempt>();
     public DbSet<MigrationRunLog> MigrationRunLogs => Set<MigrationRunLog>();
     public DbSet<MigrationWatermark> MigrationWatermarks => Set<MigrationWatermark>();
     public DbSet<EtlRelationship> EtlRelationships => Set<EtlRelationship>();
@@ -363,6 +382,26 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<ZupProject>(e => e.ToTable("ZupProjects"));
         b.Entity<ZupProjectEnv>(e => e.ToTable("ZupProjectEnvs"));
         b.Entity<ZupCompatScan>(e => e.ToTable("ZupCompatScans"));
+        // Post 10x Migration (migration pm-001)
+        b.Entity<PmMenu>(e => e.ToTable("PmMenus"));
+        b.Entity<PmScript>(e => e.ToTable("PmScripts"));
+        b.Entity<PmRun>(e => e.ToTable("PmRuns"));
+        b.Entity<PmRunStep>(e => e.ToTable("PmRunSteps"));
+        b.Entity<PmRunLog>(e => e.ToTable("PmRunLogs"));
+        // Scheduled script jobs (migration sj-001)
+        b.Entity<SjJob>(e => e.ToTable("SjJobs"));
+        b.Entity<SjStep>(e => e.ToTable("SjSteps"));
+        b.Entity<SjRun>(e => e.ToTable("SjRuns"));
+        b.Entity<SjRunStep>(e => e.ToTable("SjRunSteps"));
+        b.Entity<SjRunLog>(e => e.ToTable("SjRunLogs"));
+        b.Entity<AzsAccount>(e => e.ToTable("AzsAccounts"));
+        b.Entity<AzsClassRule>(e => e.ToTable("AzsClassRules"));
+        b.Entity<AzsPolicy>(e => e.ToTable("AzsPolicies"));
+        b.Entity<AzsJob>(e => e.ToTable("AzsJobs"));
+        b.Entity<AzsRun>(e => e.ToTable("AzsRuns"));
+        b.Entity<AzsRunItem>(e => e.ToTable("AzsRunItems"));
+        b.Entity<AzsMark>(e => e.ToTable("AzsMarks"));
+        b.Entity<AzsAuditEntry>(e => e.ToTable("AzsAudit"));
 
         b.Entity<AppUser>(e =>
         {
@@ -473,8 +512,11 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
             e.Property(x => x.Error).HasMaxLength(2000);
             e.Property(x => x.ScriptDir).HasMaxLength(500);
             e.Property(x => x.JobId).HasMaxLength(60);
+            e.Property(x => x.PendingKind).HasMaxLength(20);
+            e.Property(x => x.PendingBy).HasMaxLength(100);
             e.HasIndex(x => x.CreatedUtc);
         });
+        b.Entity<MigrationRunAttempt>(e => e.ToTable("MigrationRunAttempts"));
         b.Entity<MigrationRunTable>(e =>
         {
             e.ToTable("MigrationRunTables");

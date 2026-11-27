@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Storage accounts"; ViewData["AzsMode"] = "accounts"; ViewData["AzsIcon"] = "🔌"; ViewData["AzsBlurb"] = "Connect Azure Storage accounts once; VishAi keeps the secret encrypted and never shows or logs it."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-accounts.js" asp-append-version="true"></script>
+}

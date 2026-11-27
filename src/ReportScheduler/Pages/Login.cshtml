@@ -19,6 +19,7 @@
                 <div class="alert alert-info py-2" role="status">@Model.Notice</div>
             }
             <form method="post" novalidate id="login-form">
+                <input type="hidden" asp-for="ReturnUrl" />
                 <div class="mb-3">
                     <label asp-for="Username" class="form-label">Username</label>
                     <input asp-for="Username" class="form-control form-control-lg" autocomplete="username" autofocus required maxlength="100" aria-describedby="@(string.IsNullOrEmpty(Model.Error) ? null : "login-error")" />

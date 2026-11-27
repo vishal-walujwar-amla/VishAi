@@ -16,7 +16,12 @@ public static class NavCatalog
 {
     /// <summary>Shown as separate top-level entries right after Dashboard (not inside a collapsible group).</summary>
     public const string Profiling = "SQL Profiler & fixes";
-    public const string ZnodeUpgrade = "ZnodeUpgrade from 9x to 10x";
+    /// <summary>
+    /// The ZnodeUpgrade master menu: the hub (Upgrade Center), the in-place upgrade from 9x to 10x, the post-migration scripts (with the menus
+    /// administrators add, listed by the layout under "Post Migration Scripts" from PmMenuCache) and the scheduled script jobs.
+    /// </summary>
+    public const string ZnodeUpgrade = "ZnodeUpgrade";
+    public const string AzureStorage = "Azure Storage";
     public const string Reports = "Reports";
     public const string Backups = "Backups";
     public const string Monitor = "Monitoring";
@@ -27,12 +32,13 @@ public static class NavCatalog
     public const string Administer = "Administration";
     public const string Settings = "Settings";
 
-    public static readonly string[] GroupOrder = { Profiling, ZnodeUpgrade, Reports, Backups, Monitor, Dba, Tools, Intelligence, Migrate, Administer, Settings };
+    public static readonly string[] GroupOrder = { Profiling, ZnodeUpgrade, AzureStorage, Reports, Backups, Monitor, Dba, Tools, Intelligence, Migrate, Administer, Settings };
 
     public static readonly Dictionary<string, string> GroupBlurb = new()
     {
         [Profiling] = "Capture selected procedures and entity calls, diagnose them with deterministic rules, and ship reviewed fixes.",
-        [ZnodeUpgrade] = "Upgrade a selected Znode database in place with your own upgrade scripts, verified step by step against ZnodeMultifront.",
+        [ZnodeUpgrade] = "From 9x to 10x in one place: upgrade the database in place, run the post-migration scripts, then keep systems in sync with scheduled script jobs.",
+        [AzureStorage] = "Every Azure Storage account in one place: browse and manage files, understand backups, enforce retention safely and schedule cleanups.",
         [Reports] = "Schedule SQL and deliver the results by e-mail.",
         [Backups] = "Protect your databases with scheduled backups.",
         [Monitor] = "Watch every server and know before users do.",
@@ -46,7 +52,7 @@ public static class NavCatalog
 
     public static readonly Dictionary<string, string> GroupIcon = new()
     {
-        [Profiling] = "🔬", [ZnodeUpgrade] = "⏫", [Reports] = "🗓️", [Backups] = "💾", [Monitor] = "🛰️", [Dba] = "🩺", [Tools] = "🧰",
+        [Profiling] = "🔬", [ZnodeUpgrade] = "⏫", [AzureStorage] = "☁️", [Reports] = "🗓️", [Backups] = "💾", [Monitor] = "🛰️", [Dba] = "🩺", [Tools] = "🧰",
         [Intelligence] = "🧠", [Migrate] = "🚚", [Administer] = "🛡️", [Settings] = "⚙️"
     };
 
@@ -60,9 +66,20 @@ public static class NavCatalog
         new("SP Diagnostics", "Deterministic rules over the definition, metadata and captured evidence. Findings with exact evidence; prepare a fix.", "🩻", "/Profiler/Diagnostics", Profiling, AdminOnly: true, Sidebar: false),
         new("Fix Review", "Candidates waiting for review: diff, test evidence, forward and rollback scripts. Approve and apply with a backup procedure.", "✅", "/Profiler/Review", Profiling, AdminOnly: true, Sidebar: false),
         new("Fix History", "Every finding, candidate version, test, decision, deployment and rollback, with who and when.", "📚", "/Profiler/History", Profiling, AdminOnly: true, Sidebar: false),
-        // ZnodeUpgrade: its own menu entry; the history is a tab inside it (_ZupTabs.cshtml).
-        new("ZnodeUpgrade from 9x to 10x", "Upgrade one Znode database in place: check its version, review the shared upgrade scripts, run them one by one, decide on errors, see what was not applied.", "⏫", "/ZnodeUpgrade", ZnodeUpgrade, AdminOnly: true),
+        // ZnodeUpgrade master menu. Histories are tabs/buttons inside their modules (Sidebar: false); the Post 10x Migration menus
+        // administrators add are listed by _Layout under "Post Migration Scripts" (PmMenuCache).
+        new("Upgrade Center", "The whole 9x to 10x journey on one page: upgrades in progress, post-migration runs and script jobs, with live status and diagrams.", "🧭", RoleAccess.UpgradeCenter, ZnodeUpgrade, AdminOnly: true),
+        new("ZnodeUpgrade from 9x to 10x", "Upgrade one Znode database in place: check its version, review the shared upgrade scripts, run them one by one with a live flow diagram, decide on errors, see what was not applied.", "⏫", "/ZnodeUpgrade", ZnodeUpgrade, AdminOnly: true),
         new("Upgrade history", "Every upgrade run: who, which database, previous and current version, each script with its revision, changes not applied and the log.", "🗂️", "/ZnodeUpgrade/History", ZnodeUpgrade, AdminOnly: true, Sidebar: false),
+        new("Post Migration Scripts", "After the 10x upgrade: your own menus (User migration, Order migration...) with uploaded scripts, run on a chosen target and source database.", "🧩", "/PostMigration", ZnodeUpgrade, AdminOnly: true),
+        new("Post-migration run history", "Every Post 10x Migration run: menu, target and source database, each script, who ran it, errors and the log.", "🗂️", "/PostMigration/History", ZnodeUpgrade, AdminOnly: true, Sidebar: false),
+        new("Scheduled script jobs", "Sequential T-SQL steps on any added instance (SQL Server, Managed Instance, Azure SQL Database, linked servers), on a schedule or on demand: approval, retries, live status and a flow diagram.", "⏱️", "/ScriptJobs", ZnodeUpgrade, AdminOnly: true),
+        new("Storage overview", "All connected Azure Storage accounts: health, consumption, containers, backups, largest and oldest files and growth, from real inventory scans.", "☁️", "/Storage", AzureStorage, AdminOnly: true),
+        new("Storage accounts", "Connect storage accounts (connection string, key, SAS, Microsoft Entra service principal or managed identity), test them and rotate secrets. Secrets are encrypted and never shown.", "🔌", "/Storage/Accounts", AzureStorage, AdminOnly: true),
+        new("Containers & files", "Browse containers and folders, search, preview, upload, download, copy, move, rename, delete, tiers, metadata, tags and temporary links.", "🗂️", "/Storage/Explorer", AzureStorage, AdminOnly: true),
+        new("Backup center", "Backup inventory per database (full, differential, log, exports), retention policies, classification rules and a dry-run preview before any cleanup.", "🛡️", "/Storage/Backups", AzureStorage, AdminOnly: true),
+        new("Storage jobs", "Scheduled inventory scans and cleanups: dry run by default, deleting only after an administrator approved it, with a delete limit, grace period and full report.", "🧹", "/Storage/Jobs", AzureStorage, AdminOnly: true),
+        new("Storage audit", "Every storage operation: who, which account, container and file, what happened, with filters and CSV export.", "📜", "/Storage/Audit", AzureStorage, AdminOnly: true),
         new("Reports", "Schedule SQL or stored procedures and email HTML, Excel or CSV on a cron.", "🗓️", "/Reports", Reports),
         new("New report", "Write a query, preview it, pick recipients and a schedule.", "➕", "/Reports/Edit", Reports, AdminOnly: true),
         new("Run history", "Every report run with status, rows, duration and errors.", "🕘", "/Reports/History", Reports),
@@ -125,6 +142,19 @@ public static class NavCatalog
     /// Whether this person may open the tile. Uses the same rules the request middleware enforces (<see cref="ViewerAccess"/>, <see cref="RoleAccess"/>),
     /// so a visible link is never a dead end and a hidden page is also refused on the server. Signed-out visitors see nothing.
     /// </summary>
+    /// <summary>
+    /// Whether the access middleware in Program.cs would let this person make the request (same rules, same order).
+    /// Used to show only the buttons that will work, e.g. in the alert drawer; the server still checks every call.
+    /// </summary>
+    public static bool CanCall(ClaimsPrincipal? user, string method, string path)
+    {
+        if (user?.Identity?.IsAuthenticated != true) return false;
+        if (user.FindFirst("kind")?.Value == "custom") return RoleAccess.IsAllowed(Permissions.Split(user.FindFirst("perm")?.Value), method, path);
+        if (user.IsInRole(Roles.Operator)) return ViewerAccess.IsAllowedForOperator(method, path);
+        if (user.IsInRole(Roles.Viewer)) return ViewerAccess.IsAllowed(method, path);
+        return true;
+    }
+
     public static bool CanSee(ClaimsPrincipal? user, Tile t)
     {
         if (user?.Identity?.IsAuthenticated != true) return false;
@@ -144,7 +174,7 @@ public static class NavCatalog
     public static IEnumerable<IGrouping<string, Tile>> SidebarFor(ClaimsPrincipal? user) =>
         All.Where(t => t.Sidebar && t != Home && !IsTopLevel(t.Group) && CanSee(user, t)).GroupBy(t => t.Group).OrderBy(g => Array.IndexOf(GroupOrder, g.Key)).ToList();
 
-    public static bool IsTopLevel(string group) => group == Profiling || group == ZnodeUpgrade;
+    public static bool IsTopLevel(string group) => group == Profiling;
 
     /// <summary>Entries shown directly under Dashboard, outside any collapsible group.</summary>
     public static IEnumerable<Tile> TopLevelFor(ClaimsPrincipal? user) => All.Where(t => IsTopLevel(t.Group) && t.Sidebar && CanSee(user, t)).ToList();
@@ -202,7 +232,7 @@ public static class NavCatalog
             foreach (var t in g.Where(t => t != Home))
                 sb.AppendLine($"| {g.Key}{(IsTopLevel(g.Key) ? " (top-level entries after Dashboard)" : "")} | {t.Title}{(t.Sidebar ? "" : " (header account menu)")} | `{t.Url}`{(t.External ? " (new tab)" : "")} | {Who(t)} | {Grants(t)} |");
         sb.AppendLine();
-        sb.AppendLine("Header (every signed-in user): page title and breadcrumbs, alerts bell (`/Monitor/Alerts`, hidden data stays permission-checked), theme switch, account menu with **My profile** (`/Account`), **Change password** (`/Account#password`) and **Sign out** (`POST /Logout`).");
+        sb.AppendLine("Header (every signed-in user): page title and breadcrumbs, alerts bell (opens the alert drawer on the current page; Ctrl+click opens `/Monitor/Alerts`; buttons and data stay permission-checked), theme switch, account menu with **My profile** (`/Account`), **Change password** (`/Account#password`) and **Sign out** (`POST /Logout`).");
         return sb.ToString();
     }
 

@@ -192,3 +192,4 @@ tr.va-pg-hide { display: none !important; }
 @media (max-width: 575.98px) {
   .va-main .btn:not(.btn-lg):not(.btn-sm):not(.btn-link) { --bs-btn-padding-y: .4rem; --bs-btn-padding-x: .7rem; --bs-btn-font-size: .88rem; }
 }
+.va-side-link.va-side-sub { padding-left: 1.4rem; font-size: .93em; }

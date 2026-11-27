@@ -469,7 +469,8 @@ public class ZnodeUpgradeTests
         Assert.False(ViewerAccess.IsAllowedForOperator("POST", "/api/znode-upgrade/runs"));
         var tile = NavCatalog.All.Single(t => t.Url == "/ZnodeUpgrade");
         Assert.Equal("ZnodeUpgrade from 9x to 10x", tile.Title); Assert.True(tile.AdminOnly);
-        Assert.True(NavCatalog.IsTopLevel(tile.Group));
+        Assert.Equal(NavCatalog.ZnodeUpgrade, tile.Group);
+        Assert.False(NavCatalog.IsTopLevel(tile.Group));   // a sub-menu of the ZnodeUpgrade master menu
     }
 
     private static System.Security.Claims.ClaimsPrincipal User(string role, string? perms = null)

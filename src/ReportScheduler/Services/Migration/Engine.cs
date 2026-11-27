@@ -25,6 +25,13 @@ public sealed class RunTableState
     public DateTime? StartedUtc { get; set; }
     public DateTime? FinishedUtc { get; set; }
     public long? Total { get; set; }
+    /// <summary>Batch being written whose checkpoint is not saved yet; on resume it is re-applied and the destination tells what was already committed.</summary>
+    public int? InFlightBatch { get; set; }
+    public string? InFlightToJson { get; set; }
+    public int? FailedBatch { get; set; }
+    public string? ErrorKind { get; set; }
+    public DateTime? LastProgressUtc { get; set; }
+    public string? JobHash { get; set; }
 }
 
 /// <summary>Where an execution keeps its durable checkpoints, log and watermarks. The real one is the application database; tests use a fake.</summary>
@@ -47,6 +54,9 @@ public interface IFaultInjector
 
 public sealed class RunCancelledException : Exception { public RunCancelledException() : base("The run was cancelled.") { } }
 
+/// <summary>This worker's attempt was replaced by a newer one (retry, resume or take-over). It must stop without committing or checkpointing anything.</summary>
+public sealed class FencedOffException : Exception { public FencedOffException() : base("A newer attempt of this run took over; this worker stopped without writing.") { } }
+
 public sealed class MigrationContext
 {
     public Guid RunId { get; init; }
@@ -62,6 +72,13 @@ public sealed class MigrationContext
     public Action<string, long, long?>? Progress { get; init; }
     public Func<SqlConnection, CancellationToken, Task<ResourceSample?>>? ResourceProbe { get; init; }
     public bool ReadOnlyIntentOnSource { get; init; }
+    /// <summary>
+    /// Checked inside every destination transaction right before COMMIT, after the run's application lock was taken on the destination: throws
+    /// <see cref="FencedOffException"/> when this attempt no longer owns the run. Lock + check + commit means two attempts can never commit at once.
+    /// </summary>
+    public Func<CancellationToken, Task>? Fence { get; init; }
+    /// <summary>sp_getapplock resource on the destination that serialises the commits of every attempt of this run (null: no lock, e.g. tests of a single worker).</summary>
+    public string? LockResource { get; init; }
     /// <summary>A dry run keeps one transaction open on the destination for the whole run, so a child table can see the parent rows that the same dry run has just applied. It is rolled back at the end.</summary>
     public DryRunSession? Session { get; set; }
 }
@@ -117,11 +134,21 @@ public sealed class TableMover
         var t = _j.Plan.Table; var sw = Stopwatch.StartNew();
         var st = await _x.Store.GetTableAsync(_x.RunId, t, ct);
         var o = new TableOutcome { Table = t };
-        if (st.State == "done") { Fill(o, st); o.Notes.Add("Already finished in an earlier attempt of this run."); return o; }
-        st.State = "running"; st.StartedUtc ??= DateTime.UtcNow; st.Error = null;
+        if (st.State == "done") { Fill(o, st); o.Notes.Add("Already finished in an earlier attempt of this run."); await Log("info", $"{t} already finished in an earlier attempt: not run again.", ct); return o; }
+        var hash = JobHash(_j);
+        if (st.Batches > 0 && st.JobHash is not null && st.JobHash != hash)
+        {
+            st.State = "failed"; st.ErrorKind = ErrorKinds.PlanChanged; st.FinishedUtc = DateTime.UtcNow;
+            st.Error = $"The columns, keys or mapping of {t} changed since {st.Batches} batch(es) were committed with the earlier shape, so it was not resumed. Check the change, then choose \"Restart table\" (rows already copied are matched, not duplicated) or start a new run.";
+            await Save(st, CancellationToken.None); await Log("error", st.Error, CancellationToken.None);
+            Fill(o, st); o.State = "failed"; o.Error = st.Error; return o;
+        }
+        st.JobHash = hash;
+        var resumedBatch = st.InFlightBatch;
+        st.State = "running"; st.StartedUtc ??= DateTime.UtcNow; st.Error = null; st.ErrorKind = null; st.FailedBatch = null;
         if (st.BatchSize <= 0) st.BatchSize = Math.Clamp(_x.Options.BatchSize, _x.Options.MinBatchSize, _x.Options.MaxBatchSize);
         await Save(st, ct);
-        await Log("info", $"Starting {t} ({_j.Plan.Mode}, {_j.Plan.Strategy}, batch {st.BatchSize:N0}){(st.Batches > 0 ? $"; resuming after {st.Batches} finished batch(es)" : "")}.", ct);
+        await Log("info", $"Starting {t} ({_j.Plan.Mode}, {_j.Plan.Strategy}, batch {st.BatchSize:N0}){(st.Batches > 0 ? $"; resuming after {st.Batches} committed batch(es)" : "")}{(resumedBatch is { } rb ? $"; batch {rb} was interrupted before its checkpoint and is reconciled against the destination first" : "")}.", ct);
 
         try
         {
@@ -162,10 +189,12 @@ public sealed class TableMover
                     if (await _x.Store.CancelRequestedAsync(_x.RunId, ct)) throw new RunCancelledException();
                     await ApplyResourceAwarenessAsync(st, ct);
                     var batchNo = ci + 1; var (ksql, kps) = SourceSql.KeysBatch(_j, chunks[ci]);
+                    await BeginBatchAsync(st, batchNo, null, ct);
                     var counts = await _retry.RunAsync(attempt => CopyAndApplySqlAsync(ksql, kps, false, null, batchNo, attempt, ct),
                         (n, ex, wait) => { st.Retries++; _ = Log("warn", $"Batch {batchNo} of {t} hit a temporary error ({Short(ex)}). Retry {n} in {wait.TotalSeconds:0.#} s. Nothing was committed twice: the batch is idempotent.", ct); }, ct);
                     if (_x.Faults is not null) await _x.Faults.AfterCommitAsync(t, batchNo, ct);
                     st.Batches = batchNo; st.RowsRead += counts.Read; st.RowsInserted += counts.Ins; st.RowsUpdated += counts.Upd; st.RowsSkipped += counts.Skip;
+                    await EndBatchAsync(st, batchNo, resumedBatch, counts, ct); resumedBatch = null;
                     if (!_x.DryRun) await Save(st, ct);
                     _x.Progress?.Invoke(t, st.RowsRead, st.Total);
                 }
@@ -194,6 +223,7 @@ public sealed class TableMover
                 if (upTo is null) break;
 
                 var batchNo = st.Batches + 1; var throttled = false;
+                await BeginBatchAsync(st, batchNo, upTo, ct);
                 var counts = await _retry.RunAsync(async attempt =>
                 {
                     if (attempt > 1) { st.Retries++; }
@@ -203,6 +233,7 @@ public sealed class TableMover
                 if (_x.Faults is not null) await _x.Faults.AfterCommitAsync(t, batchNo, ct);
                 st.Batches = batchNo; st.RowsRead += counts.Read; st.RowsInserted += counts.Ins; st.RowsUpdated += counts.Upd; st.RowsSkipped += counts.Skip;
                 after = upTo; st.LastKeyJson = System.Text.Json.JsonSerializer.Serialize(upTo);
+                await EndBatchAsync(st, batchNo, resumedBatch, counts, ct); resumedBatch = null;
                 st.BatchSize = AdaptiveBatch.Next(st.BatchSize, batchSw.Elapsed, throttled, _lastDecision.Shrink, _x.Options);
                 if (!_x.DryRun) await Save(st, ct); else { /* a dry run keeps its position in memory only */ }
                 _x.Progress?.Invoke(t, st.RowsRead, st.Total);
@@ -226,13 +257,33 @@ public sealed class TableMover
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { st.State = "pending"; await Save(st, CancellationToken.None); throw; }
         catch (RunCancelledException) { st.State = "pending"; await Save(st, CancellationToken.None); throw; }
-        catch (Exception ex) when (ex is not InjectedCrash)
+        catch (Exception ex) when (ex is not InjectedCrash and not FencedOffException)
         {
-            st.State = "failed"; st.Error = Short(ex, 1800); st.FinishedUtc = DateTime.UtcNow; await Save(st, CancellationToken.None);
-            await Log("error", $"{t} failed: {Short(ex, 600)}", CancellationToken.None);
+            // the in-flight batch stays recorded: after a timeout or a lost connection nobody knows whether it committed, so the retry reconciles it
+            st.State = "failed"; st.Error = Short(ex, 1800); st.FinishedUtc = DateTime.UtcNow; st.FailedBatch = st.InFlightBatch; st.ErrorKind = ErrorKinds.Of(ex);
+            await Save(st, CancellationToken.None);
+            await Log("error", $"{t} failed{(st.FailedBatch is { } fb ? $" at batch {fb}" : "")} ({st.ErrorKind}): {Short(ex, 600)}", CancellationToken.None);
             Fill(o, st); o.State = "failed"; o.Error = st.Error; o.Seconds = sw.Elapsed.TotalSeconds; return o;
         }
         Fill(o, st); o.Seconds = sw.Elapsed.TotalSeconds; return o;
+    }
+
+    /// <summary>Stable hash of what decides how rows are written: staging shape, keys, mapping, the apply statement and the selection method.</summary>
+    public static string JobHash(TableJob j) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+        DestSql.CreateStage(j) + "\n" + DestSql.Apply(j, j.Plan.Strategy, DestSql.NeedsIdentityInsert(j)) + "\n" + j.Plan.Mode + "|" + j.Plan.Column)))[..32];
+
+    private async Task BeginBatchAsync(RunTableState st, int batchNo, string[]? upTo, CancellationToken ct)
+    {
+        if (_x.DryRun) return;
+        st.InFlightBatch = batchNo; st.InFlightToJson = upTo is null ? null : System.Text.Json.JsonSerializer.Serialize(upTo);
+        await Save(st, ct);
+    }
+
+    private async Task EndBatchAsync(RunTableState st, int batchNo, int? resumedBatch, Counts counts, CancellationToken ct)
+    {
+        st.InFlightBatch = null; st.InFlightToJson = null; st.LastProgressUtc = DateTime.UtcNow;
+        if (resumedBatch == batchNo)
+            await Log("info", $"Batch {batchNo} of {_j.Plan.Table} reconciled after the interruption: {counts.Skip:N0} row(s) were already on the destination (committed before the run stopped), {counts.Ins:N0} inserted and {counts.Upd:N0} updated now. Nothing was written twice.", ct);
     }
 
     private static void Fill(TableOutcome o, RunTableState s)
@@ -320,11 +371,13 @@ public sealed class TableMover
             SqlTransaction tx = sessionTx ?? (SqlTransaction)await dst.BeginTransactionAsync(ct);
             try
             {
+                if (session is null) await LockAsync(dst, tx, ct);
                 await using var apply = new SqlCommand(DestSql.Apply(_j, _j.Plan.Strategy, DestSql.NeedsIdentityInsert(_j)), dst, tx) { CommandTimeout = _x.Options.CommandTimeoutSeconds };
                 var ins = new SqlParameter("@ins", SqlDbType.BigInt) { Direction = ParameterDirection.Output }; var upd = new SqlParameter("@upd", SqlDbType.BigInt) { Direction = ParameterDirection.Output }; var skip = new SqlParameter("@skip", SqlDbType.BigInt) { Direction = ParameterDirection.Output };
                 apply.Parameters.AddRange(new[] { ins, upd, skip });
                 await apply.ExecuteNonQueryAsync(ct);
                 if (_x.Faults is not null) await _x.Faults.BeforeCommitAsync(_j.Plan.Table, batchNo, attempt, ct);
+                if (session is null && !_x.DryRun && _x.Fence is not null) await _x.Fence(ct);
                 if (session is null) { if (_x.DryRun) await tx.RollbackAsync(ct); else await tx.CommitAsync(ct); }
                 else await using (var drop = new SqlCommand($"DROP TABLE {DestSql.Stage};", dst, tx)) await drop.ExecuteNonQueryAsync(ct);          // the dry run's own transaction stays open; the next batch starts from a clean staging table
                 return new Counts(read, Convert.ToInt64(ins.Value), Convert.ToInt64(upd.Value), Convert.ToInt64(skip.Value));
@@ -333,6 +386,16 @@ public sealed class TableMover
             finally { if (session is null) await tx.DisposeAsync(); }
         }
         finally { if (own is not null) await own.DisposeAsync(); }
+    }
+
+    /// <summary>The run's exclusive application lock on the destination, owned by this transaction: commits of two attempts of one run are serialised.</summary>
+    private async Task LockAsync(SqlConnection dst, SqlTransaction tx, CancellationToken ct)
+    {
+        if (_x.LockResource is null) return;
+        await using var cmd = new SqlCommand("DECLARE @r int; EXEC @r = sp_getapplock @Resource = @res, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = @ms; SELECT @r;", dst, tx) { CommandTimeout = _x.Options.CommandTimeoutSeconds + 30 };
+        cmd.Parameters.AddWithValue("@res", _x.LockResource); cmd.Parameters.AddWithValue("@ms", _x.Options.CommandTimeoutSeconds * 1000);
+        if (Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)) < 0)
+            throw new TimeoutException("Another attempt of this run still holds the destination lock (it may still be finishing a batch). Wait until it stops, then retry.");
     }
 
     private async Task ApplyDeletesAsync(RunTableState st, string lower, CancellationToken ct)
@@ -360,9 +423,11 @@ public sealed class TableMover
                 SqlTransaction tx = session?.Transaction ?? (SqlTransaction)await dst.BeginTransactionAsync(ct);
                 try
                 {
+                    if (session is null) await LockAsync(dst, tx, ct);
                     await using var del = new SqlCommand(DestSql.ApplyDeletes(_j), dst, tx) { CommandTimeout = _x.Options.CommandTimeoutSeconds };
                     var p2 = new SqlParameter("@del", SqlDbType.BigInt) { Direction = ParameterDirection.Output }; del.Parameters.Add(p2);
                     await del.ExecuteNonQueryAsync(ct);
+                    if (session is null && !_x.DryRun && _x.Fence is not null) await _x.Fence(ct);
                     if (session is null) { if (_x.DryRun) await tx.RollbackAsync(ct); else await tx.CommitAsync(ct); }
                     deleted = Convert.ToInt64(p2.Value); return 0;
                 }

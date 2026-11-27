@@ -187,6 +187,18 @@ public static class MigrationRunApi
         api.MapPost("/runs/{id:guid}/approve", async (Guid id, ApproveBody b, MigrationService svc, HttpContext http, CancellationToken ct) => { var r = await svc.ApproveAsync(id, http.User.Identity?.Name, b.TypedDatabase, b.AllowDeletes, ct); return r.Error is null ? Results.Ok(new { ok = true }) : Results.BadRequest(new { error = r.Error }); });
         api.MapPost("/runs/{id:guid}/start", async (Guid id, MigrationService svc, HttpContext http, CancellationToken ct) => { var r = await svc.StartAsync(id, http.User.Identity?.Name, ct); return r.Error is null ? Results.Ok(r.Data) : Results.BadRequest(new { error = r.Error }); });
         api.MapPost("/runs/{id:guid}/cancel", async (Guid id, MigrationService svc, HttpContext http, CancellationToken ct) => { var r = await svc.CancelAsync(id, http.User.Identity?.Name, ct); return r.Error is null ? Results.Ok(new { ok = true }) : Results.BadRequest(new { error = r.Error }); });
+        // ---- retry from the failed point: where it stopped, what to fix, and the actions that continue the same run
+        api.MapGet("/runs/{id:guid}/recovery", async (Guid id, MigrationRecoveryService svc, CancellationToken ct) => await svc.InfoAsync(id, ct) is { } info ? Results.Ok(info) : Results.NotFound(new { error = "Not found." }));
+        api.MapPost("/runs/{id:guid}/revalidate", async (Guid id, MigrationRecoveryService svc, CancellationToken ct) => { var (ok, issues) = await svc.RevalidateAsync(id, ct); return Results.Ok(new { ok, issues }); });
+        api.MapPost("/runs/{id:guid}/retry", async (Guid id, RetryBody b, MigrationRecoveryService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var kind = b.Kind is "retry-failed" or "resume" or "force" ? b.Kind : null;
+            if (kind is null) return Results.BadRequest(new { error = "Unknown recovery action." });
+            var r = await svc.RetryAsync(id, kind, http.User.Identity?.Name, ct);
+            return r.Error is null ? Results.Ok(r.Data) : Results.BadRequest(new { error = r.Error, detail = r.Data });
+        });
+        api.MapPost("/runs/{id:guid}/restart-table", async (Guid id, RestartTableBody b, MigrationRecoveryService svc, HttpContext http, CancellationToken ct) =>
+        { var r = await svc.RestartTableAsync(id, b.Table, http.User.Identity?.Name, ct); return r.Error is null ? Results.Ok(r.Data) : Results.BadRequest(new { error = r.Error }); });
         api.MapPost("/runs/{id:guid}/watermarks", async (Guid id, MigrationService svc, HttpContext http, CancellationToken ct) => { var r = await svc.RecordWatermarksAsync(id, http.User.Identity?.Name, ct); return r.Error is null ? Results.Ok(r.Data) : Results.BadRequest(new { error = r.Error }); });
 
         api.MapGet("/runs/{id:guid}/report", async (Guid id, AppDbContext db, CancellationToken ct) =>
@@ -234,6 +246,9 @@ public static class MigrationRunApi
 }
 
 /// <summary>The "SQL preview" step: the exact statements the engine runs for a table, and the first rows as they would appear in a script.</summary>
+public sealed record RetryBody(string? Kind);
+public sealed record RestartTableBody(string? Table);
+
 public static class PreviewBuilder
 {
     public static async Task<string> BuildAsync(MigrationPlan plan, TableJob j, ResolvedEndpoint src, ResolvedEndpoint dst, CancellationToken ct)

@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Storage overview"; ViewData["AzsMode"] = "overview"; ViewData["AzsIcon"] = "☁️"; ViewData["AzsBlurb"] = "Health, consumption and backups across every connected storage account. Figures come from inventory scans that list the accounts in Azure; nothing is estimated unless it says so."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-overview.js" asp-append-version="true"></script>
+}

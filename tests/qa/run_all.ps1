@@ -16,7 +16,7 @@ if (-not $SkipUnit) {
 & "$PSScriptRoot\restart.ps1" -NoBuild:$(-not $SkipUnit -eq $false)
 if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { $failed += 'app start' }
 
-foreach ($s in 'qa_sanity', 'qa_security', 'qa_smoke', 'qa_users', 'qa_agent', 'qa_connections', 'qa_alerts', 'qa_sage', 'qa_site24x7', 'qa_toolkit', 'qa_toolkit_library', 'qa_investigate', 'qa_progress', 'qa_quality_dupes', 'qa_dock', 'qa_responsive', 'qa_vishai', 'qa_mobile', 'qa_modules') {
+foreach ($s in 'qa_sanity', 'qa_security', 'qa_smoke', 'qa_users', 'qa_agent', 'qa_connections', 'qa_alerts', 'qa_alert_drawer', 'qa_sage', 'qa_site24x7', 'qa_toolkit', 'qa_toolkit_library', 'qa_investigate', 'qa_progress', 'qa_quality_dupes', 'qa_dock', 'qa_responsive', 'qa_vishai', 'qa_mobile', 'qa_modules') {
     "== $s =="
     for ($try = 1; $try -le 2; $try++) {        # one retry: the browser suites talk to real servers and can hit a slow answer
         python "$PSScriptRoot\$s.py" 2>&1 | Select-String -Pattern 'FAIL|passed|Traceback|Error' | ForEach-Object { $_.Line }

@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Backup center"; ViewData["AzsMode"] = "backups"; ViewData["AzsIcon"] = "🛡️"; ViewData["AzsBlurb"] = "Set how long backups are kept, check what a cleanup would delete, then delete those backups. Below: every backup, its age and what the policy decides."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-backups.js" asp-append-version="true"></script>
+}

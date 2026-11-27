@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Storage audit"; ViewData["AzsMode"] = "audit"; ViewData["AzsIcon"] = "📜"; ViewData["AzsBlurb"] = "Every storage operation, including refused and failed ones. Secrets are never recorded."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-audit.js" asp-append-version="true"></script>
+}

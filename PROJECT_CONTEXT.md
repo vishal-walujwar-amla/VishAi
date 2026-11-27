@@ -6,8 +6,15 @@ Session handoff file 1 of 3. Read it first in every new Claude Code or GitHub Co
 ## What the product is
 VishAi Console (code name Report Scheduler): one ASP.NET Core web application for SQL Server / Azure SQL operations.
 Feature areas: Reports, Backups, Monitoring (fleet polling, alerts with evidence, DBA actions, Agent jobs, database health, Site24x7), Insights (AI Query Assistant, Data Quality, Performance Advisor),
-DBA Intelligence, Query Toolkit + Server Vault, Security investigation and change audit, VishAI / Nexus assistants, mobile (PWA), **DB Migration**, **SQL Profiler / SP Diagnostics / Fix Review / Fix History** (deterministic, no AI; `docs/profiler/`) and **ETL Studio** (in progress).
+DBA Intelligence, Query Toolkit + Server Vault, Security investigation and change audit, VishAI / Nexus assistants, mobile (PWA), **DB Migration** (with **Scheduled script jobs**: sequential T-SQL steps on any added instance, `docs/script-jobs/`), **SQL Profiler / SP Diagnostics / Fix Review / Fix History** (deterministic, no AI; `docs/profiler/`) and **ETL Studio** (in progress).
 `CLAUDE.md` holds the detailed developer notes per area; `README.md` is the user guide; `docs/migration/` documents the migration engine.
+
+Alerts open in a drawer from the bell on every page (`alert-center.js`); an ended session returns to the same page after sign-in (`LoginReturn`).
+
+Azure Storage Command Center (`/Storage`, `Services/AzureStorage`):
+- multi-account Blob Storage management, backup intelligence and retention;
+- dry-run-first cleanups through Hangfire with administrator approval;
+- audit. Guide: `docs/azure-storage/README.md`.
 
 ## Technology stack (do not add frameworks without a reason)
 | Layer | Choice |

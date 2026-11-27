@@ -393,3 +393,31 @@ main .table-responsive, main .va-scroll { max-width: 100%; overflow-x: auto; }
 .al-ev .al-ev-table th { font-size: .75rem; white-space: nowrap; background: rgba(0, 0, 0, .03); }
 .al-sql { margin: .25rem 0; padding: .4rem .55rem; background: #0f172a; color: #e2e8f0; border-radius: 6px; font-size: .78rem; white-space: pre-wrap; word-break: break-word; }
 .al-detail-row > td { border-top: 0; }
+
+/* Alert drawer (alert-center.js): beside the page, no backdrop, full width on phones. */
+.va-ac { --bs-offcanvas-width: min(480px, 100vw); display: flex; flex-direction: column; }
+.va-ac-head { border-bottom: 1px solid var(--bs-border-color); padding: .8rem 1rem; }
+.va-ac-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .55rem 1rem; border-bottom: 1px solid var(--bs-border-color); }
+.va-ac-body { padding: .6rem; flex: 1 1 auto; overflow-y: auto; }
+.va-ac-foot { display: flex; flex-wrap: wrap; gap: .5rem; padding: .6rem 1rem; border-top: 1px solid var(--bs-border-color); }
+.va-ac-empty { padding: 2rem 1rem; text-align: center; color: var(--bs-secondary-color); }
+.va-ac-item { border: 1px solid var(--bs-border-color); border-left: 5px solid #f59e0b; border-radius: 10px; margin-bottom: .55rem; background: var(--bs-body-bg); }
+.va-ac-item.crit { border-left-color: #ef4444; }
+.va-ac-item.open { box-shadow: 0 4px 16px rgba(0, 0, 0, .12); }
+.va-ac-toggle { display: flex; flex-direction: column; gap: .2rem; width: 100%; text-align: left; background: none; border: 0; padding: .6rem .75rem; color: inherit; border-radius: 10px; }
+.va-ac-toggle:hover { background: rgba(99, 102, 241, .06); }
+.va-ac-toggle:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: -2px; }
+.va-ac-line { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.va-ac-server { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.va-ac-age { margin-left: auto; font-size: .75rem; color: var(--bs-secondary-color); white-space: nowrap; }
+.va-ac-title { font-weight: 600; overflow-wrap: anywhere; }
+.va-ac-sub { font-size: .8rem; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
+.va-ac-more { font-size: .75rem; color: var(--bs-primary); }
+.va-ac-detail { padding: 0 .75rem .75rem; overflow-wrap: anywhere; }
+.va-ac-detail .table-responsive { max-height: 260px; }
+.va-ac-detail pre { white-space: pre-wrap; max-height: 180px; overflow: auto; }
+.va-ac-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+@media (max-width: 575.98px) { .va-ac-actions .btn { flex: 1 1 auto; } }
+
+/* A server picker with a long server name must not widen the page on a phone. */
+.va-sel-fit { max-width: 100%; min-width: 0; text-overflow: ellipsis; }

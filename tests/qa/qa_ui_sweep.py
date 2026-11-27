@@ -16,11 +16,13 @@ q.check(q.login(), "admin can sign in")
 def api(method, path, body=None):
     return p.evaluate("""([m, u, b]) => fetch(u, {method: m, credentials: 'same-origin', headers: {'X-VishAi-Request': '1', 'Content-Type': 'application/json'}, body: b ? JSON.stringify(b) : undefined}).then(async r => ({status: r.status, json: await r.json().catch(() => null)}))""", [method, path, body])
 
-# long server names in the vault, to stress narrow columns
+# long server names in the vault, to stress narrow columns (removed again at the end, so repeated runs do not pile them up)
+CREATED = []
 for name, host, allow in [("QA UI 9x-awct | Nutricia | UnitedElectric", "sql-batch1-pr-ep.database.windows.net", True),
                           ("QA UI 10X-PR-klrt-hyper", "hsql-klrt-pr.database.windows.net", True),
                           ("QA UI short", "localhost", False)]:
-    api("POST", "/api/toolkit/vault", {"sheet": "9x", "name": name, "host": host, "database": "master", "userName": "qa_reader", "password": "Not-a-real-pw-1", "allowChanges": allow})
+    made = api("POST", "/api/toolkit/vault", {"sheet": "9x", "name": name, "host": host, "database": "master", "userName": "qa_reader", "password": "Not-a-real-pw-1", "allowChanges": allow})
+    if made["json"] and made["json"].get("id"): CREATED.append(made["json"]["id"])
 
 OVER = """() => { const vw = document.documentElement.clientWidth, out = [], clip = [];
   const skip = e => e.closest('.table-responsive, .tk-res, .overflow-auto, pre, textarea, .sql-editor, .modal, .dropdown-menu, .offcanvas, [data-scrollx]');
@@ -33,7 +35,9 @@ OVER = """() => { const vw = document.documentElement.clientWidth, out = [], cli
     if (card && !e.closest('.card .card') && clip.length < 4) { const c = card.getBoundingClientRect(); if (r.right > c.right + 3 && !skip(e)) clip.push(e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + '.' + String(e.className).split(' ')[0] + ' +' + Math.round(r.right - c.right) + 'px'); }
   }
   // buttons and badges that sit on top of each other
-  const hits = [], els = [...document.querySelectorAll('main .badge, main .btn, main .tk-chip, main label')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.height && !skip(e) && (!e.checkVisibility || e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })); });
+  // an element scrolled out of view inside a scrolling list (the Toolkit's server list) is clipped there, not on top of anything
+  const shown = e => { const r = e.getBoundingClientRect(); for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowY; if (o === 'auto' || o === 'scroll' || o === 'hidden') { const c = a.getBoundingClientRect(); if (r.bottom <= c.top + 2 || r.top >= c.bottom - 2) return false; } } return true; };
+  const hits = [], els = [...document.querySelectorAll('main .badge, main .btn, main .tk-chip, main label')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.height && !skip(e) && shown(e) && (!e.checkVisibility || e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })); });
   for (let i = 0; i < els.length && hits.length < 3; i++) for (let j = i + 1; j < els.length && hits.length < 3; j++) {
     const a = els[i], b = els[j]; if (a.contains(b) || b.contains(a)) continue;
     const r1 = a.getBoundingClientRect(), r2 = b.getBoundingClientRect();
@@ -69,4 +73,7 @@ for u, v in sorted(problems.items()):
     print("  ", u)
     for m in v: print("      ", m[:400])
 print("screenshots:", OUT)
+for vid in CREATED: api("DELETE", "/api/toolkit/vault/%d" % vid)
+left = [r for r in (api("GET", "/api/toolkit/vault")["json"] or []) if str(r.get("name", "")).startswith("QA UI ")] if CREATED else []
+for r in left: api("DELETE", "/api/toolkit/vault/%d" % r["id"])
 q.finish()

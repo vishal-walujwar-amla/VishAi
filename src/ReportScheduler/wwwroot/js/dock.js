@@ -50,6 +50,8 @@
 
     el.addEventListener('pointerdown', function (e) {
       if (e.button !== 0) return; down = true; moving = false; sx = e.clientX; sy = e.clientY; var r = el.getBoundingClientRect(); ox = r.left; oy = r.top;
+      // No native drag or text selection may start from here (it cancelled the pointer after the first move); the click still fires and focus is kept.
+      if (e.pointerType === 'mouse') { e.preventDefault(); try { el.focus({ preventScroll: true }); } catch (x) { /* old browser */ } }
       try { el.setPointerCapture(e.pointerId); } catch (x) { /* a fast flick must not lose the button */ }
     });
     el.addEventListener('pointermove', function (e) {
@@ -72,6 +74,8 @@
       moving = false;
     }
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+    // The browser's own drag (of the button's text or emoji) would cancel the pointer after the first move: the button then stopped half-way.
+    el.setAttribute('draggable', 'false'); el.addEventListener('dragstart', function (e) { e.preventDefault(); });
     el.addEventListener('contextmenu', function (e) { e.preventDefault(); resetAll(); });
     el.addEventListener('keydown', function (e) {
       if (!e.altKey || !/^Arrow/.test(e.key)) return; e.preventDefault();

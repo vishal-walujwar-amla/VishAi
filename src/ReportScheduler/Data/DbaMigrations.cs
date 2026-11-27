@@ -491,6 +491,160 @@ public static class DbaMigrations
             "UPDATE rpt.ZupUpgradeSteps SET TotalMs = ISNULL(DurationMs, 0);",
             "UPDATE r SET FirstStartedUtc = r.StartedUtc, ExecMs = ISNULL((SELECT SUM(s.TotalMs) FROM rpt.ZupUpgradeSteps s WHERE s.RunId = r.Id), 0) FROM rpt.ZupUpgradeRuns r;",
         }),
+        new("mig-001-retry-from-failed-point", "DB Migration: attempt lease and heartbeat, progress time, batch-level checkpoint detail, attempt history", new[]
+        {
+            "ALTER TABLE rpt.MigrationRuns ADD LeaseId UNIQUEIDENTIFIER NULL, HeartbeatUtc DATETIME2 NULL, ProgressUtc DATETIME2 NULL, Attempt INT NOT NULL CONSTRAINT DF_MigrationRuns_Attempt DEFAULT 0, PendingKind NVARCHAR(20) NULL, PendingBy NVARCHAR(100) NULL, CancelRequestedUtc DATETIME2 NULL;",
+            "ALTER TABLE rpt.MigrationRunTables ADD InFlightBatch INT NULL, InFlightToJson NVARCHAR(2000) NULL, FailedBatch INT NULL, ErrorKind NVARCHAR(20) NULL, LastProgressUtc DATETIME2 NULL, JobHash NVARCHAR(64) NULL;",
+            """
+            CREATE TABLE rpt.MigrationRunAttempts (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_MigrationRunAttempts PRIMARY KEY, RunId UNIQUEIDENTIFIER NOT NULL, AttemptNo INT NOT NULL, Kind NVARCHAR(20) NOT NULL,
+                LeaseId UNIQUEIDENTIFIER NOT NULL, StartedBy NVARCHAR(100) NULL, StartedUtc DATETIME2 NOT NULL, EndedUtc DATETIME2 NULL, Outcome NVARCHAR(20) NOT NULL,
+                FailedTable NVARCHAR(260) NULL, FailedBatch INT NULL, ErrorKind NVARCHAR(20) NULL, Error NVARCHAR(2000) NULL, [Checkpoint] NVARCHAR(1000) NULL);
+            CREATE INDEX IX_MigrationRunAttempts_Run ON rpt.MigrationRunAttempts (RunId, AttemptNo);
+            """,
+        }),
+        new("pm-001-post-migration", "Post 10x Migration: named menus with their scripts, runs against a target (and optional source) database", new[]
+        {
+            """
+            CREATE TABLE rpt.PmMenus (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_PmMenus PRIMARY KEY, Name NVARCHAR(60) NOT NULL, Icon NVARCHAR(8) NOT NULL, Description NVARCHAR(500) NULL, Seq INT NOT NULL,
+                TargetRef NVARCHAR(20) NULL, TargetDb NVARCHAR(128) NULL, SourceRef NVARCHAR(20) NULL, SourceDb NVARCHAR(128) NULL, IsArchived BIT NOT NULL,
+                CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, ModifiedBy NVARCHAR(100) NULL, ModifiedUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_PmMenus_Name ON rpt.PmMenus (Name) WHERE IsArchived = 0;
+            CREATE TABLE rpt.PmScripts (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_PmScripts PRIMARY KEY, MenuId INT NOT NULL, FileName NVARCHAR(255) NOT NULL, Seq INT NOT NULL, RunsOn NVARCHAR(10) NOT NULL,
+                Enabled BIT NOT NULL, Content NVARCHAR(MAX) NOT NULL, Sha256 NVARCHAR(64) NOT NULL, SizeBytes INT NOT NULL, Revision INT NOT NULL, Batches INT NOT NULL,
+                Validation NVARCHAR(10) NOT NULL, ProblemsJson NVARCHAR(MAX) NULL, Notes NVARCHAR(1000) NULL, UploadedBy NVARCHAR(100) NULL, UploadedUtc DATETIME2 NOT NULL);
+            CREATE UNIQUE INDEX UX_PmScripts_Name ON rpt.PmScripts (MenuId, FileName);
+            CREATE TABLE rpt.PmRuns (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_PmRuns PRIMARY KEY, MenuId INT NOT NULL, MenuName NVARCHAR(60) NOT NULL, TargetRef NVARCHAR(20) NOT NULL,
+                TargetInstance NVARCHAR(200) NOT NULL, TargetDb NVARCHAR(128) NOT NULL, TargetKey NVARCHAR(400) NOT NULL, TargetFingerprint NVARCHAR(500) NOT NULL,
+                SourceRef NVARCHAR(20) NULL, SourceInstance NVARCHAR(200) NULL, SourceDb NVARCHAR(128) NULL, SourceFingerprint NVARCHAR(500) NULL, Status NVARCHAR(20) NOT NULL,
+                StopRequested BIT NOT NULL, Error NVARCHAR(2000) NULL, HangfireJobId NVARCHAR(50) NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL,
+                StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL, HeartbeatUtc DATETIME2 NULL, ExecMs BIGINT NOT NULL);
+            CREATE UNIQUE INDEX UX_PmRuns_ActiveTarget ON rpt.PmRuns (TargetKey) WHERE Status IN ('Queued', 'Running');
+            CREATE INDEX IX_PmRuns_Menu ON rpt.PmRuns (MenuId, CreatedUtc);
+            CREATE TABLE rpt.PmRunSteps (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_PmRunSteps PRIMARY KEY, RunId BIGINT NOT NULL, ScriptId INT NOT NULL, Seq INT NOT NULL, FileName NVARCHAR(255) NOT NULL,
+                Revision INT NOT NULL, RunsOn NVARCHAR(10) NOT NULL, Content NVARCHAR(MAX) NOT NULL, Sha256 NVARCHAR(64) NOT NULL, Status NVARCHAR(20) NOT NULL, Atomic BIT NOT NULL,
+                BatchesTotal INT NOT NULL, BatchesDone INT NOT NULL, StartBatch INT NOT NULL, RowsAffected BIGINT NOT NULL, Attempts INT NOT NULL, FailureKind NVARCHAR(20) NULL,
+                Error NVARCHAR(2000) NULL, ErrorBatch INT NULL, ErrorLine INT NULL, SkipReason NVARCHAR(500) NULL, SkippedBy NVARCHAR(100) NULL, StartedUtc DATETIME2 NULL,
+                FinishedUtc DATETIME2 NULL, TotalMs BIGINT NOT NULL);
+            CREATE INDEX IX_PmRunSteps_Run ON rpt.PmRunSteps (RunId, Seq);
+            CREATE TABLE rpt.PmRunLogs (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_PmRunLogs PRIMARY KEY, RunId BIGINT NOT NULL, StepId BIGINT NULL, Utc DATETIME2 NOT NULL, Level NVARCHAR(10) NOT NULL,
+                Message NVARCHAR(2000) NOT NULL);
+            CREATE INDEX IX_PmRunLogs_Run ON rpt.PmRunLogs (RunId, Id);
+            """,
+        }),
+        new("sj-001-script-jobs", "Scheduled script jobs: sequential T-SQL steps on added instances (SQL Server, Managed Instance, Azure SQL Database), cron or on demand", new[]
+        {
+            """
+            CREATE TABLE rpt.SjJobs (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_SjJobs PRIMARY KEY, Name NVARCHAR(100) NOT NULL, Description NVARCHAR(500) NULL, Enabled BIT NOT NULL,
+                Cron NVARCHAR(100) NULL, TimeZoneId NVARCHAR(100) NOT NULL, NotifyOn NVARCHAR(10) NOT NULL, NotifyEmails NVARCHAR(1000) NULL,
+                ApprovedHash NVARCHAR(64) NULL, ApprovedBy NVARCHAR(100) NULL, ApprovedUtc DATETIME2 NULL, IsArchived BIT NOT NULL,
+                CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, ModifiedBy NVARCHAR(100) NULL, ModifiedUtc DATETIME2 NULL);
+            CREATE UNIQUE INDEX UX_SjJobs_Name ON rpt.SjJobs (Name) WHERE IsArchived = 0;
+            CREATE TABLE rpt.SjSteps (
+                Id INT IDENTITY(1,1) CONSTRAINT PK_SjSteps PRIMARY KEY, JobId INT NOT NULL, Seq INT NOT NULL, Name NVARCHAR(100) NOT NULL,
+                TargetRef NVARCHAR(20) NOT NULL, TargetInstance NVARCHAR(200) NOT NULL, TargetDb NVARCHAR(128) NOT NULL, Platform NVARCHAR(30) NULL,
+                Script NVARCHAR(MAX) NOT NULL, OnFailure NVARCHAR(10) NOT NULL, RetryCount INT NOT NULL, RetryDelaySeconds INT NOT NULL, TimeoutSeconds INT NOT NULL, Enabled BIT NOT NULL);
+            CREATE INDEX IX_SjSteps_Job ON rpt.SjSteps (JobId, Seq);
+            CREATE TABLE rpt.SjRuns (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_SjRuns PRIMARY KEY, JobId INT NOT NULL, JobName NVARCHAR(100) NOT NULL, [Trigger] NVARCHAR(20) NOT NULL,
+                Status NVARCHAR(30) NOT NULL, JobHash NVARCHAR(64) NOT NULL, StopRequested BIT NOT NULL, Error NVARCHAR(2000) NULL, HangfireJobId NVARCHAR(50) NULL,
+                RetryOfRunId BIGINT NULL, CreatedBy NVARCHAR(100) NULL, CreatedUtc DATETIME2 NOT NULL, StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL,
+                HeartbeatUtc DATETIME2 NULL, ExecMs BIGINT NOT NULL);
+            CREATE UNIQUE INDEX UX_SjRuns_Active ON rpt.SjRuns (JobId) WHERE Status IN ('Queued', 'Running');
+            CREATE INDEX IX_SjRuns_Job ON rpt.SjRuns (JobId, Id);
+            CREATE INDEX IX_SjRuns_Created ON rpt.SjRuns (CreatedUtc);
+            CREATE TABLE rpt.SjRunSteps (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_SjRunSteps PRIMARY KEY, RunId BIGINT NOT NULL, StepId INT NOT NULL, Seq INT NOT NULL, Name NVARCHAR(100) NOT NULL,
+                TargetRef NVARCHAR(20) NOT NULL, TargetInstance NVARCHAR(200) NOT NULL, TargetDb NVARCHAR(128) NOT NULL, Server NVARCHAR(256) NULL, Platform NVARCHAR(30) NULL,
+                Script NVARCHAR(MAX) NOT NULL, OnFailure NVARCHAR(10) NOT NULL, RetryCount INT NOT NULL, RetryDelaySeconds INT NOT NULL, TimeoutSeconds INT NOT NULL,
+                Status NVARCHAR(20) NOT NULL, Atomic BIT NOT NULL, Attempts INT NOT NULL, BatchesTotal INT NOT NULL, BatchesDone INT NOT NULL, RowsAffected BIGINT NOT NULL,
+                Error NVARCHAR(2000) NULL, ErrorBatch INT NULL, ErrorLine INT NULL, Note NVARCHAR(500) NULL, StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL, DurationMs BIGINT NOT NULL);
+            CREATE INDEX IX_SjRunSteps_Run ON rpt.SjRunSteps (RunId, Seq);
+            CREATE TABLE rpt.SjRunLogs (
+                Id BIGINT IDENTITY(1,1) CONSTRAINT PK_SjRunLogs PRIMARY KEY, RunId BIGINT NOT NULL, StepId BIGINT NULL, Utc DATETIME2 NOT NULL, Level NVARCHAR(10) NOT NULL,
+                Message NVARCHAR(2000) NOT NULL);
+            CREATE INDEX IX_SjRunLogs_Run ON rpt.SjRunLogs (RunId, Id);
+            """,
+        }),
+        new("sj-002-step-transaction", "Scheduled script jobs: per-step choice to run without a wrapping transaction (linked servers to Azure SQL Database cannot join a distributed transaction)", new[]
+        {
+            "ALTER TABLE rpt.SjSteps ADD UseTransaction BIT NOT NULL CONSTRAINT DF_SjSteps_UseTransaction DEFAULT 1;",
+            "ALTER TABLE rpt.SjRunSteps ADD UseTransaction BIT NOT NULL CONSTRAINT DF_SjRunSteps_UseTransaction DEFAULT 1;",
+        }),
+        new("azs-001-storage-command-center", "Azure Storage Command Center: storage accounts, backup classification, retention policies, storage jobs, runs, grace marks and audit", new[]
+        {
+            """
+            CREATE TABLE rpt.AzsAccounts (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsAccounts PRIMARY KEY,
+                Name NVARCHAR(100) NOT NULL, AuthKind NVARCHAR(30) NOT NULL, AccountName NVARCHAR(100) NULL, Endpoint NVARCHAR(400) NULL,
+                TenantId NVARCHAR(100) NULL, ClientId NVARCHAR(100) NULL, SecretProtected NVARCHAR(MAX) NULL, SecretHint NVARCHAR(20) NULL, SecretUpdatedUtc DATETIME2 NULL,
+                Enabled BIT NOT NULL, Subscription NVARCHAR(200) NULL, ResourceGroup NVARCHAR(200) NULL, Region NVARCHAR(100) NULL, Environment NVARCHAR(50) NULL,
+                AllowedRoles NVARCHAR(500) NULL, SkuName NVARCHAR(50) NULL, AccountKind NVARCHAR(50) NULL, HierarchicalNamespace BIT NULL,
+                SoftDeleteEnabled BIT NULL, SoftDeleteDays INT NULL, LastCheckUtc DATETIME2 NULL, LastOkUtc DATETIME2 NULL, LastError NVARCHAR(1000) NULL,
+                CreatedBy NVARCHAR(256) NULL, CreatedUtc DATETIME2 NOT NULL, ModifiedBy NVARCHAR(256) NULL, ModifiedUtc DATETIME2 NULL);
+            """,
+            "CREATE UNIQUE INDEX UX_AzsAccounts_Name ON rpt.AzsAccounts(Name);",
+            """
+            CREATE TABLE rpt.AzsClassRules (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsClassRules PRIMARY KEY, Seq INT NOT NULL, Name NVARCHAR(100) NOT NULL, Enabled BIT NOT NULL,
+                AccountId INT NULL, ContainerPattern NVARCHAR(200) NULL, PathPattern NVARCHAR(400) NULL, Extensions NVARCHAR(200) NULL, Category NVARCHAR(30) NOT NULL,
+                ModifiedBy NVARCHAR(256) NULL, ModifiedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.AzsPolicies (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsPolicies PRIMARY KEY, Name NVARCHAR(100) NOT NULL, Enabled BIT NOT NULL, Priority INT NOT NULL,
+                AccountId INT NULL, ContainerPattern NVARCHAR(200) NULL, PathPattern NVARCHAR(400) NULL, Extensions NVARCHAR(200) NULL, Categories NVARCHAR(200) NULL,
+                Protect BIT NOT NULL, KeepDays INT NOT NULL, KeepWeeks INT NOT NULL, KeepMonths INT NOT NULL, KeepYears INT NOT NULL, KeepLatest INT NOT NULL,
+                ModifiedBy NVARCHAR(256) NULL, ModifiedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.AzsJobs (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsJobs PRIMARY KEY, Name NVARCHAR(200) NOT NULL, Description NVARCHAR(1000) NULL, Kind NVARCHAR(20) NOT NULL,
+                AccountId INT NOT NULL, Container NVARCHAR(100) NULL, Prefix NVARCHAR(500) NULL, CriteriaJson NVARCHAR(MAX) NULL, Mode NVARCHAR(10) NOT NULL,
+                MaxDeletes INT NOT NULL, GraceHours INT NOT NULL, Enabled BIT NOT NULL, Cron NVARCHAR(100) NULL, TimeZoneId NVARCHAR(100) NOT NULL,
+                NotifyOn NVARCHAR(10) NOT NULL, NotifyEmails NVARCHAR(1000) NULL, ApprovedHash NVARCHAR(64) NULL, ApprovedBy NVARCHAR(256) NULL, ApprovedUtc DATETIME2 NULL,
+                IsArchived BIT NOT NULL, CreatedBy NVARCHAR(256) NULL, CreatedUtc DATETIME2 NOT NULL, ModifiedBy NVARCHAR(256) NULL, ModifiedUtc DATETIME2 NULL);
+            """,
+            """
+            CREATE TABLE rpt.AzsRuns (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsRuns PRIMARY KEY, JobId INT NULL, Kind NVARCHAR(20) NOT NULL, Mode NVARCHAR(10) NOT NULL,
+                AccountId INT NOT NULL, AccountName NVARCHAR(100) NULL, Container NVARCHAR(100) NULL, Prefix NVARCHAR(500) NULL, CriteriaJson NVARCHAR(MAX) NULL,
+                SourceRunId BIGINT NULL, Status NVARCHAR(30) NOT NULL, [Trigger] NVARCHAR(20) NOT NULL, LockKey NVARCHAR(200) NULL, Active BIT NOT NULL, StopRequested BIT NOT NULL,
+                Scanned BIGINT NOT NULL, Matched BIGINT NOT NULL, Eligible BIGINT NOT NULL, Protected BIGINT NOT NULL, Deleted BIGINT NOT NULL, Skipped BIGINT NOT NULL,
+                FailedCount BIGINT NOT NULL, BytesScanned BIGINT NOT NULL, BytesEligible BIGINT NOT NULL, BytesReclaimed BIGINT NOT NULL, Truncated BIT NOT NULL,
+                SummaryJson NVARCHAR(MAX) NULL, Error NVARCHAR(2000) NULL, HangfireJobId NVARCHAR(100) NULL, CreatedBy NVARCHAR(256) NULL, CreatedUtc DATETIME2 NOT NULL,
+                StartedUtc DATETIME2 NULL, FinishedUtc DATETIME2 NULL, HeartbeatUtc DATETIME2 NULL);
+            """,
+            "CREATE UNIQUE INDEX UX_AzsRuns_Lock ON rpt.AzsRuns(LockKey) WHERE Active = 1 AND LockKey IS NOT NULL;",
+            "CREATE INDEX IX_AzsRuns_Job ON rpt.AzsRuns(JobId, Id DESC);",
+            "CREATE INDEX IX_AzsRuns_Account ON rpt.AzsRuns(AccountId, Kind, Id DESC);",
+            """
+            CREATE TABLE rpt.AzsRunItems (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsRunItems PRIMARY KEY, RunId BIGINT NOT NULL, Container NVARCHAR(100) NOT NULL, BlobName NVARCHAR(1024) NOT NULL,
+                Size BIGINT NOT NULL, LastModifiedUtc DATETIME2 NULL, ETag NVARCHAR(100) NULL, Category NVARCHAR(30) NULL, SetKey NVARCHAR(400) NULL,
+                Decision NVARCHAR(20) NOT NULL, Reason NVARCHAR(500) NULL, Result NVARCHAR(20) NULL, ResultNote NVARCHAR(500) NULL);
+            """,
+            "CREATE INDEX IX_AzsRunItems_Run ON rpt.AzsRunItems(RunId, Decision);",
+            """
+            CREATE TABLE rpt.AzsMarks (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsMarks PRIMARY KEY, JobId INT NOT NULL, Container NVARCHAR(100) NOT NULL, BlobName NVARCHAR(1024) NOT NULL,
+                ETag NVARCHAR(100) NULL, FirstSeenUtc DATETIME2 NOT NULL);
+            """,
+            "CREATE INDEX IX_AzsMarks_Job ON rpt.AzsMarks(JobId);",
+            """
+            CREATE TABLE rpt.AzsAudit (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AzsAudit PRIMARY KEY, WhenUtc DATETIME2 NOT NULL, UserName NVARCHAR(256) NULL, Role NVARCHAR(100) NULL,
+                AccountId INT NULL, AccountName NVARCHAR(100) NULL, Container NVARCHAR(100) NULL, BlobName NVARCHAR(1024) NULL, Operation NVARCHAR(40) NOT NULL,
+                JobId INT NULL, RunId BIGINT NULL, Success BIT NOT NULL, Detail NVARCHAR(2000) NULL, Error NVARCHAR(1000) NULL);
+            """,
+            "CREATE INDEX IX_AzsAudit_When ON rpt.AzsAudit(WhenUtc DESC);",
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

@@ -47,18 +47,18 @@ def main():
     p.goto(BASE + "/Login")
     p.click("button[type=submit]")
     qa.check("/Login" in p.url and p.locator("form.was-validated").count() == 1, "an empty form is stopped with field messages")
-    p.fill("#Username", "nobody-here"); p.fill("#pw", "wrong-password-1"); p.click("button[type=submit]"); p.wait_for_load_state("networkidle")
+    p.fill("#Username", "nobody-here"); p.fill("#pw", "wrong-password-1"); p.click("button[type=submit]"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     err = p.locator("#login-error").inner_text() if p.locator("#login-error").count() else ""
     qa.check("Invalid username or password" in err, f"a wrong sign-in shows a generic error ({err!r})")
 
-    # ---------------------------------------------------------------- sign in: always the dashboard, even with a ReturnUrl
+    # ---------------------------------------------------------------- sign in: back to a local page from ReturnUrl (session ended there), else the dashboard
     p.goto(BASE + "/Login?ReturnUrl=%2FMonitor%2FAlerts")
     p.fill("#Username", os.environ.get("QA_USER", "")); p.fill("#pw", os.environ.get("QA_PASSWORD", "")); p.click("button[type=submit]")
-    p.wait_for_load_state("networkidle")
-    qa.check(p.url.rstrip("/").endswith("/Dashboard"), f"sign-in opens the Dashboard ({p.url})")
-    p.goto(BASE + "/"); p.wait_for_load_state("networkidle")
+    p.wait_for_load_state("load"); p.wait_for_timeout(900)
+    qa.check(p.url.rstrip("/").endswith("/Monitor/Alerts"), f"sign-in returns to the page in ReturnUrl ({p.url})")
+    p.goto(BASE + "/"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.url.rstrip("/").endswith("/Dashboard"), "the root opens the Dashboard when signed in")
-    p.goto(BASE + "/Login"); p.wait_for_load_state("networkidle")
+    p.goto(BASE + "/Login"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.url.rstrip("/").endswith("/Dashboard"), "Login while signed in goes to the Dashboard")
 
     # ---------------------------------------------------------------- shell
@@ -80,27 +80,27 @@ def main():
     # ---------------------------------------------------------------- navigate, highlight, breadcrumbs, history
     head = p.locator(".va-side-head", has_text="Monitoring")
     if head.get_attribute("aria-expanded") != "true": head.click()
-    p.locator(".va-side-link", has_text="Database health").click(); p.wait_for_load_state("networkidle")
+    p.locator(".va-side-link", has_text="Database health").click(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.url.endswith("/Monitor/Databases"), "a menu entry opens its page")
     act = p.locator(".va-side-link.active")
     qa.check(act.count() == 1 and "Database health" in act.inner_text(), "the current page is highlighted")
     qa.check(p.locator(".va-side-head", has_text="Monitoring").get_attribute("aria-expanded") == "true", "its group stays expanded")
     crumbs = p.locator(".va-crumbs").inner_text()
     qa.check("Dashboard" in crumbs and "Monitoring" in crumbs, f"breadcrumbs show the path ({crumbs!r})")
-    p.goto(BASE + "/Monitor/Instance?id=1"); p.wait_for_load_state("networkidle")
+    p.goto(BASE + "/Monitor/Instance?id=1"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check("Command center" in p.locator(".va-crumbs").inner_text(), "a detail page's breadcrumbs name its parent page")
-    p.go_back(); p.wait_for_load_state("networkidle")
+    p.go_back(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.url.endswith("/Monitor/Databases"), "browser Back works")
-    p.go_forward(); p.wait_for_load_state("networkidle")
+    p.go_forward(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check("/Monitor/Instance" in p.url, "browser Forward works")
-    p.reload(); p.wait_for_load_state("networkidle")
+    p.reload(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check("/Monitor/Instance" in p.url and p.locator(".va-side").count() == 1, "refresh keeps the page and the shell")
-    p.locator(".va-side-home").click(); p.wait_for_load_state("networkidle")
+    p.locator(".va-side-home").click(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.url.rstrip("/").endswith("/Dashboard"), "the Dashboard entry always returns to the dashboard")
 
     # ---------------------------------------------------------------- collapse is remembered
     p.click("#va-side-collapse")
-    p.reload(); p.wait_for_load_state("networkidle")
+    p.reload(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check("va-side-collapsed" in (p.locator("body").get_attribute("class") or ""), "the collapsed menu is remembered across pages")
     p.click("#va-side-collapse")
 
@@ -115,7 +115,7 @@ def main():
     qa.check("Administration" in names and "Settings" in names, f"administrators see Administration and Settings ({names})")
 
     # ---------------------------------------------------------------- list tables: column sorting and paging
-    p.goto(BASE + "/Admin/Users"); p.wait_for_load_state("networkidle"); p.wait_for_timeout(600)
+    p.goto(BASE + "/Admin/Users"); p.wait_for_load_state("load"); p.wait_for_timeout(900); p.wait_for_timeout(600)
     users_table = p.locator("main table.table").first
     th = users_table.locator("thead th.va-sortable").first
     qa.check(th.count() == 1, "list table columns are sortable")
@@ -143,21 +143,21 @@ def main():
 
     # ---------------------------------------------------------------- phone drawer
     p.set_viewport_size({"width": 390, "height": 844})
-    p.goto(BASE + "/Dashboard"); p.wait_for_load_state("networkidle")
+    p.goto(BASE + "/Dashboard"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.locator("#va-side-toggle").is_visible(), "phones get a menu button")
     p.click("#va-side-toggle")
     qa.check("open" in (p.locator("#va-side").get_attribute("class") or ""), "the drawer opens")
     h = p.locator(".va-side-head", has_text="Reports")
     if h.get_attribute("aria-expanded") != "true": h.click()
-    p.locator(".va-side-items a[href='/Reports/History']").click(); p.wait_for_load_state("networkidle")
+    p.locator(".va-side-items a[href='/Reports/History']").click(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check(p.url.endswith("/Reports/History") and "open" not in (p.locator("#va-side").get_attribute("class") or ""), "choosing a page closes the drawer")
     sideways = p.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
     qa.check(not sideways, "no sideways scrolling on a phone")
     p.set_viewport_size({"width": 1500, "height": 950})
 
     # ---------------------------------------------------------------- sign out
-    p.goto(BASE + "/Dashboard"); p.wait_for_load_state("networkidle")
-    p.locator(".va-user").click(); p.locator("button", has_text="Sign out").click(); p.wait_for_load_state("networkidle")
+    p.goto(BASE + "/Dashboard"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
+    p.locator(".va-user").click(); p.locator("button", has_text="Sign out").click(); p.wait_for_load_state("load"); p.wait_for_timeout(900)
     qa.check("/Login" in p.url and "signed out" in p.content(), "sign-out returns to Login with a notice")
     p.goto(BASE + "/Dashboard")
     qa.check("/Login" in p.url, "after sign-out protected pages need a new sign-in")
@@ -170,13 +170,13 @@ def main():
         hrefs = p.eval_on_selector_all(".va-side-nav a.va-side-link", "as => as.map(a => a.getAttribute('href'))")
         qa.check("Administration" not in names and not any(h.startswith("/Admin") or h == "/hangfire" for h in hrefs), f"a Viewer's menu has no administration ({names})")
         qa.check(all(p.request.get(BASE + h).status < 400 for h in hrefs), f"every one of the Viewer's {len(hrefs)} menu links opens")
-        p.goto(BASE + "/Admin/Users"); p.wait_for_load_state("networkidle")
+        p.goto(BASE + "/Admin/Users"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
         qa.check("/AccessDenied" in p.url and "do not have access" in p.content(), "a Viewer opening an admin page gets Access denied")
         r = p.request.get(BASE + "/api/migration/connections")
         qa.check(r.status == 403, f"a Viewer calling an admin API gets 403 (got {r.status})")
         r = p.request.post(BASE + "/api/monitor/console", headers={"X-VishAi-Request": "1", "Content-Type": "application/json"}, data="{}")
         qa.check(r.status == 403, f"a Viewer cannot run the query console (got {r.status})")
-        p.goto(BASE + "/Dashboard"); p.wait_for_load_state("networkidle")
+        p.goto(BASE + "/Dashboard"); p.wait_for_load_state("load"); p.wait_for_timeout(900)
         qa.check(p.locator(".va-user-role").inner_text().strip() == "Viewer", "a Viewer's header shows the Viewer role")
 
     sys.exit(qa.finish())

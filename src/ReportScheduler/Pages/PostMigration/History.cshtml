@@ -1,0 +1,22 @@
+@page
+@using ReportScheduler.Services.PostMigration
+@{
+    ViewData["Title"] = "Post-migration run history";
+    var canRun = PmRights.Has(User, PmRights.Run);
+}
+
+<div id="pm-root" data-no-filter data-mode="history" data-can-manage="0" data-can-run="@(canRun ? "1" : "0")">
+    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <div class="me-auto">
+            <div class="small"><a href="/PostMigration">Post 10x Migration</a> ›</div>
+            <h3 class="mb-0">🗂️ Run history</h3>
+            <div class="text-muted small">Every run of every menu, newest first. Open one to see each script, its errors and the log.</div>
+        </div>
+    </div>
+    <section class="card p-3 mb-3"><div id="pm-history"><div class="text-muted small">Loading…</div></div></section>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="~/css/post-migration.css" asp-append-version="true" />
+    <script src="~/js/post-migration.js" asp-append-version="true"></script>
+}

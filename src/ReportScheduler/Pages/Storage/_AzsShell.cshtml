@@ -1,0 +1,42 @@
+@using ReportScheduler.Services.AzureStorage
+@using ReportScheduler.Pages.Shared
+@{
+    var mode = (string)ViewData["AzsMode"]!;
+    var tabs = NavCatalog.All.Where(t => t.Group == NavCatalog.AzureStorage && NavCatalog.CanSee(User, t)).ToList();
+    var here = Context.Request.Path.Value?.TrimEnd('/') ?? "";
+}
+<div class="azs-head d-flex flex-wrap align-items-end gap-2 mb-2">
+    <div class="me-auto">
+        <div class="small text-muted"><a href="/Storage">Azure Storage</a> › @ViewData["Title"]</div>
+        <h3 class="mb-0">@ViewData["AzsIcon"] @ViewData["Title"]</h3>
+        <div class="text-muted small">@ViewData["AzsBlurb"]</div>
+    </div>
+    <div class="btn-group btn-group-sm" role="group" aria-label="Experience level">
+        <button type="button" class="btn btn-outline-secondary" data-azs-level="dev" title="Simple: browse, search, upload, download, guided cleanup">👩‍💻 Developer</button>
+        <button type="button" class="btn btn-outline-secondary" data-azs-level="dba" title="Everything: policies, rules, diagnostics, run details">🧑‍🔧 DBA</button>
+    </div>
+</div>
+<nav class="azs-tabs nav nav-pills flex-nowrap overflow-auto mb-3" aria-label="Azure Storage">
+    @foreach (var t in tabs)
+    {
+        var active = string.Equals(t.Url, here, StringComparison.OrdinalIgnoreCase);
+        <a class="nav-link text-nowrap @(active ? "active" : "")" href="@t.Url" aria-current="@(active ? "page" : null)">@t.Icon @t.Title</a>
+    }
+</nav>
+<div id="azs-msg" class="azs-msg" role="status" aria-live="polite"></div>
+<div id="azs-root" data-no-filter data-mode="@mode"
+     data-can-files="@(AzsRights.Has(User, AzsRights.Files) ? "1" : "0")"
+     data-can-manage="@(AzsRights.Has(User, AzsRights.Manage) ? "1" : "0")"
+     data-can-preview="@(AzsRights.Has(User, AzsRights.Preview) ? "1" : "0")"
+     data-can-delete="@(AzsRights.Has(User, AzsRights.Delete) ? "1" : "0")"
+     data-is-admin="@(AzsRights.Has(User, AzsRights.Admin) ? "1" : "0")">
+    <div class="text-muted small">Loading…</div>
+</div>
+<dialog id="azs-dlg" class="azs-dlg" aria-labelledby="azs-dlg-title">
+    <form method="dialog" class="azs-dlg-box" novalidate>
+        <div class="d-flex align-items-center mb-2"><h5 id="azs-dlg-title" class="mb-0 me-auto"></h5><button type="button" class="btn-close" data-azs-close aria-label="Close"></button></div>
+        <div id="azs-dlg-body"></div>
+        <div id="azs-dlg-err" class="text-danger small mt-2" role="alert"></div>
+        <div id="azs-dlg-foot" class="d-flex flex-wrap gap-2 justify-content-end mt-3"></div>
+    </form>
+</dialog>

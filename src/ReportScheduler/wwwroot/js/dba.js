@@ -39,17 +39,20 @@
     return '<div class="' + wide + '">' + label + '<input class="form-control form-control-sm" id="' + id + '" data-p="' + p.key + '" type="' + (p.type === 'number' ? 'number' : 'text') + '"' + (p.min !== null && p.min !== undefined ? ' min="' + p.min + '"' : '') + (p.max !== null && p.max !== undefined ? ' max="' + p.max + '"' : '') + ' value="' + esc(value === undefined || value === null ? '' : value) + '" autocomplete="off">' + help + '</div>';
   }
 
-  async function openAction(key, prefill) {
-    if (!inst) return;
+  /** targetId: run the action on that server even when no server page is open (the alert drawer opens fixes on any page). */
+  async function openAction(key, prefill, targetId) {
+    var cx = inst;
+    if (targetId && (!inst || Number(inst.id) !== Number(targetId))) cx = { id: Number(targetId), db: function () { return (prefill && prefill.database) || ''; } };
+    if (!cx) return;
     ensureModal();
-    var cat = await loadCatalog(inst.id), def = find(key);
+    var cat = await loadCatalog(cx.id), def = find(key);
     if (!def) { alert('That action is not available on ' + (cat.platform || 'this server') + '.'); return; }
-    var dbs = []; try { dbs = (await api('/databases?' + M.qs({ targetId: inst.id }))).databases || []; } catch (e) { /* the box still accepts typing */ }
+    var dbs = []; try { dbs = (await api('/databases?' + M.qs({ targetId: cx.id }))).databases || []; } catch (e) { /* the box still accepts typing */ }
     prefill = prefill || {};
     var values = {};
     def.params.forEach(function (p) {
       var v = prefill[p.key];
-      if (v === undefined || v === null) v = p.key === 'database' ? (inst.db() || '') : p.default;
+      if (v === undefined || v === null) v = p.key === 'database' ? (cx.db() || '') : p.default;
       values[p.key] = v;
     });
 
@@ -81,7 +84,7 @@
     async function preview() {
       var v = collect();
       try {
-        lastPreview = await api('/actions/preview', { targetId: inst.id, key: key, values: v, database: v.database || inst.db() || null, confirm: false, confirmName: null });
+        lastPreview = await api('/actions/preview', { targetId: cx.id, key: key, values: v, database: v.database || cx.db() || null, confirm: false, confirmName: null });
       } catch (e) { lastPreview = { error: e.message }; }
       $('#am-sql', modalEl).textContent = lastPreview.error ? '— ' + lastPreview.error + ' —' : lastPreview.sql;
       $('#am-sql', modalEl).classList.toggle('text-danger', !!lastPreview.error);
@@ -99,7 +102,7 @@
       var v = collect(); running = true; updateRun();
       $('#am-run', modalEl).classList.add('is-busy');
       try {
-        var r = await api('/actions/run', { targetId: inst.id, key: key, values: v, database: v.database || inst.db() || null, confirm: true, confirmName: ($('#am-typed', modalEl) || {}).value || null });
+        var r = await api('/actions/run', { targetId: cx.id, key: key, values: v, database: v.database || cx.db() || null, confirm: true, confirmName: ($('#am-typed', modalEl) || {}).value || null });
         if (r.error || r.blocked) { running = false; $('#am-run', modalEl).classList.remove('is-busy'); updateRun(); $('#am-status', modalEl).innerHTML = '<span class="text-danger">' + esc(r.error || r.blocked) + '</span>'; return; }
         $('#am-form', modalEl).classList.add('d-none'); gate.innerHTML = '';
         await follow(r.runId);

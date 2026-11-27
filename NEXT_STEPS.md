@@ -13,13 +13,64 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Database users and roles per instance (requested 2026-11-27, next)
+- Requirement: on a chosen instance, DBAs create SQL logins / database users and define and assign database roles, for any instance, with a user-management screen.
+
+## Backup center three steps + azstorage.delete (built 2026-11-27)
+- To let a DBA delete backups, give their role "Azure Storage: delete backups" (Admin › Roles). To let them also change retention, add "Azure Storage: manage".
+
+## Alert drawer + session return (built 2026-11-26)
+- Acceptance on Docker:
+  1. On any page (e.g. Azure Storage › Containers & files), click the bell: the drawer opens and the page stays.
+  2. Open an alert's details, press Fix: the fix dialog, then the T-SQL preview, open on the same page.
+  3. Sign out in another tab, then use this tab: you land on sign-in. After signing in you are back on the same page.
+- `qa_ui_sweep.py` adds vault rows: run it only on a scratch application database (it now removes them at the end).
+
+## Azure Storage Command Center (built 2026-11-25, phases 1-4, not deployed, not committed)
+- Deploy when the user asks. Migration `azs-001` runs at startup; the Docker image needs no new settings.
+- Acceptance on Docker:
+  1. Azure Storage › Storage accounts › Connect, using a TEST storage account (never production first).
+  2. Test, then Save.
+  3. Explorer: upload, download and rename a file.
+  4. Backup center: add the standard policies, run a cleanup dry run, check the list.
+  5. As administrator: delete these files by typing the container name.
+  6. Create a nightly inventory job; check the overview after it runs.
+- Next phases (order from the request), each needing agreement on scope first:
+  - **Phase 5:** Azure Resource Manager (`Azure.ResourceManager.Storage`) for account discovery, subscriptions, regions and native lifecycle policies. Never overwrite foreign policies: read, diff, write only VishAi-named rules. Plus cost estimates labelled as estimates.
+  - **Phase 6:** restore tests on a configured verification SQL Server (`RESTORE HEADERONLY/VERIFYONLY` from URL), RPO/RTO targets per set.
+  - **Phase 7:** storage alerts in `AlertEngine` (failed jobs, missing backups, growth anomalies, mass deletes), and the AI copilot on top of the inventory APIs (read-only tools, plans only, no execution).
+- Browser QA: run Azurite (`npx azurite-blob --loose --skipApiVersionCheck`), app on a LocalDB application database, then `python tests/qa/qa_azure_storage.py`.
+- Database project `database/VishAiDb`: add the eight `rpt.Azs*` tables.
+
+## ZnodeUpgrade master menu + security fixes (built 2026-11-19, deployed as vishai:2026-11-19-upgrade-menu, rollback vishai-fixed-prev = linked image, not committed)
+- After deploy: any script job **with a schedule or e-mail recipients** that was approved before must be approved once more (the approval now also covers schedule and recipients); the job page says so. On-demand jobs without recipients keep their approval.
+- Acceptance: the left menu shows ZnodeUpgrade › Upgrade Center / ZnodeUpgrade from 9x to 10x / Post Migration Scripts (+ menus) / Scheduled script jobs; the Migration menu no longer lists script jobs; an upgrade run shows the flow diagram; a custom role with only `view.scriptjobs` sees jobs read-only and the hub.
+- Possible follow-ups: clickable nodes in the journey diagram; Upgrade Center per project/stage view; add `rpt.Sj*` tables to `database/VishAiDb`.
+
+## Scheduled script jobs (built 2026-11-18, deployed as vishai:2026-11-18-linked, not committed)
+- Deployed 2026-11-18 as vishai:2026-11-18-linked (rollback `vishai-fixed-prev` = scriptjobs image; `sj-001` and `sj-002-step-transaction` applied). User's real job: step on NW-SQL-PR-20 db wbst_gswr_pr using linked server AzureSQLGSWBatch3 (`EXEC (...) AT`) failed with Msg 7391 before the fix; re-run it and confirm the log says "batch by batch without a wrapping transaction (it uses linked server AzureSQLGSWBatch3)". Acceptance on Docker (user checking): Migration > Scheduled script jobs > New job with one step on a COPY database of an on-prem server and one on an Azure SQL Database (both with Allow changes), Save, approve by typing the name, Run now > Succeeded with both platforms shown in the flow; set a schedule a few minutes ahead and see the run appear on the timeline.
+- First real Azure SQL Database target: check platform detection ("Azure SQL Database" in Test), that a step that runs an EXEC on Azure commits, and the failure e-mail (NotifyOn = failure with a real address).
+- Browser QA: `python tests/qa/qa_script_jobs.py` with the app on a LocalDB application database (see the recipe in `tests/qa/README.md`; creates/drops SjQaA and SjQaB).
+- Possible follow-ups: pause a job between steps until a person confirms; run one step on many targets at once (fan-out); add the five `rpt.Sj*` tables to `database/VishAiDb`.
+
+## DB Migration retry from the failed point (built 2026-11-11, deployed as vishai:2026-11-11-mig-retry, not committed)
+- Deploy when the user asks (migration `mig-001-retry-from-failed-point` runs at startup). Acceptance on Docker: on COPY databases, make one table fail (for example a CHECK constraint on the destination), open Migration runs, see "Migration paused at <table>, batch <n>", fix it, Retry Failed Step, completed with no duplicates; Attempts & recovery tab lists both attempts.
+- Stale browser check: `tests/qa/qa_migration_wizard.py` line 16 looks for the old top navbar link "DB Migration"; change it to the sidebar group (`#va-side` text "Migration") when next touching that file.
+- Possible follow-up: batch-level detail and fencing for hybrid runs (`ScriptExecutor`).
+
+## Post 10x Migration (built 2026-11-11, deployed as vishai:2026-11-11-postmig, not committed)
+- Deploy when the user asks: `docker build -t vishai:<date>-postmig .`, then the usual swap keeping `vishai-fixed-prev`. Migration `pm-001-post-migration` runs at startup. Acceptance on Docker: Post 10x Migration → All menus → add "User migration", upload a script, choose a COPY database as target, Check, type the name, Run → Completed; the menu appears in the left menu.
+- Next phase (user said): data migration activity (copy rows source → target across servers), likely reusing the DB Migration engine (`Services/Migration`) from inside a menu. Agree the design with the user first.
+- Browser QA: `tests/qa/qa_post_migration.py` (app on a LocalDB application database, creates/drops PmQaTgt and PmQaSrc).
+- `qa_shell.py` "first click sorts ascending" / "second click sorts descending" fail on the QA app database (only one user, so `/Admin/Users` has one row). Re-run with a second user before treating it as a regression.
+- Database project `database/VishAiDb`: add the five `rpt.Pm*` tables.
+
 ## ZnodeUpgrade follow-ups (simple flow rebuilt 2026-10-31)
-- 2026-11-04: Resume of a stopped run, queued-run recovery and the audit-length fix are in code and QA'd (full suite 1441/1441, qa_znode_flow 51/51) but NOT deployed: the user asked to fix and test first. Deploy only when they ask (`docker build -t vishai:<date>-resume .`, then the usual swap keeping `vishai-fixed-prev`). Acceptance on Docker: stop a run during a script, press ▶ Resume, see the same run # continue at the same step number.
+- 2026-11-04: Resume of a stopped run, queued-run recovery and the audit-length fix: deployed as vishai:2026-11-04-resume and committed (150bbc4, branch feature/znode-upgrade, not merged into main). Acceptance on Docker: stop a run during a script, press ▶ Resume, see the same run # continue at the same step number.
 - `qa_progress.py` "the investigation card names the check it is running" fails on the LocalDB QA app (the investigation finishes before a card is shown). Check whether it is only timing (give it a slower target) or a real regression.
 - Each script now runs as one transaction (2026-11-02, zup-006). First real use: on a copy, make a script fail on purpose, then check that the database shows none of its changes and that Retry After Fix reruns it from batch 1. Watch the log for "runs batch by batch" to see which real Znode scripts cannot be protected (ALTER DATABASE, full-text and similar).
 - Flaky test: `DbaPipelineScenarios.Several_workers_claiming_at_once_never_get_the_same_collector_run` failed in the full suite on 2026-11-02 and 2026-11-03 and passes alone (concurrency under load). Investigate the collector claim under parallel LocalDB load.
 - Run `tests/qa/qa_znode_flow.py` after any ZnodeUpgrade change (app on a LocalDB application database, see its docstring; the start recipe is the one in `tests/qa/README.md` with `ConnectionStrings__SchedulerDb` pointed at a scratch LocalDB database).
-- Git: history cleanup, instant stop, one-notice progress, step tracker, Toolkit database checkboxes, UI polish, version fix, after-upgrade scripts, Save project, project picker and the per-script transaction are not committed yet. Commit only when the user asks.
 - Deploy: migration `zup-002-script-library-revisions` runs at startup (new `rpt.ZupLib*`/`rpt.ZupUpgrade*` tables; zup-001 library files are copied in as revision 1; zup-001 tables stay unused). Then the Docker swap (keep a rollback container; `--add-host "ACL-417:host-gateway"`).
 - First real use: on a COPY of a 9.x database, open `/ZnodeUpgrade`, Manage Upgrade Scripts → upload the real scripts once, set the Step order, check each detected From/To (set by hand where "?"), then Check Version and run to an intermediate step first. Record findings in `docs/znode-upgrade/README.md` ("Not verified").
 - Browser QA: `tests/qa/qa_znode_upgrade.py` (rewritten for the new page; needs the app on a LocalDB application database, creates `ZupQaTgt`). Not run yet after the rebuild.

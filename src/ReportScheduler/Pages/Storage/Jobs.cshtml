@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Storage jobs"; ViewData["AzsMode"] = "jobs"; ViewData["AzsIcon"] = "🧹"; ViewData["AzsBlurb"] = "Scheduled inventory scans and cleanups. A cleanup is a dry run until an administrator approves it for deleting."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-jobs.js" asp-append-version="true"></script>
+}

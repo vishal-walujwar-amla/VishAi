@@ -43,6 +43,53 @@ public static class TransientErrors
 }
 
 /// <summary>Retries a batch with exponential back-off and jitter. Because every batch is idempotent, a retry can never duplicate rows.</summary>
+/// <summary>What kind of failure stopped a table, so the person knows what to fix before retrying. Pure, unit-tested.</summary>
+public static class ErrorKinds
+{
+    public const string Timeout = "timeout", Connection = "connection", Permission = "permission", Data = "data", Schema = "schema", PlanChanged = "plan-changed", Other = "other";
+    private static readonly HashSet<int> PermissionNumbers = new() { 229, 230, 262, 297, 300, 916, 18456, 40532 };
+    private static readonly HashSet<int> DataNumbers = new() { 515, 547, 2601, 2627, 8152, 2628, 241, 242, 245, 8114, 8115, 220, 232, 517, 8169, 9809 };
+    private static readonly HashSet<int> SchemaNumbers = new() { 207, 208, 213, 4902, 1913, 2705, 110, 109 };
+    private static readonly HashSet<int> ConnectionNumbers = new() { 53, 233, 10053, 10054, 10060, 10061, 11001, 4060, 40613, 40197, 40501, 49918, 49919, 49920, 1205, 64, 121, 20, 0 };
+
+    public static string Of(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is PlanChangedException) return PlanChanged;
+            if (e is TimeoutException) return Timeout;
+            if (e is SqlException se)
+            {
+                var nums = se.Errors.Cast<SqlError>().Select(x => x.Number).Append(se.Number).ToList();
+                if (nums.Contains(-2)) return Timeout;
+                if (nums.Any(PermissionNumbers.Contains)) return Permission;
+                if (nums.Any(DataNumbers.Contains)) return Data;
+                if (nums.Any(SchemaNumbers.Contains)) return Schema;
+                if (nums.Any(ConnectionNumbers.Contains) || se.Class >= 20) return Connection;
+                return Other;
+            }
+            if (e is IOException or System.Net.Sockets.SocketException) return Connection;
+            if (e is InvalidOperationException io && io.Message.Contains("connection", StringComparison.OrdinalIgnoreCase)) return Connection;
+        }
+        return Other;
+    }
+
+    /// <summary>One plain sentence on what to do before "Retry Failed Step".</summary>
+    public static string Advice(string? kind) => kind switch
+    {
+        Timeout => "The destination or source did not answer in time (a lock, a slow disk or a large batch). Check for blocking sessions or raise the command timeout, then retry.",
+        Connection => "The connection was lost. Check that both servers are reachable (network, firewall, server online), then retry.",
+        Permission => "The login lacks a permission. Grant it (the error names the object), then retry.",
+        Data => "A row was rejected by a constraint (duplicate key, missing parent, value too long or NULL). Fix the data on the source or the destination, then retry.",
+        Schema => "A table or column is missing or different. Fix the structure (or the plan), then retry; the check before retrying compares the structure with the committed batches.",
+        PlanChanged => "The table's structure or mapping changed since rows were copied. Review it, then use Restart table or start a new run.",
+        _ => "Read the error, fix the cause, then retry. Completed work is kept."
+    };
+}
+
+/// <summary>The table's mapping, keys or schema differ from the ones its committed batches were written with: resuming blindly could mix two shapes.</summary>
+public sealed class PlanChangedException : Exception { public PlanChangedException(string m) : base(m) { } }
+
 public sealed class RetryPolicy
 {
     private readonly int _max; private readonly Func<TimeSpan, CancellationToken, Task> _delay; private readonly Random _rng = new();

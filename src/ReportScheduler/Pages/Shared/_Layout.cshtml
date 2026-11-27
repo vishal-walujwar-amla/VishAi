@@ -1,3 +1,5 @@
+@inject ReportScheduler.Services.PostMigration.PmMenuCache PmMenus
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersions
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="light">
 <head>
@@ -31,6 +33,9 @@
     var roleName = User.FindFirst("kind")?.Value == "custom" ? (User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Custom role")
         : User.IsInRole("Admin") ? "Administrator" : User.IsInRole("Operator") ? "DBA Operator" : "Viewer";
     var isDashboard = here?.Tile == NavCatalog.Home;
+    // The ZnodeUpgrade menu lists the Post 10x Migration menus administrators added under "Post Migration Scripts"; /PostMigration/{id} highlights that menu
+    var pmMatch = System.Text.RegularExpressions.Regex.Match(path, @"^/PostMigration/(\d+)/?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    int? pmHere = pmMatch.Success ? int.Parse(pmMatch.Groups[1].Value) : null;
 }
 <body class="@(authed ? "va-app" : "va-public")">
 <a class="va-skip" href="#va-content">Skip to content</a>
@@ -53,7 +58,7 @@
                 @foreach (var t in NavCatalog.TopLevelFor(User))
                 {
                     var on = here?.Group == t.Group && !isDashboard;
-                    <a class="va-side-link va-side-top @(on ? "active" : "")" data-label="@(t.Title.ToLowerInvariant() + (t.Url == "/Profiler" ? " sp diagnostics fix review fix history" : " upgrade history znodemultifront"))" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.Url == "/Profiler"){<span class="va-side-badge d-none" id="va-fix-badge" aria-label="fixes awaiting review"></span>}</a>
+                    <a class="va-side-link va-side-top @(on ? "active" : "")" data-label="@(t.Title.ToLowerInvariant() + " sp diagnostics fix review fix history")" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.Url == "/Profiler"){<span class="va-side-badge d-none" id="va-fix-badge" aria-label="fixes awaiting review"></span>}</a>
                 }
                 @foreach (var g in NavCatalog.SidebarFor(User))
                 {
@@ -66,8 +71,18 @@
                         <div class="va-side-items @(open ? "show" : "")" id="@gid" role="group" aria-label="@g.Key">
                             @foreach (var t in g)
                             {
-                                var on = here?.Tile == t;
-                                <a class="va-side-link @(on ? "active" : "")" data-label="@t.Title.ToLowerInvariant()" href="@t.Url" aria-current="@(on ? "page" : null)" target="@(t.External ? "_blank" : null)" rel="@(t.External ? "noopener" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.External){<span class="va-ext" aria-label="opens in a new tab">↗</span>}</a>
+                                var on = here?.Tile == t && pmHere is null;
+                                var extra = t.Url switch { "/ZnodeUpgrade" => " upgrade history znodemultifront 9x 10x", "/PostMigration" => " post 10x migration menus", "/ScriptJobs" => " sql agent cron schedule linked server sync", _ => "" };
+                                <a class="va-side-link @(on ? "active" : "")" data-label="@(t.Title.ToLowerInvariant() + extra)" href="@t.Url" aria-current="@(on ? "page" : null)" target="@(t.External ? "_blank" : null)" rel="@(t.External ? "noopener" : null)" title="@t.Description"><span class="ico" aria-hidden="true">@t.Icon</span><span class="lbl">@t.Title</span>@if (t.External){<span class="va-ext" aria-label="opens in a new tab">↗</span>}</a>
+                                @* the Post 10x Migration menus administrators add, nested under "Post Migration Scripts" *@
+                                if (t.Url == "/PostMigration")
+                                {
+                                    foreach (var m in await PmMenus.GetAsync())
+                                    {
+                                        var onm = pmHere == m.Id;
+                                        <a class="va-side-link va-side-sub @(onm ? "active" : "")" data-label="@(m.Name.ToLowerInvariant() + " post 10x migration")" href="/PostMigration/@m.Id" aria-current="@(onm ? "page" : null)" title="@m.Name: scripts and runs"><span class="ico" aria-hidden="true">@m.Icon</span><span class="lbl">@m.Name</span></a>
+                                    }
+                                }
                             }
                         </div>
                     </div>
@@ -105,7 +120,12 @@
                     <h1 class="va-page-title">@(string.IsNullOrEmpty(title) ? "VishAi Console" : title)</h1>
                 </div>
                 <div class="va-top-actions">
-                    <a id="va-bell" class="va-icon-btn alert-bell no-busy" href="/Monitor/Alerts" title="Alerts" aria-label="Alerts">🔔<span class="badge rounded-pill bg-danger d-none">0</span></a>
+                    @{ string Js(string f) => FileVersions.AddFileVersionToPath(Context.Request.PathBase, "/js/" + f); }
+                    <a id="va-bell" class="va-icon-btn alert-bell no-busy" href="/Monitor/Alerts" title="Alerts" aria-label="Alerts"
+                       data-can-view="@(NavCatalog.CanCall(User, "GET", "/api/monitor/alerts") ? "1" : "0")"
+                       data-can-ack="@(NavCatalog.CanCall(User, "POST", "/api/monitor/alerts/ack") ? "1" : "0")"
+                       data-can-fix="@(NavCatalog.CanCall(User, "GET", "/api/monitor/fix/1") && NavCatalog.CanCall(User, "POST", "/api/monitor/actions/run") ? "1" : "0")"
+                       data-js-monitor="@Js("monitor.js")" data-js-alerts="@Js("alerts-page.js")" data-js-charts="@Js("charts.js")" data-js-dba="@Js("dba.js")" data-js-fix="@Js("alert-fix.js")">🔔<span class="badge rounded-pill bg-danger d-none">0</span></a>
                     <button type="button" class="va-icon-btn no-busy" data-theme-toggle aria-label="Switch colour theme">🌙</button>
                     <div class="dropdown">
                         <button type="button" class="va-user no-busy" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu">
@@ -167,6 +187,7 @@ else
     <script src="~/js/sidebar.js" asp-append-version="true"></script>
     <div id="va-toasts" aria-live="assertive"></div>
     <script src="~/js/alerts.js" asp-append-version="true"></script>
+    <script src="~/js/alert-center.js" asp-append-version="true"></script>
     <script src="~/js/vishai-chat.js" asp-append-version="true"></script>
     <script src="~/js/vishai-widget.js" asp-append-version="true"></script>
     <script src="~/js/sage.js" asp-append-version="true"></script>

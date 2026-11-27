@@ -717,6 +717,38 @@ public class MigrationRun
     public string? PreflightJson { get; set; }
     public string? ScriptDir { get; set; }
     public string? JobId { get; set; }
+    /// <summary>The attempt that owns the run. A new attempt takes a new id; an older worker whose id no longer matches is fenced off and may not commit or checkpoint.</summary>
+    public Guid? LeaseId { get; set; }
+    /// <summary>The owning worker is alive (written every 15 s). Null after a clean host shutdown, so the re-queued job can take over at once.</summary>
+    public DateTime? HeartbeatUtc { get; set; }
+    /// <summary>The last committed checkpoint (real progress), separate from the heartbeat: a long batch is alive without progress.</summary>
+    public DateTime? ProgressUtc { get; set; }
+    public int Attempt { get; set; }
+    /// <summary>What the next attempt is for: start, retry-failed, resume, force (shown in the attempt history).</summary>
+    public string? PendingKind { get; set; }
+    public string? PendingBy { get; set; }
+    public DateTime? CancelRequestedUtc { get; set; }
+}
+
+/// <summary>One attempt of a run (first start, retry of a failed step, resume, take-over): who, when, where it stopped and how it ended.</summary>
+public class MigrationRunAttempt
+{
+    public long Id { get; set; }
+    public Guid RunId { get; set; }
+    public int AttemptNo { get; set; }
+    public string Kind { get; set; } = "start";
+    public Guid LeaseId { get; set; }
+    public string? StartedBy { get; set; }
+    public DateTime StartedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? EndedUtc { get; set; }
+    /// <summary>running, completed, failed, cancelled, interrupted, fenced</summary>
+    public string Outcome { get; set; } = "running";
+    public string? FailedTable { get; set; }
+    public int? FailedBatch { get; set; }
+    public string? ErrorKind { get; set; }
+    public string? Error { get; set; }
+    /// <summary>Where the work stood when the attempt began, e.g. "3 of 4 table(s) done; dbo.C after batch 3".</summary>
+    public string? Checkpoint { get; set; }
 }
 
 public class MigrationRunTable
@@ -741,6 +773,15 @@ public class MigrationRunTable
     public string? Error { get; set; }
     public DateTime? StartedUtc { get; set; }
     public DateTime? FinishedUtc { get; set; }
+    /// <summary>The batch being written when the run stopped (its checkpoint was not saved): reconciled against the destination before it is retried.</summary>
+    public int? InFlightBatch { get; set; }
+    public string? InFlightToJson { get; set; }
+    public int? FailedBatch { get; set; }
+    /// <summary>timeout, connection, permission, data, schema, plan-changed, other: tells the person what to fix.</summary>
+    public string? ErrorKind { get; set; }
+    public DateTime? LastProgressUtc { get; set; }
+    /// <summary>Hash of the table's column mapping, keys and apply statement when its first batch ran; a different hash on resume means the plan or schema changed.</summary>
+    public string? JobHash { get; set; }
 }
 
 public class MigrationRunLog

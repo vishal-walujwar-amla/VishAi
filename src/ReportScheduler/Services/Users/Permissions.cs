@@ -21,6 +21,9 @@ public static class Permissions
         new("view.dba", "DBA Intelligence", "Backup compliance, disk forecasts, incidents and recommendations (read-only).", "Can open", "dba", new[] { "/Dba", "/api/dba" }),
         new("view.profiler", "SQL Profiler and fixes", "See captures (parameter values redacted), diagnostics, the fix review queue and fix history.", "Can open", "profiler", new[] { "/Profiler", "/api/profiler" }),
         new("view.znode", "ZnodeUpgrade", "Check a database's Znode version, see the shared upgrade scripts and the upgrade history (read-only).", "Can open", "znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }),
+        new("view.scriptjobs", "Scheduled script jobs", "See the scheduled script jobs, their steps and scripts, the runs, diagrams and logs (read-only).", "Can open", "scriptjobs", new[] { "/ScriptJobs", "/api/script-jobs" }),
+        new("view.postmig", "Post 10x Migration", "See the Post 10x Migration menus, their scripts and the run history (read-only).", "Can open", "postmig", new[] { "/PostMigration", "/api/post-migration" }),
+        new("view.azstorage", "Azure Storage (read only)", "See the Azure Storage Command Center: storage dashboards, connected accounts (never their secrets), containers and file lists, backup inventory, retention policies, storage jobs, runs and the storage audit.", "Can open", "azstorage", new[] { "/Storage", "/api/azure-storage" }),
 
         // ---- what it may change
         new("reports.manage", "Create and edit reports", "Write report queries, set recipients and schedules, run them now.", "Can change", "reports", new[] { "/Reports/Edit" }),
@@ -44,6 +47,12 @@ public static class Permissions
         new("profiler.deploy", "Profiler: apply fixes", "Apply an approved candidate to its target database (typed confirmation, live hash check).", "Can change", "profiler", new[] { "/Profiler", "/api/profiler" }),
         new("profiler.rollback", "Profiler: roll back fixes", "Restore the original definition of an applied fix.", "Can change", "profiler", new[] { "/Profiler", "/api/profiler" }),
         new("znode.run", "ZnodeUpgrade: run upgrades", "Choose the scripts and their sequence for a database and run the upgrade; decide on errors (retry, ignore with a reason, stop). Uploading and editing the shared scripts stays with administrators.", "Can change", "znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }),
+        new("postmig.run", "Post 10x Migration: run scripts", "Run the scripts of a Post 10x Migration menu on a chosen target (and source) database; stop, continue or skip on errors. Adding menus and uploading scripts stays with administrators.", "Can change", "postmig", new[] { "/PostMigration", "/api/post-migration" }),
+        new("scriptjobs.edit", "Scheduled script jobs: create and edit", "Create jobs of T-SQL steps on added instances, change their steps and schedule, switch them on or off. A changed job does not run until an administrator approves it again.", "Can change", "scriptjobs", new[] { "/ScriptJobs", "/api/script-jobs" }),
+        new("scriptjobs.run", "Scheduled script jobs: run", "Run an approved job now, stop a run, retry a run from the failed step.", "Can change", "scriptjobs", new[] { "/ScriptJobs", "/api/script-jobs" }),
+        new("azstorage.files", "Azure Storage: files (developer)", "Download and preview files, upload new files and copy files to a new name in the storage accounts the role may use. Nothing can be overwritten or deleted.", "Can change", "azstorage", new[] { "/Storage", "/api/azure-storage" }),
+        new("azstorage.manage", "Azure Storage: manage (storage administrator)", "Delete, move and rename files, change tiers, metadata and tags, create links and containers, edit retention policies, classification rules and storage jobs, run dry runs. Approving deleting jobs, deleting containers and connecting accounts stay with administrators. Deleting the backups a dry run listed needs \"Delete backups\".", "Can change", "azstorage", new[] { "/Storage", "/api/azure-storage" }),
+        new("azstorage.delete", "Azure Storage: delete backups (DBA)", "Run a cleanup dry run and delete exactly the backups it listed, after typing the container name. Every delete is checked against the file's version (ETag), skips protected files and is written to the storage audit. Give it to the DBAs who clean up backups.", "Can change", "azstorage", new[] { "/Storage", "/api/azure-storage" }),
         new("config.manage", "Email and backup settings", "SMTP / SendGrid settings and backup storage accounts.", "Can change", null, new[] { "/Configure", "/Backups/Settings" }),
     };
 
@@ -64,12 +73,14 @@ public static class Permissions
 public static class RoleAccess
 {
     private static readonly string[] NeverGrantable = { "/Admin", "/Account/Admin", "/hangfire" };
+    public const string UpgradeCenter = "/UpgradeCenter";
 
     private static readonly (string Area, string[] Prefixes)[] Areas =
     {
         ("reports", new[] { "/Reports" }), ("backups", new[] { "/Backups" }), ("servers", new[] { "/Databases" }),
         ("monitor", new[] { "/Monitor", "/api/monitor" }), ("insights", new[] { "/Insights", "/api/insights" }), ("dba", new[] { "/Dba", "/api/dba" }), ("vishai", new[] { "/VishAI", "/api/vishai" }), ("profiler", new[] { "/Profiler", "/api/profiler" }),
-        ("znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }),
+        ("znode", new[] { "/ZnodeUpgrade", "/api/znode-upgrade" }), ("postmig", new[] { "/PostMigration", "/api/post-migration" }),
+        ("scriptjobs", new[] { "/ScriptJobs", "/api/script-jobs" }), ("azstorage", new[] { "/Storage", "/api/azure-storage" }),
     };
 
     private static bool Matches(string path, IEnumerable<string> prefixes) =>
@@ -89,7 +100,10 @@ public static class RoleAccess
         // The profiler is closed to built-in Viewers; a custom role opens it with view.profiler (reading) or any profiler.* permission.
         // The API checks the specific permission of every action itself (ProfilerRights).
         // ZnodeUpgrade works the same way (view.znode / znode.run, checked per endpoint by ZupRights).
-        if (area is "profiler" or "znode") return true;
+        if (area is "profiler" or "znode" or "postmig" or "scriptjobs" or "azstorage") return true;
+        // The ZnodeUpgrade hub shows only the parts the person may open; it is reachable with any of the three areas.
+        if (path.Equals(UpgradeCenter, StringComparison.OrdinalIgnoreCase))
+            return Permissions.All.Any(p => p.Area is "znode" or "postmig" or "scriptjobs" && has.Contains(p.Key));
         if (ViewerAccess.IsAllowed(method, path)) return true;
         if (has.Contains("dba.operate") && ViewerAccess.IsAllowedForOperator(method, path)) return true;
         foreach (var p in Permissions.All)

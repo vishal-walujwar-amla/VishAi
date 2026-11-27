@@ -74,10 +74,35 @@
     return h;
   }
 
+  function when(u) { return u ? new Date(u + (/Z$/.test(u) ? '' : 'Z')).toLocaleString() : ''; }
+  var KIND = { start: 'First start', 'retry-failed': 'Retry Failed Step', resume: 'Resume Remaining Migration', force: 'Force take-over', takeover: 'Automatic take-over (worker stopped)' };
+  var OUTCOME = { running: 'primary', completed: 'success', failed: 'danger', cancelled: 'warning', interrupted: 'secondary', fenced: 'dark' };
+
+  /** "Retry from the failed point": where it stopped, what to fix, and the actions. Text only; the server decides what is allowed. */
+  function recoveryHtml(rec) {
+    var a = rec && rec.assessment; if (!a || a.status === 'completed' || a.status === 'running' || a.status === 'queued' || a.status === 'draft' || a.status === 'preflighted' || a.status === 'approved') return '';
+    var kind = { failed: 'danger', 'plan-changed': 'danger', cancelled: 'warning', interrupted: 'warning', stuck: 'info', stopping: 'warning' }[a.status] || 'secondary';
+    var h = '<div class="alert alert-' + kind + ' small mb-2" role="status" id="mg-recover"><div class="fw-semibold">' + esc(a.message) + '</div>' +
+      '<div class="mt-1">Last checkpoint: ' + esc(a.checkpoint) + (a.lastProgressUtc ? ' · last progress ' + esc(when(a.lastProgressUtc)) : '') + (a.heartbeatUtc ? ' · worker last seen ' + esc(when(a.heartbeatUtc)) : '') + '</div>' +
+      (a.advice ? '<div class="mt-1">What to fix: ' + esc(a.advice) + '</div>' : '') +
+      '<div class="d-flex flex-wrap gap-2 mt-2" id="mg-recover-actions"></div><div id="mg-recover-out" class="mt-2"></div>';
+    var failed = (rec.tables || []).filter(function (t) { return t.state === 'failed' || t.error; });
+    h += '<div class="d-none mt-2" id="mg-recover-error">' + (failed.length ? failed.map(function (t) { return '<div class="border rounded p-2 mb-1 bg-body"><b>' + esc(t.table) + '</b>' + (t.failedBatch ? ', batch ' + t.failedBatch : '') + (t.errorKind ? ' <span class="badge text-bg-secondary">' + esc(t.errorKind) + '</span>' : '') + '<div class="text-danger">' + esc(t.error || '') + '</div>' + (t.advice ? '<div class="text-muted">' + esc(t.advice) + '</div>' : '') + '<div class="text-muted">' + n(t.batches) + ' batch(es) committed and kept' + (t.inFlightBatch ? '; batch ' + t.inFlightBatch + ' is reconciled against the destination before it is retried' : '') + '.</div></div>'; }).join('') : '<div>' + esc(rec.run.error || 'No table error was recorded; see the log.') + '</div>') + '</div></div>';
+    return h;
+  }
+
+  function attemptsHtml(rec) {
+    var list = (rec && rec.attempts) || [];
+    if (!list.length) return '<div class="text-muted small">No attempt has run yet.</div>';
+    return '<div class="small text-muted mb-1">Every start, retry, resume and take-over of this run, with where the work stood when it began and how it ended.</div><div class="mg-tbl"><table class="table table-sm small"><thead><tr><th>#</th><th>What</th><th>By</th><th>Started</th><th>Ended</th><th>Checkpoint at start</th><th>Outcome</th></tr></thead><tbody>' +
+      list.map(function (x) { return '<tr><td>' + x.attemptNo + '</td><td>' + esc(KIND[x.kind] || x.kind) + '</td><td>' + esc(x.startedBy || '') + '</td><td class="text-nowrap">' + esc(when(x.startedUtc)) + '</td><td class="text-nowrap">' + esc(when(x.endedUtc)) + '</td><td>' + esc(x.checkpoint || '') + '</td><td><span class="badge text-bg-' + (OUTCOME[x.outcome] || 'secondary') + '">' + esc(x.outcome) + '</span>' + (x.failedTable ? '<div class="text-danger">' + esc(x.failedTable) + (x.failedBatch ? ', batch ' + x.failedBatch : '') + (x.errorKind ? ' (' + esc(x.errorKind) + ')' : '') + '</div>' : '') + (x.error && !x.failedTable ? '<div class="text-danger">' + esc(x.error) + '</div>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  }
+
   /** Mounts the viewer of one run into a container. Returns {stop()}. */
   MG.runView = function (box, runId, opts) {
-    opts = opts || {}; var timer = null, lastLog = 0, stopped = false, logs = [], data = null;
-    box.innerHTML = '<div class="mg-run"><div class="mg-run-head mb-2"></div><div class="mg-run-actions mb-3"></div><ul class="nav nav-pills small mb-2"><li class="nav-item"><button class="nav-link active no-busy" data-tab="progress" type="button">Progress</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="preflight" type="button">Preflight</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="report" type="button">Report &amp; reconciliation</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="package" type="button">Script package</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="log" type="button">Log</button></li></ul><div class="mg-run-body"></div></div>';
+    opts = opts || {}; var timer = null, lastLog = 0, stopped = false, logs = [], data = null, rec = null, recKey = '';
+    box.innerHTML = '<div class="mg-run"><div class="mg-run-head mb-2"></div><div class="mg-run-recover"></div><div class="mg-run-actions mb-3"></div><ul class="nav nav-pills small mb-2"><li class="nav-item"><button class="nav-link active no-busy" data-tab="progress" type="button">Progress</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="preflight" type="button">Preflight</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="report" type="button">Report &amp; reconciliation</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="package" type="button">Script package</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="attempts" type="button">Attempts &amp; recovery</button></li><li class="nav-item"><button class="nav-link no-busy" data-tab="log" type="button">Log</button></li></ul><div class="mg-run-body"></div></div>';
+    var recover = box.querySelector('.mg-run-recover');
     var head = box.querySelector('.mg-run-head'), actions = box.querySelector('.mg-run-actions'), body = box.querySelector('.mg-run-body'), tab = opts.tab || 'progress';
     box.querySelectorAll('[data-tab]').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === tab); });
     box.querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { tab = b.dataset.tab; box.querySelectorAll('[data-tab]').forEach(function (x) { x.classList.toggle('active', x === b); }); draw(); if (tab === 'package') loadPackage(); }); });
@@ -98,10 +123,35 @@
           actions.appendChild(wrap);
           wrap.querySelector('#mg-approve-go').addEventListener('click', function () { MG.api('POST', '/runs/' + runId + '/approve', { typedDatabase: wrap.querySelector('#mg-approve-db').value, allowDeletes: wrap.querySelector('#mg-approve-del').checked }).then(function () { MG.toast('Approved'); refresh(); }).catch(function (e) { MG.toast(e.message); }); });
         }
-        if (r.state === 'approved' || ((r.state === 'failed' || r.state === 'cancelled') && r.approvedBy && r.planMatchesApproval)) act(r.state === 'approved' ? 'Start the migration' : 'Resume the migration', 'btn-success', function () { return MG.api('POST', '/runs/' + runId + '/start'); }, 'Continues from the last checkpoint');
+        if (r.state === 'approved') act('Start the migration', 'btn-success', function () { return MG.api('POST', '/runs/' + runId + '/start'); });
       }
       if (mode === 'script' && r.state === 'completed') act('I ran the scripts: save watermarks', 'btn-outline-secondary', function () { return MG.api('POST', '/runs/' + runId + '/watermarks').then(function (x) { MG.toast('Watermarks saved for ' + x.saved + ' table(s)'); }); }, 'Incremental plans continue from here next time');
       if (data.report) act('Download report (JSON)', 'btn-outline-secondary', function () { location.href = '/api/migration/runs/' + runId + '/report'; return Promise.resolve(); });
+    }
+
+    function drawRecovery() {
+      var a = rec && rec.assessment, key = a ? a.status + '|' + a.message + '|' + a.checkpoint + '|' + (a.heartbeatUtc || '') + '|' + (rec.attempts || []).length : '';
+      if (key === recKey) return; recKey = key;
+      recover.innerHTML = recoveryHtml(rec);
+      var bar = recover.querySelector('#mg-recover-actions'); if (!bar) return;
+      var out = recover.querySelector('#mg-recover-out');
+      function btn(label, cls, fn, id, local) { var b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm ' + cls + ' no-busy'; b.textContent = label; if (id) b.id = id; b.addEventListener('click', function () { b.disabled = true; if (!local) out.innerHTML = ''; Promise.resolve(fn()).then(function () { if (!local) { recKey = ''; refresh(); } }, function (e) { out.innerHTML = '<div class="alert alert-danger py-1 mb-0">' + esc(e.message) + '</div>'; }).then(function () { b.disabled = false; }); }); bar.appendChild(b); }
+      function retry(kind) { return MG.api('POST', '/runs/' + runId + '/retry', { kind: kind }).then(function () { MG.toast('Continuing from the last checkpoint'); }); }
+      a.actions.forEach(function (x) {
+        if (x === 'retry-failed') btn('↻ Retry Failed Step', 'btn-success', function () { return retry('retry-failed'); }, 'mg-retry-failed');
+        if (x === 'resume') btn('▶ Resume Remaining Migration', 'btn-success', function () { return retry('resume'); }, 'mg-resume');
+        if (x === 'force') btn('Force take-over', 'btn-outline-danger', function () { if (confirm('Take the run over from the worker that does not stop? It is fenced off: it can no longer commit or move a checkpoint.')) return retry('force'); }, 'mg-force');
+        if (x === 'stop') btn('■ Stop', 'btn-outline-danger', function () { return MG.api('POST', '/runs/' + runId + '/cancel'); }, 'mg-stop');
+        if (x === 'restart-table' && a.table) btn('Restart table ' + a.table, 'btn-outline-warning', function () { if (confirm('Start ' + a.table + ' again from its first batch? Rows already on the destination are matched by key and not duplicated.')) return MG.api('POST', '/runs/' + runId + '/restart-table', { table: a.table }); }, 'mg-restart-table');
+        if (x === 'view-error') btn('View Error', 'btn-outline-secondary', function () { recover.querySelector('#mg-recover-error').classList.toggle('d-none'); }, 'mg-view-error', true);
+      });
+      if (a.actions.indexOf('retry-failed') >= 0 || a.actions.indexOf('resume') >= 0 || a.actions.indexOf('restart-table') >= 0)
+        btn('Check again', 'btn-outline-primary', function () {
+          return MG.api('POST', '/runs/' + runId + '/revalidate').then(function (v) {
+            out.innerHTML = v.ok ? '<div class="alert alert-success py-1 mb-0">✔ Both servers answer and every table still matches its committed batches. You can continue.</div>'
+              : '<div class="alert alert-danger py-1 mb-0">' + v.issues.map(function (i) { return esc(i.text); }).join('<br>') + '</div>';
+          });
+        }, 'mg-revalidate', true);
     }
 
     function draw() {
@@ -111,6 +161,7 @@
       if (tab === 'progress') body.innerHTML = progressHtml(data.tables);
       else if (tab === 'preflight') body.innerHTML = preflightHtml(data.preflight);
       else if (tab === 'report') body.innerHTML = data.report ? reportHtml(data.report) : '<div class="text-muted small">The report appears when the run finishes.</div>';
+      else if (tab === 'attempts') body.innerHTML = attemptsHtml(rec);
       else if (tab === 'log') body.innerHTML = '<div class="mg-tbl" style="max-height:420px"><table class="table table-sm small"><tbody>' + logs.map(function (l) { return '<tr class="' + (l.level === 'error' ? 'table-danger' : l.level === 'warn' ? 'table-warning' : '') + '"><td class="text-nowrap">' + esc(new Date(l.atUtc + (/Z$/.test(l.atUtc) ? '' : 'Z')).toLocaleTimeString()) + '</td><td class="text-nowrap">' + esc(l.table || '') + '</td><td>' + esc(l.message) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     }
 
@@ -126,7 +177,8 @@
 
     function refresh() {
       if (stopped) return Promise.resolve();
-      return MG.api('GET', '/runs/' + runId).then(function (d) { data = d; drawActions(); if (tab !== 'package') draw(); return MG.api('GET', '/runs/' + runId + '/logs?after=' + lastLog); })
+      return MG.api('GET', '/runs/' + runId).then(function (d) { data = d; return MG.api('GET', '/runs/' + runId + '/recovery').catch(function () { return null; }); })
+        .then(function (rc) { rec = rc; drawRecovery(); drawActions(); if (tab !== 'package') draw(); return MG.api('GET', '/runs/' + runId + '/logs?after=' + lastLog); })
         .then(function (l) { if (l.length) { logs = logs.concat(l); lastLog = l[l.length - 1].id; if (tab === 'log') draw(); } })
         .catch(function (e) { head.innerHTML = '<div class="alert alert-danger small">' + esc(e.message) + '</div>'; })
         .then(function () { var busy = data && (data.run.state === 'queued' || data.run.state === 'running'); clearTimeout(timer); if (!stopped) timer = setTimeout(refresh, busy ? 2000 : 8000); if (opts.onState && data) opts.onState(data); });

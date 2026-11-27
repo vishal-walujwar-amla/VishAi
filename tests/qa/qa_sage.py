@@ -16,7 +16,8 @@ def ask(text, wait_nav=True):
 q.visit("/Dashboard", 1500)
 q.check(p.locator("#sg-fab").count() == 1, "the Nexus button is on the page")
 box = p.locator("#sg-fab").bounding_box(); vb = p.viewport_size
-q.check(box["x"] < 100 and box["y"] > vb["height"] - 120, "it sits bottom-left (VishAI is bottom-right)")
+side = p.evaluate("() => { const s = document.querySelector('.va-side'); return s ? s.getBoundingClientRect().right : 0; }")
+q.check(box["x"] < side + 100 and box["y"] > vb["height"] - 120, f"it sits bottom-left, beside the side menu (VishAI is bottom-right; x={int(box['x'])}, menu ends at {int(side)})")
 anim = p.evaluate("[getComputedStyle(document.querySelector('#sg-fab')).animationName, getComputedStyle(document.querySelector('#sg-fab .sg-ring')).animationName, getComputedStyle(document.querySelector('#sg-fab .sg-fab-ico')).animationName]")
 q.check(all(a != "none" for a in anim), "button animations run (entrance, pulse ring, swinging compass): " + ",".join(anim))
 p.click("#sg-fab"); p.wait_for_selector("#sg-panel:not(.d-none)", timeout=5000)

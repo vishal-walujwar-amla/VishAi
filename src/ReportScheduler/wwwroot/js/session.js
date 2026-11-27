@@ -11,7 +11,7 @@
     return original.apply(this, arguments).then(function (res) {
       if (res.status === 401 && sameOrigin(url) && !leaving) {
         leaving = true;
-        location.assign('/Login?expired=1');
+        location.assign('/Login?expired=1&ReturnUrl=' + encodeURIComponent(location.pathname + location.search));   // the server only accepts it if it is a page of this site you may open
       }
       return res;
     });

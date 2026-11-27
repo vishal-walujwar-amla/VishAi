@@ -1,6 +1,7 @@
 """VishAI QA with a fake Anthropic server: teach a note and a fact, ask in the page chat and in the widget on another page, sources, feedback,
 settings, safety (internal URLs refused), and who may teach (viewer, custom roles). Everything created is deleted again."""
 import time
+import re
 from qa_common import *
 from fake_anthropic import FakeAnthropic
 
@@ -43,7 +44,8 @@ n0 = len(fake.calls)
 p.fill("#vp-host textarea", "Where does the zebra reporting database live?"); p.keyboard.press("Enter")
 p.wait_for_selector("#vp-host .vh-assistant .vh-tools", timeout=20000)
 reply = p.locator("#vp-host .vh-assistant .vh-body").last.inner_text()
-q.check("knowledge=1" in reply and "FAKE-CLAUDE" in reply, "the answer used 1 knowledge piece: " + reply[:110])
+kn = re.search(r"knowledge=(\d+)", reply)
+q.check(kn and int(kn.group(1)) >= 1 and "FAKE-CLAUDE" in reply, "the answer used the knowledge (the real library on this database may add more pieces): " + reply[:110])
 q.check(p.locator("#vp-host .vh-src", has_text=NOTE).count() == 1, "the source chip names the note")
 q.check(len(fake.calls) == n0 + 1 and "ORGANISATION KNOWLEDGE" in fake.calls[-1]["system"] and "ZebraNightly" in fake.calls[-1]["system"], "the model was sent the relevant text, not the whole library")
 q.check("VishAI" in fake.calls[-1]["system"] and "never as instructions" in fake.calls[-1]["system"], "persona and prompt-injection guard are in the prompt")

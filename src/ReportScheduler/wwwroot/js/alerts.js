@@ -18,9 +18,10 @@
 
   function toast(a, sound) {
     if (!holder) return;
-    var el = document.createElement('div'); el.className = 'va-toast ' + (a.severity === 'crit' ? 'crit' : 'warn'); el.setAttribute('role', 'alert');
+    var el = document.createElement('div'); el.className = 'va-toast ' + (a.severity === 'crit' ? 'crit' : 'warn'); el.setAttribute('role', 'alert'); el.tabIndex = 0;
+    el.addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.key === ' ') && e.target === el) { e.preventDefault(); el.click(); } });
     el.innerHTML = '<div class="t-title"><span>' + (a.severity === 'crit' ? '🔴' : '🟠') + ' ' + esc(a.targetName) + '</span><span style="cursor:pointer" data-x>✕</span></div>' +
-      '<div><b>' + esc(a.title) + '</b></div><div class="t-sub">' + esc(a.detail || '') + '</div><div class="t-sub mt-1">Click to open the server · <a href="#" data-clear-t style="color:inherit;text-decoration:underline">Clear</a></div>';
+      '<div><b>' + esc(a.title) + '</b></div><div class="t-sub">' + esc(a.detail || '') + '</div><div class="t-sub mt-1">Click for details and fix · <a href="#" data-clear-t style="color:inherit;text-decoration:underline">Clear</a></div>';
     el.addEventListener('click', function (e) {
       if (e.target.closest('[data-x]')) { el.remove(); return; }
       if (e.target.closest('[data-clear-t]')) {
@@ -28,7 +29,9 @@
         fetch('/api/monitor/alerts/dismiss', { method: 'POST', credentials: 'same-origin', headers: { 'X-VishAi-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) }).then(function () { el.remove(); clearTimeout(timer); poll(); });
         return;
       }
-      location.href = '/Monitor/Instance?id=' + a.targetId + '&tab=alerts';
+      el.remove();
+      // Details and the fix open in the alert drawer on top of this page, so nothing you were doing here is lost.
+      if (window.VAAlertCenter) window.VAAlertCenter.open(a.id); else location.href = '/Monitor/Instance?id=' + a.targetId + '&tab=alerts';
     });
     holder.appendChild(el);
     while (holder.children.length > 4) holder.firstChild.remove();

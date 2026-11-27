@@ -5,7 +5,7 @@
 @* ZnodeUpgrade: one menu entry, two tabs. *@
 <nav class="mb-3" aria-label="ZnodeUpgrade">
     <ul class="nav nav-tabs">
-        @foreach (var t in NavCatalog.TabsFor(User, NavCatalog.ZnodeUpgrade))
+        @foreach (var t in NavCatalog.TabsFor(User, NavCatalog.ZnodeUpgrade).Where(t => t.Url.StartsWith("/ZnodeUpgrade", StringComparison.OrdinalIgnoreCase)))
         {
             var on = string.Equals(path, t.Url, StringComparison.OrdinalIgnoreCase) || (t.Url == "/ZnodeUpgrade" && string.Equals(path, "/ZnodeUpgrade/Index", StringComparison.OrdinalIgnoreCase));
             <li class="nav-item"><a class="nav-link @(on ? "active" : "")" href="@t.Url" aria-current="@(on ? "page" : null)" title="@t.Description">@t.Icon @(t.Url == "/ZnodeUpgrade" ? "Upgrade" : t.Title)</a></li>

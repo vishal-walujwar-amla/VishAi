@@ -15,14 +15,19 @@ public class LoginModel : PageModel
 
     [BindProperty] public string Username { get; set; } = "";
     [BindProperty] public string Password { get; set; } = "";
+    /// <summary>The page to go back to after signing in (checked by <see cref="LoginReturn.Pick"/>).</summary>
+    [BindProperty(SupportsGet = true)] public string? ReturnUrl { get; set; }
     public string? Error { get; set; }
     public string? Notice { get; set; }
 
     /// <summary>Someone already signed in goes straight to the dashboard; a session that ended says so.</summary>
-    public IActionResult OnGet(bool expired = false, bool signedOut = false)
+    public IActionResult OnGet(string? expired = null, string? signedOut = null)
     {
-        if (User.Identity?.IsAuthenticated == true) return RedirectToPage("/Dashboard");
-        Notice = expired ? "Your session has ended. Sign in again to continue." : signedOut ? "You have signed out." : null;
+        // "1" and "true" both count: session.js sends expired=1, which a bool parameter silently read as false (the notice never showed).
+        static bool On(string? v) => v is "1" || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+        if (User.Identity?.IsAuthenticated == true) return LocalRedirect(LoginReturn.Pick(ReturnUrl, User));   // e.g. another tab already signed in again
+        Notice = On(expired) ? "Your session has ended. Sign in again to continue where you left off." : On(signedOut) ? "You have signed out." : null;
+        if (On(signedOut)) ReturnUrl = null;   // signing out on purpose starts fresh
         return Page();
     }
 
@@ -55,7 +60,7 @@ public class LoginModel : PageModel
         }
         _throttle.RecordSuccess(perUser); _throttle.RecordSuccess(client);
         await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, result.Principal!);
-        // Always the dashboard: a fixed target also means a crafted ReturnUrl can never send someone elsewhere after signing in.
-        return LocalRedirect("/Dashboard");
+        // Back to the page the session ended on, when it is a page on this site the account may open; otherwise the Dashboard.
+        return LocalRedirect(LoginReturn.Pick(ReturnUrl, result.Principal));
     }
 }

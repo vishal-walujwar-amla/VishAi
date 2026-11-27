@@ -15,8 +15,8 @@ p.on("pageerror", lambda e: q.errors.append("pageerror: " + str(e)[:200]))
 p.on("response", lambda r: q.errors.append(f"http {r.status}: {r.url[:140]}") if r.status >= 500 else None)
 
 # ---- install files
-p.goto(BASE + "/Login"); p.fill("#Username", USER); p.fill("#pw", PASSWORD); p.click("button.btn-primary"); p.wait_for_load_state("networkidle")
-q.check(p.url.rstrip("/").endswith("/m"), "signing in on a phone lands in the mobile app: " + p.url)
+p.goto(BASE + "/Login?ReturnUrl=%2Fm"); p.fill("#Username", USER); p.fill("#pw", PASSWORD); p.click("button.btn-primary"); p.wait_for_load_state("networkidle")   # the app's own sign-in link (mobile.js)
+q.check(p.url.rstrip("/").endswith("/m"), "signing in from the mobile app returns to the mobile app: " + p.url)
 man = p.evaluate("fetch('/m.webmanifest').then(r=>r.json())")
 q.check(man["start_url"] == "/m" and man["display"] == "standalone" and any(i["sizes"] == "512x512" and i["type"] == "image/png" for i in man["icons"]) and any(i.get("purpose") == "maskable" for i in man["icons"]), "manifest is installable (standalone, PNG + maskable icons)")
 for icon in ("/img/icon-192.png", "/img/icon-512.png", "/img/icon-maskable-512.png", "/offline.html", "/sw.js"):

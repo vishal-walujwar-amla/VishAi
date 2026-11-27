@@ -21,12 +21,21 @@
     var u = (m[2] || '').toLowerCase(); if (u && u !== '%') { if (!(u in UNITS)) return null; n *= UNITS[u]; }
     return n;
   }
+  // "just now", "5 min ago", "3 h ago", "2 days ago", "12 d ago" (what the pages print for recent times) sort as times
+  var AGO = { s: 1e3, sec: 1e3, second: 1e3, m: 6e4, min: 6e4, minute: 6e4, h: 36e5, hr: 36e5, hour: 36e5, d: 864e5, day: 864e5, w: 6048e5, week: 6048e5, month: 2592e6, year: 31536e6 };
+  function ago(s) {
+    if (/^just now$/i.test(s)) return Date.now();
+    var m = /^(?:[▲▼]\s*)?(\d+(?:\.\d+)?)\s*([a-z]+?)s?\s+ago$/i.exec(s); if (!m) return null;
+    var u = AGO[m[2].toLowerCase()]; return u ? Date.now() - parseFloat(m[1]) * u : null;
+  }
   function date(s) {
+    var a = ago(s); if (a !== null) return a;
     if (!/\d/.test(s) || !/[-/:]|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s)) return null;
     var t = Date.parse(s.replace(/ UTC$/, 'Z').replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T')); return isNaN(t) ? null : t;
   }
+  function empty(v) { return v === '' || /^(—|–|-|n\/a|none|never|not yet|unknown)$/i.test(v); }
   function kindOf(values) {
-    var filled = values.filter(function (v) { return v !== '' && v !== '—' && v !== '-'; });
+    var filled = values.filter(function (v) { return !empty(v); });
     if (!filled.length) return 'text';
     if (filled.every(function (v) { return num(v) !== null; })) return 'num';
     if (filled.every(function (v) { return date(v) !== null; })) return 'date';
@@ -51,7 +60,7 @@
     if (!dir) ordered = table.__vaOrder.slice();
     else {
       var vals = real.map(function (g) { return cellText(g[0], col); }), kind = kindOf(vals);
-      var key = function (v) { return kind === 'num' ? num(v) : kind === 'date' ? date(v) : v; };
+      var key = function (v) { return empty(v) ? null : kind === 'num' ? num(v) : kind === 'date' ? date(v) : v; };
       var decorated = real.map(function (g, i) { return { g: g, k: key(vals[i]), i: i }; });
       decorated.sort(function (a, b) {
         var ea = a.k === null || a.k === '', eb = b.k === null || b.k === '';

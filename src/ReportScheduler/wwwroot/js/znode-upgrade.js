@@ -103,6 +103,26 @@
     loadRun(r.id).then(function () { loadOpen(); var x = $('zu-run'); if (x && x.scrollIntoView) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   }
 
+  // the run as a flow diagram (one node per script, From → To versions, coloured by status) and a script timeline (shared VAFlow)
+  function drawFlow(d) {
+    if (!window.VAFlow || !d || !$('zu-flow')) return;
+    var r = d.run;
+    VAFlow.flow($('zu-flow'), d.steps.map(function (s) {
+      var stopped = s.status === 'Failed' && s.failureKind === 'stopped';
+      return {
+        seq: s.seq, name: String(s.fileName || '').replace(/\.sql$/i, ''), sub: '🔖 ' + (s.fromVersion || '?') + ' → ' + (s.toVersion || '?'),
+        detail: s.versionAfter ? 'version after: ' + s.versionAfter : s.batchesTotal ? s.batchesDone + '/' + s.batchesTotal + ' batches' : (s.status === 'Pending' ? 'waiting' : ''),
+        status: stopped ? 'Stopped' : s.status, statusText: stopped ? 'Stopped by user' : s.status === 'Failed' ? 'Failed: decision needed' : s.status,
+        durationMs: s.totalMs > 0 ? s.totalMs : s.durationMs, tail: 'r' + s.revisionNo + (s.attempts > 1 ? ' ×' + s.attempts : ''), tailTone: s.attempts > 1 ? 'warn' : '',
+        tip: s.seq + '. ' + s.fileName + ' (revision ' + s.revisionNo + ')\nFrom ' + (s.fromVersion || '?') + ' to ' + (s.toVersion || '?') + '\nStatus: ' + s.status + (s.error ? '\n' + s.error : '') + (s.note ? '\n' + s.note : '')
+      };
+    }), { start: 'from ' + (r.startVersion || '?'), startTip: 'Version before the upgrade: ' + (r.startVersion || 'unknown'), endStatus: r.status,
+      endText: r.finalVersion ? 'now ' + r.finalVersion : r.status, label: 'Upgrade of ' + r.databaseName + ': ' + d.steps.length + ' script(s)', empty: 'No script in this run.' });
+    var gb = $('zu-gantt-box');
+    if (gb && gb.open) VAFlow.gantt($('zu-gantt'), d.steps.map(function (s) { return { seq: s.seq, name: s.fileName, status: s.status, startedUtc: s.startedUtc, finishedUtc: s.finishedUtc }; }), { empty: 'No script has started yet.' });
+  }
+  if (window.VAFlow) VAFlow.onResize(function () { drawFlow(S.run); });
+
   function renderRun(d) {
     var r = d.run, live = r.status === 'Queued' || r.status === 'Running';
     var done = d.steps.filter(function (s) { return s.status === 'Completed' || s.status === 'Skipped by User'; }).length;
@@ -122,6 +142,8 @@
       '<div class="small text-muted mb-1" id="zu-eta">' + (timing(r) ? timing(r).replace('execution time', 'Execution time') + ' · ' : '') +
       (r.remainingMs == null ? 'time left: no estimate yet (the first run of these scripts is being timed)' : r.remainingMs < 60000 && r.remainingComplete ? 'almost done' : dur(r.remainingMs) + ' left' + (r.remainingComplete ? '' : ' for the scripts with an estimate')) + '</div>' +
       '<div class="progress mb-2" role="progressbar" aria-label="Upgrade progress" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:' + pct + '%"></div></div>';
+    if (window.VAFlow) h += '<div class="va-diagram mb-1" id="zu-flow" aria-label="Upgrade flow"></div>' +
+      '<details class="mb-2" id="zu-gantt-box"' + (S.ganttOpen ? ' open' : '') + '><summary class="small">⏳ Script timeline</summary><div class="va-diagram mt-2" id="zu-gantt"></div></details>';
     h += '<div class="table-responsive"><table class="table table-sm align-middle zu-tbl mb-2" data-no-sort><thead><tr><th>Order</th><th>Script</th><th>Rev.</th><th>Status</th><th>Details</th></tr></thead><tbody>' +
       d.steps.map(function (s) {
         var info = [];
@@ -138,6 +160,8 @@
       return '<div class="' + esc(l.level) + '">' + esc(PF.time(l.utc)) + (l.seq ? ' · step ' + l.seq : '') + (l.batch ? ' · batch ' + l.batch : '') + (l.line ? ' · line ' + l.line : '') + ' · ' + esc(l.text) + '</div>';
     }).join('') + '</div></details>';
     $('zu-run').innerHTML = h;
+    drawFlow(d);
+    var gb = $('zu-gantt-box'); if (gb) gb.addEventListener('toggle', function () { S.ganttOpen = gb.open; if (gb.open) drawFlow(S.run); });
     if ($('zu-stop')) $('zu-stop').onclick = stopRun;
     if ($('zu-resume')) $('zu-resume').onclick = function () { resumeRun(r.id, $('zu-resume-msg')); };
     if ($('zu-act-retry')) $('zu-act-retry').onclick = function () { openRetry(); };

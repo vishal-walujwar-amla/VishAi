@@ -142,6 +142,7 @@ builder.Services.Configure<ReportScheduler.Services.Migration.MigrationOptions>(
 builder.Services.AddScoped<ReportScheduler.Services.Migration.MigrationConnectionStore>();
 builder.Services.AddScoped<ReportScheduler.Services.Migration.EndpointResolver>();
 builder.Services.AddScoped<ReportScheduler.Services.Migration.MigrationService>();
+builder.Services.AddScoped<ReportScheduler.Services.Migration.MigrationRecoveryService>();
 builder.Services.AddScoped<ReportScheduler.Services.Migration.MigrationJob>();
 builder.Services.AddScoped<ReportScheduler.Services.Etl.EtlStore>();
 builder.Services.AddScoped<ReportScheduler.Services.Etl.CsvImportService>();
@@ -180,6 +181,19 @@ builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupJob>();
 builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupDbOps>();
 builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupDbOpJob>();
 builder.Services.AddScoped<ReportScheduler.Services.ZnodeUpgrade.ZupProjects>();
+// ---- Post 10x Migration: named menus of uploaded scripts, run on a chosen target (and source) database ----
+builder.Services.AddSingleton<ReportScheduler.Services.PostMigration.PmMenuCache>();
+builder.Services.AddScoped<ReportScheduler.Services.PostMigration.PmService>();
+builder.Services.AddScoped<ReportScheduler.Services.PostMigration.PmJob>();
+// ---- Scheduled script jobs (Migration menu): sequential T-SQL steps on added instances, cron or on demand ----
+builder.Services.AddScoped<ReportScheduler.Services.ScriptJobs.SjService>();
+builder.Services.AddScoped<ReportScheduler.Services.ScriptJobs.SjRunner>();
+// ---- Azure Storage Command Center: storage accounts, explorer, backup retention, storage jobs (Hangfire), audit ----
+builder.Services.Configure<ReportScheduler.Services.AzureStorage.AzureStorageOptions>(builder.Configuration.GetSection("AzureStorage"));
+builder.Services.AddSingleton<ReportScheduler.Services.AzureStorage.IAzsStoreFactory, ReportScheduler.Services.AzureStorage.AzsStoreFactory>();
+builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsService>();
+builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsJobService>();
+builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsRunner>();
 
 // Behind a reverse proxy (Azure App Service, Container Apps, nginx...) trust X-Forwarded-* so HTTPS detection and client IPs are correct.
 // Opt-in on purpose: when the app faces clients directly (e.g. IIS with a public binding) a client could forge these headers
@@ -269,6 +283,8 @@ using (var scope = app.Services.CreateScope())
 {
     await scope.ServiceProvider.GetRequiredService<ScheduleManager>().SyncAllAsync();
     try { await scope.ServiceProvider.GetRequiredService<ReportScheduler.Services.Etl.EtlScheduleService>().SyncAllAsync(CancellationToken.None); } catch (Exception ex) { app.Logger.LogWarning(ex, "ETL schedules could not be synchronised."); }
+    try { await scope.ServiceProvider.GetRequiredService<ReportScheduler.Services.ScriptJobs.SjService>().SyncAllAsync(CancellationToken.None); } catch (Exception ex) { app.Logger.LogWarning(ex, "Script job schedules could not be synchronised."); }
+    try { await scope.ServiceProvider.GetRequiredService<ReportScheduler.Services.AzureStorage.AzsJobService>().SyncAllAsync(CancellationToken.None); } catch (Exception ex) { app.Logger.LogWarning(ex, "Storage job schedules could not be synchronised."); }
 }
 
 if (behindProxy) app.UseForwardedHeaders();
@@ -342,6 +358,7 @@ app.MapBackupApi();
 app.MapDashboardApi();
 ReportScheduler.Services.Profiler.ProfilerApi.MapProfilerApi(app);
 ReportScheduler.Services.ZnodeUpgrade.ZupApi.MapZnodeUpgradeApi(app);
+ReportScheduler.Services.PostMigration.PmApi.MapPostMigrationApi(app);
 app.MapMonitorApi();
 ReportScheduler.Services.VishAiHost.VishAiApi.MapVishAiApi(app);
 ReportScheduler.Services.Sage.SageApi.MapSageApi(app);
@@ -351,6 +368,10 @@ app.MapPrefsApi();
 app.MapToolkitApi();
 ReportScheduler.Services.Migration.MigrationApi.MapMigrationApi(app);
 ReportScheduler.Services.Migration.MigrationRunApi.MapMigrationRunApi(app);
+ReportScheduler.Services.ScriptJobs.SjApi.MapScriptJobsApi(app);
+ReportScheduler.Services.AzureStorage.AzsApi.MapAzureStorageApi(app);
+// Scheduled script jobs moved from the Migration menu to the ZnodeUpgrade menu: old links keep working (path only, never another host)
+app.MapGet("/Migration/Jobs/{**rest}", (string? rest) => Results.Redirect("/ScriptJobs" + (string.IsNullOrEmpty(rest) ? "" : "/" + Uri.EscapeDataString(rest).Replace("%2F", "/")))).RequireAuthorization();
 ReportScheduler.Services.Etl.EtlApi.MapEtlApi(app);
 ReportScheduler.Services.Operations.OperationsApi.MapOperationsApi(app);
 app.MapHangfireDashboard("/hangfire", new DashboardOptions

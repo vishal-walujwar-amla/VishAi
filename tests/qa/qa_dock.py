@@ -41,10 +41,11 @@ saved = p.evaluate("fetch('/api/prefs/helper-positions',{credentials:'same-origi
 q.check(saved["value"] and "nexus" in saved["value"] and "toolkit" in saved["value"], "positions are also saved for the signed-in user")
 
 p.locator(".sg-fab").click(button="right"); p.wait_for_timeout(500)
-b = p.locator(".sg-fab").bounding_box(); q.check(b["x"] < 40 and b["y"] > 768 - 120, "right-click puts them back in their corners")
+side = p.evaluate("() => { const s = document.querySelector('.va-side'); return s ? s.getBoundingClientRect().right : 0; }")
+b = p.locator(".sg-fab").bounding_box(); q.check(b["x"] < side + 40 and b["y"] > 768 - 120, f"right-click puts them back in their corners (beside the side menu, x={int(b['x'])})")
 q.check(p.evaluate("fetch('/api/prefs/helper-positions',{credentials:'same-origin'}).then(r=>r.json())")["value"] is None, "...and clears the saved positions")
 # phone width: text collapses, still usable
 p.set_viewport_size({"width": 390, "height": 844}); q.visit("/Dashboard", 2000)
-q.check(not p.locator(".tkf-fab-txt").is_visible() and p.locator(".tkf-fab").is_visible(), "on a phone the buttons shrink to their icons")
+q.check(not p.locator(".sg-fab-txt").is_visible() and p.locator(".sg-fab").is_visible() and not p.locator(".tkf-fab").is_visible(), "on a phone the buttons shrink to their icons (the Toolkit button is left out there by design)")
 q.check(not [e for e in q.take_errors() if "http 5" in e or "pageerror" in e], "no server or script errors")
 q.finish()

@@ -44,13 +44,14 @@
     el.querySelector('#af-go').onclick = function () {
       modal.hide();
       var payload = { key: fix.actionKey, values: fix.values || {}, database: fix.database || null };
-      if (M.openAction && M.currentInstanceId && M.currentInstanceId() === Number(targetId)) M.openAction(payload.key, payload.values);
+      var values = Object.assign({}, payload.values); if (payload.database && !values.database) values.database = payload.database;
+      if (M.openAction) M.openAction(payload.key, values, Number(targetId));   // stays on the current page (alert drawer, alerts page, server page)
       else location.href = '/Monitor/Instance?id=' + targetId + '&fix=' + encodeURIComponent(JSON.stringify(payload));
     };
   }
 
   document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-fix]'); if (!b) return;
+    var b = e.target.closest('[data-fix]'); if (!b || !/^[0-9]+$/.test(b.getAttribute('data-fix') || '')) return;   // the health check's data-fix='{json}' buttons belong to dba.js
     e.preventDefault(); e.stopPropagation(); run(Number(b.getAttribute('data-fix')), Number(b.getAttribute('data-fix-target')), b.getAttribute('data-fix-db'), b.getAttribute('data-fix-session'));
   }, true);
   window.VAFix = { run: run };

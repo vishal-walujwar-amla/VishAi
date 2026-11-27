@@ -66,6 +66,56 @@ is fixed at its start. Historical states of a row between two runs cannot be rec
 * **Large values**: NVARCHAR(MAX), JSON, XML and VARBINARY(MAX) are streamed (`SequentialAccess` + `EnableStreaming`; scripts copy them in pieces).
 * Configurable batch size, command timeout, retries and throttling controls in the wizard.
 
+## Retry from the failed point
+
+When a run fails, gets stuck, times out, loses its connection or the application restarts, it continues from its last safely committed
+checkpoint. Nobody edits checkpoint records or re-runs SQL by hand.
+
+**What is saved.** Per table: state, committed batches and the key after the last committed batch, the batch being written (and its key
+range) until its checkpoint is saved, the failed batch, the error and its kind, the last progress time and a hash of how the table is
+written (columns, keys, mapping, apply statement). Per run: the attempt that owns it (lease), the worker's heartbeat, the last real progress,
+and one history row per attempt (first start, Retry Failed Step, Resume Remaining Migration, automatic take-over, force take-over) with
+where the work stood when it began and how it ended.
+
+**What you see** on the run (Runs page, wizard step 10): for example *"Migration paused at dbo.OrderLine, batch 4. Completed data is saved.
+Resolve the issue and select Retry Failed Step to continue."*, the last checkpoint, the last progress time, when the worker was last seen and
+what to fix (timeout, connection, permission, data, schema or plan change). Actions:
+
+- **Retry Failed Step**: after a failure. Completed tables are not run again, committed batches stay, the failed batch is reconciled and
+  retried, then the rest follows in dependency order (tables skipped because their parent failed run too).
+- **Resume Remaining Migration**: after Stop, or when the worker vanished (crash, killed process, restart).
+- **View Error**: the failed table, batch, SQL error and what to fix.
+- **Check again**: re-checks both connections, every table against today's structure, and every table with committed batches against the
+  way they were written. Retry and Resume run the same check first and refuse with the reason.
+- **Restart table**: when a table's structure or mapping changed after rows were copied. It starts that table from its first batch; rows
+  already there are matched by key, not duplicated.
+- **Stop** and, when a worker does not stop, **Force take-over**.
+
+**No duplicates, correct references.** A batch is one transaction applied idempotently (staging table, update where different, insert where
+missing), so a batch can never be half committed. When the outcome of a write is unknown (timeout, lost connection, crash between commit
+and checkpoint), the retry re-applies that batch and the destination decides: the log says how many rows were already there and how many
+were written now. Remapped ids are never stored in a mapping table: a child row finds its parent's new id on the destination by the parent's
+business key, so references stay correct across any number of retries.
+
+**Stuck is not failed.** The heartbeat (worker alive) and progress (a batch committed) are tracked separately. A run with a live worker but no
+committed batch for 10 minutes shows *stuck* and offers Stop, never an automatic retry. A run whose worker has not reported for 3 minutes is
+*interrupted*; Resume (or Hangfire re-queuing the job) starts a new attempt.
+
+**Never two writers.** Every attempt takes a new lease. Every destination commit first takes the run's exclusive application lock on the
+destination (`sp_getapplock`, owned by the batch transaction), then checks the lease, then commits; checkpoints are also written only by the
+lease owner. An older worker that wakes up is refused before its commit and rolled back, and the new attempt waits for the lock instead of
+writing next to it.
+
+**Changed plans.** A run keeps the plan it was approved with; changing filters, mappings or scope means a new run (and a new approval). A
+changed table structure is detected per table (hash) before resuming and needs Restart table.
+
+**Verified** on LocalDB (tests `MigrationRecoveryAcceptanceTests`, `MigrationRecoveryServiceLocalDbTests`, browser `qa_migration_recovery.py`):
+database timeout (a real lock held on the destination table), network loss before and after a commit, application crash after a commit and
+before the checkpoint, a frozen worker taken over and fenced off, a failed batch with completed parent tables kept and dependent tables
+finished, invalid data fixed and retried with the attempt history, a vanished worker taken over automatically, and a structure change caught
+and resolved with Restart table. Script and hybrid runs keep their earlier behaviour (re-running the package is idempotent); batch-level
+detail and fencing apply to direct runs.
+
 ## Reconciliation
 After the data is written the tool reads both sides in key order and compares them row by row, using a hash of every migrated column converted to the same text on both sides:
 scoped row counts (source rows in scope versus matches), primary-key (or natural-key) matches, column-level differences with the columns named, and duplicates on the destination.
