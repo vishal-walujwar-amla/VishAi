@@ -34,12 +34,28 @@
     if (p.type === 'bool') return '<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="' + id + '" data-p="' + p.key + '"' + (value === 'true' || value === true ? ' checked' : '') + '><label class="form-check-label small" for="' + id + '">' + esc(p.label) + '</label></div>' + help + '</div>';
     if (p.type === 'select') return '<div class="col-md-6">' + label + '<select class="form-select form-select-sm" id="' + id + '" data-p="' + p.key + '">' + (p.options || []).map(function (o) { return '<option' + (String(o) === String(value) ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>' + help + '</div>';
     if (p.key === 'database') return '<div class="col-md-6">' + label + '<input class="form-control form-control-sm" id="' + id + '" data-p="database" list="af-dbs" value="' + esc(value || '') + '" autocomplete="off"><datalist id="af-dbs">' + (dbs || []).map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist>' + help + '</div>';
+    if (p.type === 'secret') return '<div class="col-md-6">' + label + '<div class="input-group input-group-sm"><input class="form-control" id="' + id + '" data-p="' + p.key + '" type="password" autocomplete="new-password" spellcheck="false" value="">' +
+      '<button class="btn btn-outline-secondary no-busy" type="button" data-pw-show="' + id + '" aria-label="Show the password">👁</button><button class="btn btn-outline-secondary no-busy" type="button" data-pw-gen="' + id + '" title="Generate a strong password">🎲</button></div>' + help + '</div>';
     if (p.type === 'sql') return '<div class="col-12">' + label + '<textarea class="form-control form-control-sm" style="font-family:Consolas,monospace" rows="6" id="' + id + '" data-p="' + p.key + '" spellcheck="false">' + esc(value === undefined || value === null ? '' : value) + '</textarea>' + help + '</div>';
     var wide = p.type === 'path' ? 'col-12' : 'col-md-6';
     return '<div class="' + wide + '">' + label + '<input class="form-control form-control-sm" id="' + id + '" data-p="' + p.key + '" type="' + (p.type === 'number' ? 'number' : 'text') + '"' + (p.min !== null && p.min !== undefined ? ' min="' + p.min + '"' : '') + (p.max !== null && p.max !== undefined ? ' max="' + p.max + '"' : '') + ' value="' + esc(value === undefined || value === null ? '' : value) + '" autocomplete="off">' + help + '</div>';
   }
 
   /** targetId: run the action on that server even when no server page is open (the alert drawer opens fixes on any page). */
+  // A strong random password (20 characters, every class), made in the browser with the crypto API.
+  function strongPassword() {
+    var sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!#%*+-=?@_'], all = sets.join(''), r = new Uint32Array(20), out = [];
+    crypto.getRandomValues(r);
+    for (var i = 0; i < 20; i++) out.push((i < 4 ? sets[i] : all)[r[i] % (i < 4 ? sets[i].length : all.length)]);
+    for (var j = out.length - 1; j > 0; j--) { var k = r[j] % (j + 1), t = out[j]; out[j] = out[k]; out[k] = t; }
+    return out.join('');
+  }
+  document.addEventListener('click', function (e) {
+    var sh = e.target.closest('[data-pw-show]'), gen = e.target.closest('[data-pw-gen]');
+    if (sh) { var f = document.getElementById(sh.getAttribute('data-pw-show')); f.type = f.type === 'password' ? 'text' : 'password'; }
+    if (gen) { var g = document.getElementById(gen.getAttribute('data-pw-gen')); g.value = strongPassword(); g.type = 'text'; g.dispatchEvent(new Event('input', { bubbles: true })); g.select(); }
+  });
+
   async function openAction(key, prefill, targetId) {
     var cx = inst;
     if (targetId && (!inst || Number(inst.id) !== Number(targetId))) cx = { id: Number(targetId), db: function () { return (prefill && prefill.database) || ''; } };

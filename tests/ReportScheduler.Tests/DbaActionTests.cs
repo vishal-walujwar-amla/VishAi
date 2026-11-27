@@ -164,6 +164,9 @@ public class DbaActionPlanTests
             ["job_start"] = new[] { ("job", "j") }, ["job_create"] = new[] { ("job", "j"), ("command", "SELECT 1;") }, ["job_delete"] = new[] { ("job", "j") }, ["job_stop"] = new[] { ("job", "j") }, ["job_enable"] = new[] { ("job", "j") }, ["job_disable"] = new[] { ("job", "j") }, ["login_state"] = new[] { ("login", "l") }, ["fix_orphan"] = new[] { ("user", "u") },
             ["az_firewall_add"] = new[] { ("name", "office"), ("start_ip", "10.1.2.3") }, ["az_firewall_remove"] = new[] { ("name", "office") }, ["az_scale"] = new[] { ("value", "S3") }, ["az_max_size"] = new[] { ("size_gb", "50") },
             ["az_copy_db"] = new[] { ("new_name", "Sales_copy") }, ["az_entra_user"] = new[] { ("name", "dba@contoso.com") }, ["az_role_member"] = new[] { ("user", "u") },
+            ["sec_login_create"] = new[] { ("login", "l"), ("password", "Pw-123456789") }, ["sec_login_password"] = new[] { ("login", "l"), ("password", "Pw-123456789") }, ["sec_login_drop"] = new[] { ("login", "l") },
+            ["sec_server_role"] = new[] { ("login", "l") }, ["sec_user_create"] = new[] { ("user", "u") }, ["sec_user_drop"] = new[] { ("user", "u") }, ["sec_role_member"] = new[] { ("user", "u") },
+            ["sec_role_create"] = new[] { ("role", "r") }, ["sec_role_drop"] = new[] { ("role", "r") }, ["sec_permission"] = new[] { ("principal", "r") }, ["sec_onboard"] = new[] { ("login", "l"), ("databases", "Sales") },
         };
         foreach (var a in DbaActions.Catalog)
         {

@@ -13,8 +13,10 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
-## Database users and roles per instance (requested 2026-11-27, next)
-- Requirement: on a chosen instance, DBAs create SQL logins / database users and define and assign database roles, for any instance, with a user-management screen.
+## Users & roles (built 2026-11-27)
+- Give DBA roles the permission "Database users and roles" (Admin › Roles). The instance needs Allow changes.
+- Not verified live: Managed Instance and Azure SQL Database. Entra logins and users, and Azure SQL logins in master, are built from the documented syntax and unit-tested only.
+- Possible next steps: copy a user's permissions to another user; compare users between two databases; a report of who has db_owner or sysadmin across the fleet.
 
 ## Backup center three steps + azstorage.delete (built 2026-11-27)
 - To let a DBA delete backups, give their role "Azure Storage: delete backups" (Admin › Roles). To let them also change retention, add "Azure Storage: manage".

@@ -1,0 +1,30 @@
+@page
+@{ ViewData["Title"] = "Database users & roles"; }
+
+<div data-mon-page="dbusers">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div style="min-width:0">
+            <div class="small"><a asp-page="/Monitor/Index">← Command center</a></div>
+            <h3 class="mb-0">👥 Database users &amp; roles</h3>
+            <div class="text-muted small">Logins, database users, roles and permissions of any registered instance. Every change shows its T-SQL first, needs the server's <b>Allow changes</b>, and is written to the <a asp-page="/Monitor/Audit">audit log</a>. Passwords are sent as parameters and never stored.</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-end gap-2 mw-100">
+            <div style="min-width:0"><label class="small text-muted d-block mb-0" for="du-server">Instance</label><select id="du-server" class="form-select form-select-sm w-auto va-sel-fit"></select></div>
+            <div style="min-width:0"><label class="small text-muted d-block mb-0" for="du-db">Database</label><select id="du-db" class="form-select form-select-sm w-auto va-sel-fit"></select></div>
+        </div>
+    </div>
+    <div id="du-gate"></div>
+    <ul class="nav nav-tabs mb-0" role="tablist">
+        <li class="nav-item" role="presentation"><button class="nav-link active no-busy" type="button" role="tab" data-du-tab="logins" aria-selected="true">🔑 Logins</button></li>
+        <li class="nav-item" role="presentation"><button class="nav-link no-busy" type="button" role="tab" data-du-tab="users" aria-selected="false">👤 Database users</button></li>
+        <li class="nav-item" role="presentation"><button class="nav-link no-busy" type="button" role="tab" data-du-tab="roles" aria-selected="false">🛡️ Roles &amp; permissions</button></li>
+    </ul>
+    <div class="card border-top-0 rounded-top-0"><div class="p-3" id="du-body" role="tabpanel"><div class="text-muted small">Loading…</div></div></div>
+</div>
+
+@section Scripts {
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/dba.js" asp-append-version="true"></script>
+    <script src="~/js/db-users.js" asp-append-version="true"></script>
+}

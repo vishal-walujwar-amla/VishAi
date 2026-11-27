@@ -12,6 +12,15 @@ No secrets in this file.
 | Migration acceptance test | 10 related tables, > 1,000,000 rows at full size (`VISHAI_ACCEPTANCE=full`), crash after commit + resume without duplicates, incremental, scripts run twice, hybrid, dry run: passing |
 | Knowledge-base document | Claude Doc with DB Migration chapter |
 
+## Completed 2026-11-27: Users & roles per instance (`/Monitor/Users`)
+- Logins, database users, roles and explicit permissions of any registered instance.
+- 11 new DBA actions (category "Users & roles"): create, reset the password of, or drop a login; server roles; create or drop a user; role members; create or drop a role; grant, deny or revoke; one login with access to several databases.
+- New permission `dba.security`.
+- Passwords are parameters only, kept encrypted with the run until the job uses them, and never in the T-SQL, the audit or Hangfire.
+- The action dialog has a password field with show and 🎲 generate.
+- Guards for sa and built-in principals, self-drop, open sessions, schema owners and roles with members.
+- Tests: `DbUsersTests` (plans, rights; LocalDB end to end with a real SQL login); `qa_db_users.py` 32/32 on a scratch application database.
+
 ## Completed 2026-11-27: Backup center in three steps, DBA delete permission, sorting
 - `/Storage/Backups` top card has three steps for the chosen container:
   1. Retention policy: a quick form saved as `Retention: <container>`.
@@ -168,19 +177,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-11-26 20:10 build: Build succeeded. | 0 Error(s)
-- 2026-11-26 20:10 tests: Passed!  - Failed:     0, Passed:  1636, Skipped:     0, Total:  1636, Duration: 6 m 10 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-11-27 12:46 build: Build succeeded. | 0 Error(s)
+- 2026-11-27 12:46 tests: Passed!  - Failed:     0, Passed:  1647, Skipped:     0, Total:  1647, Duration: 6 m 31 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\qa\qa_ui_sweep.py (2026-11-26 19:57)
-  - docs\NAVIGATION-MAP.md (2026-11-26 19:40)
-  - tests\qa\qa_vishai.py (2026-11-26 19:38)
-  - src\ReportScheduler\wwwroot\js\dock.js (2026-11-26 19:38)
-  - tests\qa\qa_dock.py (2026-11-26 19:36)
-  - tests\qa\qa_sage.py (2026-11-26 19:36)
-  - tests\qa\qa_shell.py (2026-11-26 19:35)
-  - tests\qa\qa_mobile.py (2026-11-26 19:18)
-  - src\ReportScheduler\wwwroot\css\site.css (2026-11-26 19:17)
-  - src\ReportScheduler\wwwroot\js\command.js (2026-11-26 19:17)
-  - src\ReportScheduler\Pages\Monitor\Databases.cshtml (2026-11-26 19:17)
-  - src\ReportScheduler\Pages\Monitor\Agents.cshtml (2026-11-26 19:17)
+  - docs\NAVIGATION-MAP.md (2026-11-27 12:39)
+  - docs\db-users\README.md (2026-11-27 12:38)
+  - tests\qa\qa_db_users.py (2026-11-27 12:38)
+  - src\ReportScheduler\Pages\Monitor\Users.cshtml (2026-11-27 12:38)
+  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-11-27 12:38)
+  - tests\qa\README.md (2026-11-27 12:37)
+  - tests\ReportScheduler.Tests\DbUsersTests.cs (2026-11-27 12:35)
+  - src\ReportScheduler\Services\Monitoring\Actions\DbaApi.cs (2026-11-27 12:35)
+  - src\ReportScheduler\Services\Monitoring\Actions\DbaActionService.cs (2026-11-27 12:31)
+  - tests\ReportScheduler.Tests\DbaActionTests.cs (2026-11-27 12:31)
+  - src\ReportScheduler\wwwroot\js\db-users.js (2026-11-27 12:28)
+  - src\ReportScheduler\wwwroot\js\dba.js (2026-11-27 12:26)
 <!-- HANDOFF:VERIFY:END -->

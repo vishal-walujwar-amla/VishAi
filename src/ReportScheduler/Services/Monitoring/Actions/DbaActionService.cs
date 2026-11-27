@@ -29,11 +29,16 @@ public sealed class DbaActionService
     private readonly MonitorAuditor _audit;
     private readonly IBackgroundJobClient _jobs;
     private readonly ILogger<DbaActionService> _log;
+    private readonly ConnectionProtector _protector;
 
-    public DbaActionService(AppDbContext db, MonitorTargets targets, MonitorService monitor, MonitorAuditor audit, IBackgroundJobClient jobs, ILogger<DbaActionService> log)
+    public DbaActionService(AppDbContext db, MonitorTargets targets, MonitorService monitor, MonitorAuditor audit, IBackgroundJobClient jobs, ILogger<DbaActionService> log, ConnectionProtector protector)
     {
-        _db = db; _targets = targets; _monitor = monitor; _audit = audit; _jobs = jobs; _log = log;
+        _db = db; _targets = targets; _monitor = monitor; _audit = audit; _jobs = jobs; _log = log; _protector = protector;
     }
+
+    /// <summary>The keys of an action's password fields.</summary>
+    public static HashSet<string> SecretKeys(string key) =>
+        (DbaActions.Find(key)?.Params ?? Array.Empty<ActionParam>()).Where(p => p.Type == ParamType.Secret).Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The actions that exist on this server's platform, for the toolbox UI.</summary>
     public async Task<object> ListAsync(int targetId, CancellationToken ct)
@@ -101,14 +106,24 @@ public sealed class DbaActionService
             return (null, null, msg);
         }
 
+        // Passwords never go to Hangfire (its job arguments are stored in plain text): they are kept encrypted with the run until the job uses them.
+        var secretKeys = SecretKeys(def.Key);
+        var values = r.Values ?? new Dictionary<string, string?>();
+        var secrets = values.Where(kv => secretKeys.Contains(kv.Key) && !string.IsNullOrEmpty(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var safeValues = values.Where(kv => !secretKeys.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
         var run = new DbaActionRun
         {
             TargetId = t.Id, TargetName = t.Name, ActionKey = def.Key, Summary = plan.Summary.Length > 500 ? plan.Summary[..500] : plan.Summary,
-            DatabaseName = plan.Database, Sql = plan.Sql, Status = "Queued", TriggeredBy = user
+            DatabaseName = plan.Database, Sql = plan.Sql, Status = "Queued", TriggeredBy = user,
+            SecretsProtected = secrets.Count == 0 ? null : _protector.Protect(JsonSerializer.Serialize(secrets))
         };
         _db.DbaActionRuns.Add(run);
         await _db.SaveChangesAsync(ct);
-        _jobs.Enqueue<DbaActionJob>(j => j.RunAsync(run.Id, r.Key, r.Values, r.Database, CancellationToken.None));
+        // An encrypted password left by a run that never started (worker gone) is not kept for long.
+        var cutoff = DateTime.UtcNow.AddHours(-1);
+        var stale = await _db.DbaActionRuns.Where(x => x.SecretsProtected != null && x.Id != run.Id && x.CreatedUtc < cutoff).ToListAsync(ct);
+        if (stale.Count > 0) { foreach (var x in stale) x.SecretsProtected = null; await _db.SaveChangesAsync(ct); }
+        _jobs.Enqueue<DbaActionJob>(j => j.RunAsync(run.Id, r.Key, safeValues, r.Database, CancellationToken.None));
         return (run.Id, null, null);
     }
 
@@ -121,12 +136,13 @@ public sealed class DbaActionService
         {
             // Hangfire delivers a job again after a crashed worker. A half-finished backup or shrink must never be repeated behind the user's back,
             // and a run that already finished must not be touched at all.
+            run.SecretsProtected = null;
             if (run.Status == "Running")
             {
                 run.Status = "Failed"; run.FinishedUtc = DateTime.UtcNow;
                 run.Error = "The application restarted while this was running. It was not started again automatically: check the server and run it again if needed.";
-                await _db.SaveChangesAsync(CancellationToken.None);
             }
+            await _db.SaveChangesAsync(CancellationToken.None);
             return;
         }
 
@@ -136,8 +152,12 @@ public sealed class DbaActionService
         string? error = null;
         try
         {
+            var merged = new Dictionary<string, string?>(values ?? new Dictionary<string, string?>(), StringComparer.OrdinalIgnoreCase);
+            if (run.SecretsProtected is { } sp)
+                foreach (var kv in JsonSerializer.Deserialize<Dictionary<string, string?>>(_protector.Unprotect(sp)) ?? new()) merged[kv.Key] = kv.Value;
+            run.SecretsProtected = null;   // used once: from here on the password exists only in this process' memory
             run.Status = "Running"; run.StartedUtc = DateTime.UtcNow; await _db.SaveChangesAsync(ct);
-            var (t, def, plan, buildError) = await BuildAsync(new ActionRequest(run.TargetId, key, values, database, true, null), ct);
+            var (t, def, plan, buildError) = await BuildAsync(new ActionRequest(run.TargetId, key, merged, database, true, null), ct);
             target = t;
             if (buildError is not null || t is null || plan is null) throw new InvalidOperationException(buildError ?? "Could not prepare the action.");
             if (!t.AllowChanges) throw new InvalidOperationException("Changes were switched off for this server before the action started.");
@@ -145,7 +165,8 @@ public sealed class DbaActionService
 
             await using var conn = await _targets.OpenAsync(t, plan.Database, ct);
             conn.InfoMessage += (_, e) => { foreach (SqlError m in e.Errors) lock (messages) messages.Add(m.Message); };
-            var sets = await SqlRunner.RunAsync(conn, plan.Sql, null, plan.TimeoutSeconds, 200, ct);
+            var prm = plan.Parameters?.Select(kv => new SqlParameter("@" + kv.Key, System.Data.SqlDbType.NVarChar, 128) { Value = kv.Value }).ToList();
+            var sets = await SqlRunner.RunAsync(conn, plan.Sql, prm, plan.TimeoutSeconds, 200, ct);
             run.ResultJson = sets.Count == 0 ? null : JsonSerializer.Serialize(sets, Json);
             run.Status = "Succeeded";
         }

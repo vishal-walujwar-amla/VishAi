@@ -32,6 +32,8 @@ public static class Permissions
         new("monitor.alerts", "Acknowledge and clear alerts", "Acknowledge alerts and clear resolved ones.", "Can change", "monitor", new[] { "/api/monitor/alerts" }),
         new("monitor.actions", "Run DBA actions and one-click fixes", "Index maintenance, backups, job start/stop, kill a session, apply an alert fix. Each is previewed and audited.", "Can change", "monitor",
             new[] { "/api/monitor/actions", "/api/monitor/fix", "/api/monitor/kill", "/Monitor/Agents" }),
+        new("dba.security", "Database users and roles", "On any registered instance: create and drop logins and database users, reset passwords, create roles, change role membership and grant, deny or revoke permissions. Every change shows its T-SQL first, needs the server's Allow changes and is audited; passwords are never stored.", "Can change", "monitor",
+            new[] { "/Monitor/Users", "/api/monitor/security", "/api/monitor/actions" }),
         new("monitor.console", "Query console", "Run read-only T-SQL against monitored servers (writes still need the server's Allow changes).", "Can change", "monitor", new[] { "/Monitor/Console", "/api/monitor/console" }),
         new("monitor.audit", "Audit log and change audit", "Open the audit log and the who-changed-what reports (they show deleted row values).", "Can change", "monitor",
             new[] { "/Monitor/Audit", "/Monitor/Changes", "/Monitor/Investigate", "/api/monitor/audit", "/api/monitor/changes" }),

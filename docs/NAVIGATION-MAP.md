@@ -34,7 +34,8 @@ make the entry visible to a custom role (any = every role).
 | Monitoring | Command center | `/Monitor` | Every signed-in role | any |
 | Monitoring | Database health | `/Monitor/Databases` | Every signed-in role | any |
 | Monitoring | Alerts | `/Monitor/Alerts` | Every signed-in role | any |
-| Monitoring | SQL Agent jobs | `/Monitor/Agents` | Admin | `view.monitor`, `monitor.alerts`, `monitor.actions`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings` |
+| Monitoring | Database users & roles | `/Monitor/Users` | Admin | `dba.security` |
+| Monitoring | SQL Agent jobs | `/Monitor/Agents` | Admin | `view.monitor`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings` |
 | Monitoring | Site24x7 | `/Monitor/Site24x7` | Every signed-in role | any |
 | DBA Intelligence | DBA Intelligence | `/Dba` | Every signed-in role | any |
 | DBA Intelligence | DBA incidents | `/Dba/Incidents` | Every signed-in role | any |
@@ -43,7 +44,7 @@ make the entry visible to a custom role (any = every role).
 | DBA Intelligence | Maintenance windows | `/Dba/Maintenance` | Every signed-in role | any |
 | DBA Intelligence | DBA rule catalog | `/Dba/Rules` | Every signed-in role | any |
 | DBA Intelligence | DBA audit | `/Dba/Audit` | Admin, Operator | `dba.operate` |
-| Query & audit | Query Toolkit | `/Tools/Toolkit` | Admin | `view.reports`, `view.backups`, `view.servers`, `view.monitor`, `view.insights`, `view.vishai`, `view.dba`, `view.profiler`, `view.znode`, `view.scriptjobs`, `view.postmig`, `view.azstorage`, `reports.manage`, `backups.manage`, `servers.manage`, `monitor.alerts`, `monitor.actions`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `insights.assistant`, `dba.operate`, `vishai.teach`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback`, `znode.run`, `postmig.run`, `scriptjobs.edit`, `scriptjobs.run`, `azstorage.files`, `azstorage.manage`, `azstorage.delete`, `config.manage` |
+| Query & audit | Query Toolkit | `/Tools/Toolkit` | Admin | `view.reports`, `view.backups`, `view.servers`, `view.monitor`, `view.insights`, `view.vishai`, `view.dba`, `view.profiler`, `view.znode`, `view.scriptjobs`, `view.postmig`, `view.azstorage`, `reports.manage`, `backups.manage`, `servers.manage`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `insights.assistant`, `dba.operate`, `vishai.teach`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback`, `znode.run`, `postmig.run`, `scriptjobs.edit`, `scriptjobs.run`, `azstorage.files`, `azstorage.manage`, `azstorage.delete`, `config.manage` |
 | Query & audit | Query console | `/Monitor/Console` | Admin | `monitor.console` |
 | Query & audit | Change & delete audit | `/Monitor/Changes` | Admin | `monitor.audit` |
 | Query & audit | Security investigation | `/Monitor/Investigate` | Admin | `monitor.audit` |

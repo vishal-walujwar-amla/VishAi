@@ -268,6 +268,22 @@ A **separate menu** (group `Migration` in `NavCatalog`, top-nav "DB Migration"),
 - Runs: `CreateRunAsync` saves a Queued run (filtered unique index `UX_SjRuns_Active` = one active run per job) with a copy of each step's script, then enqueues `SjRunner.RunAsync`, which claims Queued→Running, runs steps on their own unpooled connections (`VishAi ScriptJobs` app name) as one transaction each unless `ZupAtomic.Blockers`, checks `DB_NAME()`/`@@TRANCOUNT` after each batch, retries `sql`/`interrupted` failures, cancels later steps after a stop-on-failure failure. **Linked servers**: `SjLogic.LinkedServerRefs` (four-part names, `EXEC ... AT`, OPENQUERY/OPENROWSET/OPENDATASOURCE, names from `sys.servers`) or `SjStep.UseTransaction = false` (migration sj-002) run the step without the wrapping transaction, because a remote write inside one needs MSDTC and Azure SQL Database cannot join (Msg 7391); a wrapped attempt failing with a DTC error (`IsDistributedTransactionError`, incl. 3910 for loopback) was fully rolled back and is re-run once without the wrapper. The hash only includes the option when it is off (old approvals stay valid). The LocalDB test uses a loopback linked server with a SQL login (a SqlClient Windows session on LocalDB cannot open the outbound connection). Crash = run found Running → marked Failed (interrupted), never re-run. Retry = new run from `SjLogic.RetryFrom`, earlier steps Skipped, only while the approved hash still equals the run's `JobHash`. Statuses: Succeeded / Failed / CompletedWithErrors / Stopped / Skipped.
 - Migration `sj-001-script-jobs` (never edit once deployed). Tests: `ScriptJobsTests` (pure) and `ScriptJobsLocalDbTests` (`SjKit`, `FakeRecurring`); browser `tests/qa/qa_script_jobs.py` (app on a LocalDB application database; registers "QA LocalDB jobs" with Allow changes).
 
+## Users & roles (Services/Monitoring/Actions/SecurityActions.cs, SecurityApi.cs, Pages/Monitor/Users.cshtml, wwwroot/js/db-users.js, docs/db-users)
+
+- Logins, database users, roles and permissions of any registered instance (fleet minus id 0).
+  - Reads: `GET /api/monitor/security/logins|users|roles|permissions` (fixed catalog queries; logins from master).
+  - Writes: the DBA action catalog, category `DbaActions.UsersCategory`: `sec_login_create/password/drop`, `sec_server_role`, `sec_user_create/drop`, `sec_role_member/create/drop`, `sec_permission`, `sec_onboard`.
+  - So preview, Allow changes, confirmation (destructive ones type the server name) and audit are the existing ones. The page calls `M.openAction(key, prefill, targetId)`.
+- Rights: `dba.security` (grantable, area monitor, prefixes `/Monitor/Users`, `/api/monitor/security`, `/api/monitor/actions`).
+  - `DbaApi.MayUse` checks every preview and run: UsersCategory needs `dba.security`; `login_state`/`fix_orphan` take `dba.security` or `monitor.actions`; the rest need `monitor.actions`.
+  - Built-in Viewer/Operator are denied by `ViewerAccess`.
+- **Passwords** (`ParamType.Secret`):
+  - The plan's T-SQL uses `QUOTENAME(@password, N'''')` inside `sp_executesql`, and `ActionPlan.Parameters` carries the value as a SqlParameter.
+  - `DbaActionService.EnqueueAsync` strips secret keys from the Hangfire arguments and keeps them in `DbaActionRun.SecretsProtected` (Data Protection) until `ExecuteAsync` takes them (then null; stale ones are cleared after 1 h).
+  - Never put a password into `plan.Sql`, the summary or an audit message.
+- `SecurityActions.cs` is a part of `partial class DbaActions`: its lists are properties, not static fields (field initialiser order across files is undefined and the catalog is built during type initialisation).
+- Tests: `DbUsersTests.cs` (plans, rights, `DbUsersLocalDbTests` end to end on LocalDB); browser `qa_db_users.py` (scratch application database only).
+
 ## Alert clarity (Services/Monitoring/Alerts/AlertEvidence.cs)
 
 - Three alerts used to be one vague line (a count of databases without a backup, "a log is N% full", "an open transaction for N min"). They now carry **evidence**: `AlertEvidence` (what is wrong, why it matters, a table of the objects with a per-row target `db:X` / `session:N`, numbered steps with T-SQL, a note about what was left out) stored as JSON in `MonitorAlert.EvidenceJson`, shown on the Alerts page (affected objects in the list, a Details row), on the server page (`#inst-attention`, where a tile click lands), and in the alert e-mail.

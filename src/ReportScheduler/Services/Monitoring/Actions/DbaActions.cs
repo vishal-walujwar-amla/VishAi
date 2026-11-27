@@ -3,13 +3,19 @@ using System.Text.RegularExpressions;
 
 namespace ReportScheduler.Services.Monitoring.Actions;
 
-public enum ParamType { Text, Number, Select, Bool, Path, Sql }
+/// <summary>Secret: a password. It reaches SQL only as a parameter (never in the T-SQL text), is never shown, logged or audited, and is kept
+/// encrypted with the run only until the job has used it.</summary>
+public enum ParamType { Text, Number, Select, Bool, Path, Sql, Secret }
 
 /// <summary>One input of an action form.</summary>
 public sealed record ActionParam(string Key, string Label, ParamType Type, bool Required = true, string? Default = null, string[]? Options = null, string? Help = null, int? Min = null, int? Max = null);
 
 /// <summary>The T-SQL an action will run, built from validated inputs only. Shown to the user before anything executes.</summary>
-public sealed record ActionPlan(string Sql, string? Database, int TimeoutSeconds, string Summary, string[]? Warnings = null);
+public sealed record ActionPlan(string Sql, string? Database, int TimeoutSeconds, string Summary, string[]? Warnings = null)
+{
+    /// <summary>Values sent as SQL parameters (passwords). The T-SQL refers to them by name, so they never appear in the text that is shown, stored or audited.</summary>
+    public IReadOnlyDictionary<string, string>? Parameters { get; init; }
+}
 
 public sealed class ActionValidationException(string message) : Exception(message);
 
@@ -48,6 +54,16 @@ public sealed class ActionInput
         if (string.IsNullOrEmpty(v)) v = ContextDatabase;
         if (string.IsNullOrWhiteSpace(v)) throw new ActionValidationException("Choose a database.");
         if (v.Length > 128 || v.Any(char.IsControl)) throw new ActionValidationException("That is not a valid database name.");
+        return v;
+    }
+
+    /// <summary>A password: 1 to 128 characters, no control characters. Only ever sent to SQL as a parameter.</summary>
+    public string Secret(string key, bool required = true)
+    {
+        var v = Values.TryGetValue(key, out var x) ? x : null;   // not trimmed: spaces are legal in a password
+        if (string.IsNullOrEmpty(v)) { if (required) throw new ActionValidationException("Enter the password."); return ""; }
+        if (v.Length > 128) throw new ActionValidationException("The password is too long (128 characters at most).");
+        if (v.Any(char.IsControl)) throw new ActionValidationException("The password contains control characters.");
         return v;
     }
 
@@ -132,7 +148,7 @@ public sealed record ActionDef(string Key, string Label, string Category, string
     }
 }
 
-public static class DbaActions
+public static partial class DbaActions
 {
     private static readonly SqlPlatform[] All = { SqlPlatform.OnPrem, SqlPlatform.ManagedInstance, SqlPlatform.AzureDb };
     private static readonly SqlPlatform[] Server = { SqlPlatform.OnPrem, SqlPlatform.ManagedInstance };
@@ -449,7 +465,7 @@ PRINT CONCAT(N'Done: ', @done, N' index(es) maintained.');";
             new[] { Db(), new ActionParam("user", "Database user", ParamType.Text), new ActionParam("role", "Role", ParamType.Select, true, "db_datareader", new[] { "db_datareader", "db_datawriter", "db_ddladmin", "db_securityadmin", "db_owner" }), new ActionParam("operation", "Operation", ParamType.Select, true, "ADD", new[] { "ADD", "DROP" }) }, true, false, AzureOnly,
             i => { var db = i.Database(); var u = i.Text("user", 128); var r = i.Choice("role", "db_datareader", "db_datawriter", "db_ddladmin", "db_securityadmin", "db_owner"); var o = i.Choice("operation", "ADD", "DROP");
                 return new ActionPlan($"ALTER ROLE {r} {o} MEMBER {Sql.Q(u)};", db, 60, $"{db}: {o} {u} {(o == "ADD" ? "to" : "from")} {r}", r is "db_owner" or "db_securityadmin" ? new[] { $"{r} gives very wide control of the database." } : null); }),
-    };
+    }.Concat(SecurityCatalog()).ToList();
 
     private static readonly Dictionary<string, ActionDef> Index = Catalog.ToDictionary(a => a.Key, StringComparer.OrdinalIgnoreCase);
 

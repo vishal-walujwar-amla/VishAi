@@ -260,6 +260,8 @@ public class DbaActionRun
     public string? ResultJson { get; set; }
     public string? Error { get; set; }
     public string? TriggeredBy { get; set; }
+    /// <summary>Passwords of the action (Data Protection encrypted JSON), kept only between queueing and the job using them; then null.</summary>
+    public string? SecretsProtected { get; set; }
 }
 /// <summary>One health sample of one monitored server (written every poll, kept for <c>Monitor:RetentionDays</c>). Drives the charts.</summary>
 public class MonitorSample

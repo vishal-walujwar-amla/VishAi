@@ -103,7 +103,7 @@ public class DbaActionsLocalDbTests : IClassFixture<DbaDbFixture>
         var targets = new MonitorTargets(_f.Services.GetRequiredService<IServiceScopeFactory>(), _f.Protector, cfg, opt);
         var monitor = new MonitorService(targets, opt);
         var jobs = new FakeJobs();
-        return new Rig { Svc = new DbaActionService(db, targets, monitor, new MonitorAuditor(db, NullLogger<MonitorAuditor>.Instance), jobs, NullLogger<DbaActionService>.Instance), Db = db, Jobs = jobs, Monitor = monitor, Targets = targets, Scope = scope };
+        return new Rig { Svc = new DbaActionService(db, targets, monitor, new MonitorAuditor(db, NullLogger<MonitorAuditor>.Instance), jobs, NullLogger<DbaActionService>.Instance, _f.Protector), Db = db, Jobs = jobs, Monitor = monitor, Targets = targets, Scope = scope };
     }
 
     /// <summary>Queue then execute, the way Hangfire would.</summary>

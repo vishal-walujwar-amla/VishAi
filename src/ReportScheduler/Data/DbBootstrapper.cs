@@ -287,6 +287,7 @@ public static class DbBootstrapper
             CREATE INDEX IX_DbaActionRuns_Target_Created ON rpt.DbaActionRuns (TargetId, CreatedUtc DESC);
         END
         """,
+        "IF OBJECT_ID('rpt.DbaActionRuns') IS NOT NULL AND COL_LENGTH('rpt.DbaActionRuns','SecretsProtected') IS NULL ALTER TABLE rpt.DbaActionRuns ADD SecretsProtected NVARCHAR(MAX) NULL;",
         """
         IF OBJECT_ID('rpt.MonitorSamples') IS NULL
         BEGIN

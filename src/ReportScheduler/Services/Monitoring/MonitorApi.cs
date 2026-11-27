@@ -130,6 +130,7 @@ public static class MonitorApi
         api.MapAlertsApi();
         api.MapSite24x7Api();
         api.MapDbaApi();
+        api.MapSecurityApi();
 
         // ---------------- AI tuning ----------------
         api.MapGet("/ai/status", async (AiConfig ai, CancellationToken ct) =>
