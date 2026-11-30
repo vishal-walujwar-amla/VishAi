@@ -15,6 +15,10 @@ namespace ReportScheduler.Services.AzureStorage;
 public sealed record AzsJobBody(string? Name, string? Description, string? Kind, int AccountId, string? Container, string? Prefix, AzsCriteria? Criteria,
     string? Mode, int? MaxDeletes, int? GraceHours, bool? Enabled, string? Cron, string? TimeZoneId, string? NotifyOn, string? NotifyEmails);
 public sealed record AzsPreviewBody(int AccountId, string? Container, string? Prefix, AzsCriteria? Criteria);
+public sealed record AzsTarget(int AccountId, string? Container);
+public sealed record AzsBulkPreviewBody(List<AzsTarget>? Targets, string? Prefix, AzsCriteria? Criteria);
+/// <summary>A bulk cleanup as the person may see it: its dry runs, the delete runs started from them, and why a dry run cannot be deleted (null = ready).</summary>
+public sealed record AzsBatch(string Id, List<AzsRun> Previews, Dictionary<long, AzsRun> Executes, Dictionary<long, string?> Why);
 public sealed record AzsConfirmBody(string? Confirm, string? Hash = null);
 
 /// <summary>Storage jobs (inventory scans and cleanups), their approval and schedule, and the runs (previews, executions).</summary>
@@ -233,18 +237,120 @@ public sealed class AzsJobService
     {
         var p = await _db.AzsRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == previewId, ct) ?? throw new AzsException("That preview does not exist.");
         var a = await _svc.AccountAsync(p.AccountId, user, ct);
-        string? why = p.Kind != "Preview" && !(p.Kind == "Cleanup" && p.Mode == "DryRun") ? "Only a dry run can be executed."
-            : p.Status != "Succeeded" ? "The preview did not finish successfully."
-            : p.Truncated ? "The preview stopped at the scan limit, so it is not complete. Narrow it with a folder prefix."
-            : p.FinishedUtc < DateTime.UtcNow.AddHours(-_opt.PreviewValidHours) ? $"The preview is older than {_opt.PreviewValidHours} hours. Run it again."
-            : p.Eligible == 0 ? "The preview found nothing to delete."
-            : await _db.AzsRuns.AnyAsync(r => r.SourceRunId == previewId && r.Kind == "Execute", ct) ? "This preview was already executed."
-            : !string.Equals(confirm?.Trim(), p.Container, StringComparison.Ordinal) ? "Type the container name to confirm." : null;
+        var why = WhyNotExecutable(p, await _db.AzsRuns.AnyAsync(r => r.SourceRunId == previewId && r.Kind == "Execute", ct))
+            ?? (!string.Equals(confirm?.Trim(), p.Container, StringComparison.Ordinal) ? "Type the container name to confirm." : null);
         if (why is not null) { await _svc.AuditAsync(user, a, p.Container, null, "ExecuteRefused", false, error: why, runId: previewId); throw new AzsException(why); }
+        return await StartExecuteAsync(p, a, user, ct);
+    }
+
+    /// <summary>Why a dry run cannot be deleted (null = it can): finished, complete, fresh, found something, not executed before.</summary>
+    private string? WhyNotExecutable(AzsRun p, bool alreadyExecuted) =>
+        p.Kind != "Preview" && !(p.Kind == "Cleanup" && p.Mode == "DryRun") ? "Only a dry run can be executed."
+        : p.Active ? "The dry run is still running."
+        : p.Status != "Succeeded" ? "The preview did not finish successfully."
+        : p.Truncated ? "The preview stopped at the scan limit, so it is not complete. Narrow it with a folder prefix."
+        : p.FinishedUtc < DateTime.UtcNow.AddHours(-_opt.PreviewValidHours) ? $"The preview is older than {_opt.PreviewValidHours} hours. Run it again."
+        : p.Eligible == 0 ? "The preview found nothing to delete."
+        : alreadyExecuted ? "This preview was already executed." : null;
+
+    private async Task<AzsRun> StartExecuteAsync(AzsRun p, AzsAccount a, ClaimsPrincipal user, CancellationToken ct)
+    {
         var run = await CreateRunAsync(new AzsRun { Kind = "Execute", Mode = "Delete", AccountId = a.Id, AccountName = a.Name, Container = p.Container, Prefix = p.Prefix, CriteriaJson = p.CriteriaJson,
-            SourceRunId = p.Id, Trigger = "Manual", CreatedBy = user.Identity?.Name }, ct);
-        await _svc.AuditAsync(user, a, p.Container, null, "ExecuteStart", true, $"delete {p.Eligible} file(s) of preview #{p.Id} ({AzsLogic.Size(p.BytesEligible)})", runId: run.Id);
+            SourceRunId = p.Id, BatchId = p.BatchId, Trigger = "Manual", CreatedBy = user.Identity?.Name }, ct);
+        await _svc.AuditAsync(user, a, p.Container, null, "ExecuteStart", true, $"delete {p.Eligible} file(s) of preview #{p.Id} ({AzsLogic.Size(p.BytesEligible)})" + (p.BatchId is null ? "" : $", bulk {p.BatchId}"), runId: run.Id);
         return run;
+    }
+
+    // ---------------------------------------------------------------- bulk cleanup (many containers, one confirmation)
+
+    public const int MaxBulkTargets = 200;
+
+    /// <summary>Starts one dry run per chosen container with the same criteria, grouped by a new batch id. Nothing is deleted.</summary>
+    public async Task<string> PreviewBulkAsync(AzsBulkPreviewBody b, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var targets = (b.Targets ?? new()).Where(t => !string.IsNullOrWhiteSpace(t.Container)).Select(t => new AzsTarget(t.AccountId, t.Container!.Trim())).Distinct().ToList();
+        if (targets.Count == 0) throw new AzsException("Choose at least one container.");
+        if (targets.Count > MaxBulkTargets) throw new AzsException($"Choose at most {MaxBulkTargets} containers in one bulk cleanup.");
+        foreach (var t in targets) AzsService.Container(t.Container);
+        var crit = b.Criteria ?? new AzsCriteria();
+        var e = AzsLogic.ValidateCleanup("bulk", crit, "DryRun", 1, 0);
+        if (e.Count > 0) throw new AzsException(string.Join(" ", e));
+        // Every account is checked (role scope, switched on) before anything is queued, so a refusal never leaves half a batch.
+        var accounts = new Dictionary<int, AzsAccount>();
+        foreach (var id in targets.Select(t => t.AccountId).Distinct()) accounts[id] = await _svc.AccountAsync(id, user, ct);
+        var batch = "b" + Guid.NewGuid().ToString("N")[..16];
+        var prefix = string.IsNullOrWhiteSpace(b.Prefix) ? null : b.Prefix.Trim();
+        foreach (var t in targets)
+        {
+            var a = accounts[t.AccountId];
+            var run = await CreateRunAsync(new AzsRun { Kind = "Preview", Mode = "DryRun", AccountId = a.Id, AccountName = a.Name, Container = t.Container, Prefix = prefix,
+                CriteriaJson = crit.ToJson(), BatchId = batch, Trigger = "Manual", CreatedBy = user.Identity?.Name }, ct);
+            await _svc.AuditAsync(user, a, t.Container, prefix, "PreviewStart", true, $"bulk {batch}: {crit.ToJson()}", runId: run.Id);
+        }
+        return batch;
+    }
+
+    /// <summary>Accounts this person may use (role scope); bulk lists and actions only include their runs.</summary>
+    private async Task<HashSet<int>> UsableAccountsAsync(ClaimsPrincipal user, CancellationToken ct) =>
+        (await _db.AzsAccounts.AsNoTracking().ToListAsync(ct)).Where(a => AzsRights.CanUse(user, a)).Select(a => a.Id).ToHashSet();
+
+    public async Task<AzsBatch> BatchAsync(string batch, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var usable = await UsableAccountsAsync(user, ct);
+        var previews = (await _db.AzsRuns.AsNoTracking().Where(r => r.BatchId == batch && r.Kind == "Preview").ToListAsync(ct))
+            .Where(r => usable.Contains(r.AccountId)).OrderBy(r => r.AccountName).ThenBy(r => r.Container).ToList();
+        if (previews.Count == 0) throw new AzsException("That bulk cleanup does not exist or is not available to your role.");
+        var ids = previews.Select(p => p.Id).ToList();
+        var execs = (await _db.AzsRuns.AsNoTracking().Where(r => r.Kind == "Execute" && r.SourceRunId != null && ids.Contains(r.SourceRunId.Value)).ToListAsync(ct))
+            .GroupBy(r => r.SourceRunId!.Value).ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Id).First());
+        return new AzsBatch(batch, previews, execs, previews.ToDictionary(p => p.Id, p => WhyNotExecutable(p, execs.ContainsKey(p.Id))));
+    }
+
+    /// <summary>The recent bulk cleanups, newest first, counted over the accounts this person may use.</summary>
+    public async Task<List<object>> BatchesAsync(ClaimsPrincipal user, int take, CancellationToken ct)
+    {
+        var usable = await UsableAccountsAsync(user, ct);
+        var rows = await _db.AzsRuns.AsNoTracking().Where(r => r.BatchId != null && r.Kind == "Preview" && usable.Contains(r.AccountId))
+            .GroupBy(r => r.BatchId!)
+            .Select(g => new { batch = g.Key, createdUtc = g.Min(r => r.CreatedUtc), createdBy = g.Max(r => r.CreatedBy), containers = g.Count(), running = g.Count(r => r.Active),
+                eligible = g.Sum(r => r.Eligible), bytesEligible = g.Sum(r => r.BytesEligible) })
+            .OrderByDescending(x => x.createdUtc).Take(Math.Clamp(take, 1, 100)).ToListAsync(ct);
+        return rows.Cast<object>().ToList();
+    }
+
+    /// <summary>The number to type to delete a bulk cleanup: the files all its ready dry runs listed.</summary>
+    public static string BulkConfirmText(AzsBatch b) => b.Previews.Where(p => b.Why[p.Id] is null).Sum(p => p.Eligible).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Deletes what every ready dry run of the batch listed, with one confirmation: the total number of files typed. Each container still gets its own
+    /// delete run (same lock, ETag checks, protected files skipped, audit); one that cannot start is reported and the others go on.
+    /// </summary>
+    public async Task<(List<AzsRun> Started, List<(AzsRun Preview, string Why)> Refused)> ExecuteBulkAsync(string batch, string? confirm, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var b = await BatchAsync(batch, user, ct);
+        var first = await _svc.AccountAsync(b.Previews[0].AccountId, user, ct, allowDisabled: true);
+        string? why = b.Previews.Any(p => p.Active) ? "Wait until every dry run of this bulk cleanup has finished."
+            : b.Previews.All(p => b.Why[p.Id] is not null) ? "None of these dry runs can be deleted: " + string.Join(" ", b.Why.Values.Where(v => v is not null).Distinct().Take(3))
+            : !string.Equals(confirm?.Trim(), BulkConfirmText(b), StringComparison.Ordinal) ? $"Type {BulkConfirmText(b)} (the number of files) to confirm." : null;
+        if (why is not null) { await _svc.AuditAsync(user, first, null, null, "ExecuteRefused", false, error: $"bulk {batch}: {why}"); throw new AzsException(why); }
+        var started = new List<AzsRun>(); var refused = new List<(AzsRun, string)>();
+        foreach (var p in b.Previews)
+        {
+            if (b.Why[p.Id] is { } w) { if (p.Eligible > 0 && !b.Executes.ContainsKey(p.Id)) refused.Add((p, w)); continue; }   // "found nothing" and "already deleted" are not refusals
+            try { started.Add(await StartExecuteAsync(p, await _svc.AccountAsync(p.AccountId, user, ct), user, ct)); }
+            catch (AzsException ex) { refused.Add((p, ex.Message)); }
+        }
+        return (started, refused);
+    }
+
+    /// <summary>Stops every queued or running dry run and delete run of the batch.</summary>
+    public async Task<int> StopBulkAsync(string batch, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var usable = await UsableAccountsAsync(user, ct);
+        var ids = await _db.AzsRuns.AsNoTracking().Where(r => r.BatchId == batch && r.Active && usable.Contains(r.AccountId)).Select(r => r.Id).ToListAsync(ct);
+        var n = 0;
+        foreach (var id in ids) { try { await StopAsync(id, user, ct); n++; } catch (AzsException) { /* finished meanwhile */ } }
+        return n;
     }
 
     public async Task<AzsRun> RunJobNowAsync(int id, ClaimsPrincipal user, CancellationToken ct)

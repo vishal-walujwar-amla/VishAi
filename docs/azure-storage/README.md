@@ -12,6 +12,7 @@ Menu **Azure Storage** (`/Storage`). It connects several Azure Storage accounts 
 | Storage accounts | `/Storage/Accounts` | Guided connection wizard (test before save), edit, rotate the secret, switch an account on or off, remove the connection, import Backups › Settings destinations. |
 | Containers & files | `/Storage/Explorer` | Account › container › folder › file. Paged listing, search, upload (drag and drop, progress), download, zip, preview, copy, rename/move, delete (🗑 on a row, or tick files and use the selection bar; storage administrators and `azstorage.delete`), tier, metadata, tags, temporary links, create and delete containers. |
 | Backup center | `/Storage/Backups` | Backup inventory, recovery view per backup set, retention policies, classification rules, cleanup dry run. |
+| Bulk cleanup | `/Storage/Cleanup` | Many containers in every account at once: tick containers (filter, a whole account, or Select all), one set of rules (age or retention policies), one dry run for all of them with a table per container, then one confirmation (type the number of files) deletes exactly what the dry runs listed. Recent bulk cleanups reopen from the list or `?batch=`. |
 | Storage jobs | `/Storage/Jobs` | Scheduled inventory scans and cleanups, approval, run now, pause/resume, history. Each run shows its per-file decisions and results and a CSV report. |
 | Storage audit | `/Storage/Audit` | Every operation, including refused and failed ones. Filters and CSV export. |
 
@@ -100,6 +101,13 @@ Precedence is by priority. When policies disagree, protection wins, then keeping
 8. **Everything is audited**: every delete, skip and failure, who started it, and which dry run or job it came from.
 9. **One deleting run per container at a time** (database-enforced). A run interrupted by a restart is marked failed and never re-run on its own.
 10. Blob soft delete status is shown in every delete dialog. Turn it on in Azure for a safety net.
+
+### Bulk cleanup
+
+- Up to 200 containers per bulk cleanup. Each container gets its own dry run (same rules), so the results, CSV and per-file decisions are the normal ones.
+- Delete appears only when every dry run has finished, and needs the total number of files typed. The server re-checks each dry run (finished, complete, at most `PreviewValidHours` old, not executed before) and starts one delete run per container: same per-container lock, ETag check per file, protected files skipped, every delete audited. A container that cannot start is reported; the others go on.
+- Starting the dry runs needs manage or `azstorage.delete`; deleting needs `azstorage.delete`. Accounts limited to roles are left out of the lists for everyone else.
+- Retention timing uses when Azure created each blob. "Age only" (default 30 days) works in every container; "Retention policies" only deletes where a policy covers the container.
 
 ## Scheduler
 

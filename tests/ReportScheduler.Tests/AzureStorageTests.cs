@@ -308,6 +308,10 @@ public class AzureStorageRightsTests
     [InlineData("POST", "/api/azure-storage/files/sas", AzsRights.Manage)]
     [InlineData("POST", "/api/azure-storage/preview", AzsRights.Preview)]
     [InlineData("POST", "/api/azure-storage/runs/9/stop", AzsRights.Preview)]
+    [InlineData("POST", "/api/azure-storage/preview/bulk", AzsRights.Preview)]
+    [InlineData("POST", "/api/azure-storage/batches/b123/stop", AzsRights.Preview)]
+    [InlineData("POST", "/api/azure-storage/batches/b123/execute", AzsRights.Delete)]
+    [InlineData("GET", "/api/azure-storage/batches/b123", AzsRights.View)]
     [InlineData("POST", "/api/azure-storage/jobs/3", AzsRights.Manage)]
     [InlineData("POST", "/api/azure-storage/jobs/3/approve", AzsRights.Admin)]
     [InlineData("POST", "/api/azure-storage/runs/9/execute", AzsRights.Delete)]
@@ -568,6 +572,58 @@ public class AzureStorageLocalDbTests : IAsyncLifetime
         var audited = await Use(sp => sp.GetRequiredService<AppDbContext>().AzsAudit.CountAsync(e => e.Operation == "BlobDelete" && e.RunId == exec.Id));
         Assert.Equal(eligible.Count, audited);                                    // every attempt, including the skipped one
         await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteAsync(p.Id, "db-backups", _k.Admin, default)));   // only once
+    }
+
+    [Fact]
+    public async Task Bulk_cleanup_previews_many_containers_and_one_typed_count_deletes_exactly_what_they_listed()
+    {
+        if (!LocalDbAudit.Available) return;
+        Seed();
+        for (var i = 0; i < 5; i++) _k.Stores.Store.Put("logs2", $"old/app_{i}.log", 100, Ago(100 + i));
+        _k.Stores.Store.Put("logs2", "new/app.log", 100, Ago(2));
+        var crit = new AzsCriteria(OlderThanDays: 30, BackupsOnly: false, UsePolicies: false);
+        var targets = new List<AzsTarget> { new(_k.AccountId, "db-backups"), new(_k.AccountId, "other"), new(_k.AccountId, "logs2"), new(_k.AccountId, "logs2") };
+
+        // Refusals leave nothing queued: a bad container name, too many containers.
+        await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().PreviewBulkAsync(new AzsBulkPreviewBody(new() { new(_k.AccountId, "logs2"), new(_k.AccountId, "Bad_Name") }, null, crit), _k.Admin, default)));
+        var many = Enumerable.Range(0, AzsJobService.MaxBulkTargets + 1).Select(i => new AzsTarget(_k.AccountId, "c" + i.ToString("000"))).ToList();
+        await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().PreviewBulkAsync(new AzsBulkPreviewBody(many, null, crit), _k.Admin, default)));
+        Assert.Equal(0, await Use(sp => sp.GetRequiredService<AppDbContext>().AzsRuns.CountAsync()));
+
+        var batch = await Use(sp => sp.GetRequiredService<AzsJobService>().PreviewBulkAsync(new AzsBulkPreviewBody(targets, null, crit), _k.Admin, default));
+        Assert.Equal(3, await Use(sp => sp.GetRequiredService<AppDbContext>().AzsRuns.CountAsync(r => r.BatchId == batch && r.Kind == "Preview")));   // the duplicate counts once
+        await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteBulkAsync(batch, "0", _k.Admin, default)));   // still scanning
+
+        await _k.RunQueuedAsync();
+        Assert.Empty(_k.Stores.Store.Deletes);                                     // dry runs delete nothing
+        var b = await Use(sp => sp.GetRequiredService<AzsJobService>().BatchAsync(batch, _k.Admin, default));
+        Assert.All(b.Previews, p => Assert.Equal("Succeeded", p.Status));
+        var other = b.Previews.Single(p => p.Container == "other");
+        Assert.Equal(0, other.Eligible); Assert.NotNull(b.Why[other.Id]);           // nothing old there
+        Assert.Equal(5, b.Previews.Single(p => p.Container == "logs2").Eligible);
+        var total = b.Previews.Sum(p => p.Eligible);
+        Assert.Equal(total.ToString(), AzsJobService.BulkConfirmText(b));
+
+        await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteBulkAsync(batch, "db-backups", _k.Admin, default)));
+        Assert.Empty(_k.Stores.Store.Deletes);
+        var (started, refused) = await Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteBulkAsync(batch, total.ToString(), _k.Admin, default));
+        Assert.Equal(2, started.Count); Assert.Empty(refused);
+        Assert.All(started, r => Assert.Equal(batch, r.BatchId));
+        await _k.RunQueuedAsync();
+
+        Assert.Equal(total, _k.Stores.Store.Deletes.Count);
+        Assert.DoesNotContain(_k.Stores.Store.C["logs2"].Keys, n => n.StartsWith("old/"));
+        Assert.True(_k.Stores.Store.C["logs2"].ContainsKey("new/app.log"));       // newer than 30 days
+        Assert.True(_k.Stores.Store.C["other"].ContainsKey("x.bin"));
+        Assert.True(_k.Stores.Store.C["db-backups"].ContainsKey("SRV/Sales/FULL/held_FULL_20200101.bak"));   // legal hold: never deleted
+        var after = await Use(sp => sp.GetRequiredService<AzsJobService>().BatchAsync(batch, _k.Admin, default));
+        Assert.Equal(total, after.Executes.Values.Sum(r => r.Deleted));
+        Assert.All(after.Previews, p => Assert.NotNull(after.Why[p.Id]));          // nothing is ready twice
+        await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteBulkAsync(batch, "0", _k.Admin, default)));
+        Assert.Equal(total, await Use(sp => sp.GetRequiredService<AppDbContext>().AzsAudit.CountAsync(e => e.Operation == "BlobDelete")));
+        var list = await Use(sp => sp.GetRequiredService<AzsJobService>().BatchesAsync(_k.Admin, 10, default));
+        Assert.Contains(batch, System.Text.Json.JsonSerializer.Serialize(list));
+        Assert.Contains("\"confirm\":\"0\"", System.Text.Json.JsonSerializer.Serialize(AzsApi.BatchDto(after)));
     }
 
     [Fact]

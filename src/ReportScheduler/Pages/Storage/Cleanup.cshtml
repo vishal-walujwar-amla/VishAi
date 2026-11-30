@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Bulk cleanup"; ViewData["AzsMode"] = "cleanup"; ViewData["AzsIcon"] = "🧽"; ViewData["AzsBlurb"] = "Clean up many containers in every storage account at once: tick them, run one dry run for all of them, check the list, then delete with one confirmation."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-cleanup.js" asp-append-version="true"></script>
+}

@@ -313,6 +313,16 @@ public static class AzsApi
         { var e = await svc.SaveRuleAsync(b, user, ct); if (e.Count == 0) await jobs.ResyncAsync(ct); return e.Count > 0 ? Results.BadRequest(new { error = string.Join(" ", e) }) : Results.Ok(new { ok = true }); });
         api.MapPost("/rules/{id:int}/delete", async (int id, AzsService svc, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => { await svc.DeleteRuleAsync(id, user, ct); await jobs.ResyncAsync(ct); return Results.Ok(new { ok = true }); });
         api.MapPost("/preview", async (AzsPreviewBody b, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(RunDto(await jobs.PreviewAsync(b, user, ct))));
+        // ---------------------------------------------------------------- bulk cleanup: many containers, one dry run, one confirmation
+        api.MapPost("/preview/bulk", async (AzsBulkPreviewBody b, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(new { batch = await jobs.PreviewBulkAsync(b, user, ct) }));
+        api.MapGet("/batches", async (int? take, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(await jobs.BatchesAsync(user, take ?? 20, ct)));
+        api.MapGet("/batches/{batch}", async (string batch, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(BatchDto(await jobs.BatchAsync(batch, user, ct))));
+        api.MapPost("/batches/{batch}/execute", async (string batch, AzsConfirmBody b, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var (started, refused) = await jobs.ExecuteBulkAsync(batch, b.Confirm, user, ct);
+            return Results.Ok(new { started = started.Count, refused = refused.Select(x => new { x.Preview.AccountName, x.Preview.Container, why = x.Why }) });
+        });
+        api.MapPost("/batches/{batch}/stop", async (string batch, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(new { stopped = await jobs.StopBulkAsync(batch, user, ct) }));
         api.MapPost("/inventory", async (AzsPreviewBody b, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(RunDto(await jobs.InventoryAsync(b.AccountId, user, ct))));
 
         // ---------------------------------------------------------------- runs
@@ -444,6 +454,33 @@ public static class AzsApi
             await svc.AuditAsync(user, a, b.Container, b.Name, op, false, $"→ {tc}/{tn}", AzsService.Friendly(ex));
             return Results.BadRequest(new { error = AzsService.Friendly(ex) });
         }
+    }
+
+    /// <summary>A bulk cleanup for the page: one row per container (dry run, delete run, ready or why not), totals, and the number to type.</summary>
+    public static object BatchDto(AzsBatch b)
+    {
+        var rows = b.Previews.Select(p => new
+        {
+            preview = RunDto(p), ready = b.Why[p.Id] is null, why = b.Why[p.Id],
+            exec = b.Executes.TryGetValue(p.Id, out var x) ? RunDto(x) : null
+        }).ToList();
+        var ex = b.Executes.Values.ToList();
+        return new
+        {
+            batch = b.Id, createdUtc = b.Previews.Min(p => p.CreatedUtc), createdBy = b.Previews[0].CreatedBy,
+            criteria = AzsCriteria.Parse(b.Previews[0].CriteriaJson), prefix = b.Previews[0].Prefix,
+            totals = new
+            {
+                containers = b.Previews.Count, running = b.Previews.Count(p => p.Active), failed = b.Previews.Count(p => !p.Active && p.Status != "Succeeded"),
+                scanned = b.Previews.Sum(p => p.Scanned), bytesScanned = b.Previews.Sum(p => p.BytesScanned), @protected = b.Previews.Sum(p => p.Protected),
+                eligible = b.Previews.Sum(p => p.Eligible), bytesEligible = b.Previews.Sum(p => p.BytesEligible),
+                ready = b.Previews.Count(p => b.Why[p.Id] is null), readyFiles = b.Previews.Where(p => b.Why[p.Id] is null).Sum(p => p.Eligible),
+                readyBytes = b.Previews.Where(p => b.Why[p.Id] is null).Sum(p => p.BytesEligible),
+                deleting = ex.Count(r => r.Active), deleted = ex.Sum(r => r.Deleted), skipped = ex.Sum(r => r.Skipped), deleteFailed = ex.Sum(r => r.FailedCount), reclaimed = ex.Sum(r => r.BytesReclaimed)
+            },
+            confirm = AzsJobService.BulkConfirmText(b),
+            rows
+        };
     }
 
     public static object RunDto(AzsRun r) => new

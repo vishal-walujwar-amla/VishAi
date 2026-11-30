@@ -645,6 +645,11 @@ public static class DbaMigrations
             """,
             "CREATE INDEX IX_AzsAudit_When ON rpt.AzsAudit(WhenUtc DESC);",
         }),
+        new("azs-002-bulk-cleanup", "Azure Storage bulk cleanup: dry runs of many containers grouped by a batch id", new[]
+        {
+            "ALTER TABLE rpt.AzsRuns ADD BatchId NVARCHAR(40) NULL;",
+            "CREATE INDEX IX_AzsRuns_Batch ON rpt.AzsRuns(BatchId) WHERE BatchId IS NOT NULL;",
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

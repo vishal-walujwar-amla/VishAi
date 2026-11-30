@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-11-30: Azure Storage bulk cleanup (`/Storage/Cleanup`)
+- Tick containers across every storage account (filter, per account, Select all; max 200), one set of rules, one dry run per container grouped by `AzsRuns.BatchId` (migration `azs-002-bulk-cleanup`), then one typed confirmation (the total number of files) deletes what they listed through the normal per-container delete runs.
+- API: `POST /preview/bulk`, `GET /batches`, `GET /batches/{id}`, `POST /batches/{id}/execute` (Delete right), `POST /batches/{id}/stop`.
+- Fixed while testing: choosing Retention policies on the page kept the default 30-day age, so new files were all kept; the age now empties.
+- Tests: `Bulk_cleanup_previews_many_containers_and_one_typed_count_deletes_exactly_what_they_listed` (LocalDB) + rights; `qa_azure_storage.py` 122/122 (3 containers on Azurite, wrong count refused, 4 deleted, newest kept, runs once, audit, phone width).
+
 ## Completed 2026-11-27: Delete files in Containers & files
 - `/files/delete` needs `AzsRights.DeleteFiles` (manage or `azstorage.delete`), so DBAs with "Azure Storage: delete backups and files" can delete chosen files, not only dry-run results.
 - Explorer: 🗑 per row, a selection bar ("N selected · 🗑 Delete selected · Clear"), Delete visible to both rights; each delete is ETag-checked and audited; several files need the container name typed.
@@ -183,19 +189,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-11-27 12:46 build: Build succeeded. | 0 Error(s)
-- 2026-11-27 12:46 tests: Passed!  - Failed:     0, Passed:  1647, Skipped:     0, Total:  1647, Duration: 6 m 31 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-11-30 12:12 build: Build succeeded. | 0 Error(s)
+- 2026-11-30 12:12 tests: Passed!  - Failed:     0, Passed:  1652, Skipped:     0, Total:  1652, Duration: 9 m 19 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - docs\NAVIGATION-MAP.md (2026-11-27 12:39)
-  - docs\db-users\README.md (2026-11-27 12:38)
-  - tests\qa\qa_db_users.py (2026-11-27 12:38)
-  - src\ReportScheduler\Pages\Monitor\Users.cshtml (2026-11-27 12:38)
-  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-11-27 12:38)
-  - tests\qa\README.md (2026-11-27 12:37)
-  - tests\ReportScheduler.Tests\DbUsersTests.cs (2026-11-27 12:35)
-  - src\ReportScheduler\Services\Monitoring\Actions\DbaApi.cs (2026-11-27 12:35)
-  - src\ReportScheduler\Services\Monitoring\Actions\DbaActionService.cs (2026-11-27 12:31)
-  - tests\ReportScheduler.Tests\DbaActionTests.cs (2026-11-27 12:31)
-  - src\ReportScheduler\wwwroot\js\db-users.js (2026-11-27 12:28)
-  - src\ReportScheduler\wwwroot\js\dba.js (2026-11-27 12:26)
+  - docs\azure-storage\README.md (2026-11-30 12:02)
+  - src\ReportScheduler\wwwroot\js\azs-cleanup.js (2026-11-30 12:01)
+  - tests\qa\qa_azure_storage.py (2026-11-30 11:59)
+  - tests\qa\__pycache__\qa_azure_storage.cpython-314.pyc (2026-11-30 11:53)
+  - docs\NAVIGATION-MAP.md (2026-11-30 11:51)
+  - tests\ReportScheduler.Tests\AzureStorageTests.cs (2026-11-30 11:50)
+  - src\ReportScheduler\wwwroot\css\azure-storage.css (2026-11-30 11:48)
+  - src\ReportScheduler\Pages\Storage\Cleanup.cshtml (2026-11-30 11:47)
+  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-11-30 11:46)
+  - src\ReportScheduler\Services\AzureStorage\AzsRights.cs (2026-11-30 11:46)
+  - src\ReportScheduler\Services\AzureStorage\AzsJobs.cs (2026-11-30 11:46)
+  - src\ReportScheduler\Services\AzureStorage\AzsApi.cs (2026-11-30 11:46)
 <!-- HANDOFF:VERIFY:END -->

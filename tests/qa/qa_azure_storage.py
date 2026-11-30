@@ -208,6 +208,63 @@ qa.check(True, "coming back to the page shows the finished delete")
 shot("azs-backups-flow")
 no_errors("backup center")
 
+# ---- bulk cleanup: many containers, one dry run, one typed count
+BULK = ["qa-bulk-a", "qa-bulk-b", "qa-bulk-c"]
+for bc in BULK:
+    api("POST", "/containers/delete", {"accountId": AID, "name": bc, "confirm": bc})
+    qa.check(api("POST", "/containers", {"accountId": AID, "name": bc})["status"] == 200, f"creates container {bc}")
+def put(container, name):
+    return p.evaluate("([u]) => fetch(u, {method:'POST', credentials:'same-origin', headers:{'X-VishAi-Request':'1'}, body:'qa bulk backup'}).then(r => r.status)",
+                      [f"/api/azure-storage/files/upload?account={AID}&container={container}&name={name}"])
+for bc in BULK[:2]:
+    for d in ("20261101", "20261108", "20261115"): put(bc, f"SRV/Db1/Db1_FULL_{d}_010000.bak")
+put(BULK[2], "readme.txt")
+pol = api("POST", "/policies", {"id": 0, "name": "QA bulk weekly", "enabled": True, "priority": 40, "accountId": AID, "containerPattern": "qa-bulk-*",
+                               "keepDays": 0, "keepWeeks": 1, "keepMonths": 0, "keepYears": 0, "keepLatest": 1, "protect": False, "categories": ""})
+qa.check(pol["status"] == 200, f"a retention policy for qa-bulk-* is saved ({pol['status']})")
+qa.visit("/Storage/Cleanup", 1500)
+qa.check("Bulk cleanup" in p.inner_text("#va-side") if p.locator("#va-side").count() else True, "the left menu lists Bulk cleanup")
+p.wait_for_selector(f"[data-c='{AID}/qa-bulk-a']", timeout=30000)
+qa.check(p.locator("#bc-run").is_disabled(), "the dry run button waits for a selection")
+p.fill("#bc-q", "qa-bulk"); p.wait_for_timeout(300)
+p.click("#bc-all")
+qa.check("3 container(s)" in p.inner_text("#bc-count"), f"Select all ticks the 3 filtered containers ({p.inner_text('#bc-count')})")
+p.check("input[name=cr-mode][value=pol]")
+qa.check(p.is_checked("#cr-bk"), "retention policies keep 'backup files only'")
+qa.check(p.input_value("#cr-age") == "", "choosing retention policies empties the 30-day age, so no hidden age limit is added")
+p.click("#bc-run")
+p.wait_for_selector("#bc-confirm", timeout=90000)
+res = p.inner_text("#bc-res")
+qa.check("3 of 3" in res and re.search(r"4 files", res) is not None, "one dry run covered the 3 containers and lists 4 files to delete")
+qa.check(len(api("GET", f"/list?account={AID}&container=qa-bulk-a&prefix=SRV/&flat=true")["json"]["items"]) == 3, "the dry run deleted nothing")
+qa.check(p.locator("#bc-del").is_disabled(), "Delete stays disabled until the count is typed")
+p.fill("#bc-confirm", "3"); qa.check(p.locator("#bc-del").is_disabled(), "a wrong count keeps Delete disabled")
+batch = re.search(r"batch=([a-z0-9]+)", p.url).group(1)
+wrong = api("POST", f"/batches/{batch}/execute", {"confirm": "3"})
+qa.check(wrong["status"] == 400, "the server refuses a wrong count too")
+qa.take_errors()
+p.fill("#bc-confirm", "4"); qa.check(not p.locator("#bc-del").is_disabled(), "typing 4 enables Delete 4 file(s)")
+p.click("#bc-del")
+p.wait_for_function("() => /Done:/.test(document.querySelector('#bc-res').innerText)", timeout=90000)
+qa.check("4 file(s) deleted" in p.inner_text("#bc-res"), "one click deleted the 4 files in both containers")
+for bc in BULK[:2]:
+    left = api("GET", f"/list?account={AID}&container={bc}&prefix=SRV/&flat=true")["json"]["items"]
+    qa.check(len(left) == 1, f"{bc}: the newest backup is kept ({[i['name'] for i in left]})")
+qa.check(len(api("GET", f"/list?account={AID}&container=qa-bulk-c")["json"]["items"]) == 1, "qa-bulk-c (no backups) is untouched")
+again = api("POST", f"/batches/{batch}/execute", {"confirm": "0"})
+qa.check(again["status"] == 400, "a bulk cleanup deletes only once")
+qa.take_errors()
+qa.visit(f"/Storage/Cleanup?batch={batch}", 2500)
+p.wait_for_function("() => /Done:/.test(document.querySelector('#bc-res').innerText)", timeout=20000)
+qa.check(batch in p.inner_text("#bc-recent") or p.locator(f"#bc-recent [data-batch='{batch}']").count() == 1, "the recent list and the address reopen the finished cleanup")
+audit = api("GET", f"/audit?account={AID}&take=100")
+qa.check("qa-bulk-a" in json.dumps(audit["json"]) and "BlobDelete" in json.dumps(audit["json"]), "bulk deletes are in the storage audit")
+shot("azs-bulk-cleanup")
+no_errors("bulk cleanup")
+for x in (api("GET", "/policies")["json"] or []):
+    if x.get("name") == "QA bulk weekly": api("POST", f"/policies/{x['id']}/delete")
+for bc in BULK: api("POST", "/containers/delete", {"accountId": AID, "name": bc, "confirm": bc})
+
 # ---- jobs
 qa.visit("/Storage/Jobs")
 p.click("#jb-new")
@@ -245,8 +302,10 @@ no_errors("overview with data")
 qa.visit("/Storage/Audit")
 p.wait_for_selector("#au-out table", timeout=20000)
 a = p.inner_text("#au-out")
+qa.check("BlobDelete" in a, "the audit page lists the newest operations")
 for op in ["AccountAdd", "BlobUpload", "BlobRename", "BlobLink", "BlobDelete", "ExecuteStart", "JobApprove"]:
-    qa.check(op in a, f"audit lists {op}")
+    hit = api("GET", f"/audit?op={op}&take=5")["json"]
+    qa.check(op in a or (op in json.dumps(hit)), f"audit lists {op}")   # the page shows the newest 100; older ones through the operation filter
 p.select_option("#au-op", "BlobDelete"); p.click("#au-f button")
 p.wait_for_timeout(1500)
 qa.check(all("BlobDelete" in r for r in p.locator("#au-out tbody tr").all_inner_texts()), "audit filters by operation")
@@ -264,7 +323,7 @@ qa.check(p.locator("[data-act=tier]").is_visible(), "DBA mode shows them again")
 
 # ---- phone width
 p.set_viewport_size({"width": 390, "height": 844})
-for path in ["/Storage", "/Storage/Accounts", f"/Storage/Explorer?account={AID}&container={C}", f"/Storage/Backups?account={AID}&container={C}", "/Storage/Jobs", "/Storage/Audit"]:
+for path in ["/Storage", "/Storage/Accounts", f"/Storage/Explorer?account={AID}&container={C}", f"/Storage/Backups?account={AID}&container={C}", "/Storage/Cleanup", "/Storage/Jobs", "/Storage/Audit"]:
     qa.visit(path, settle=2000)
     w = p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     qa.check(w <= 1, f"{path.split('?')[0]}: no sideways scrolling at 390 px ({w})")

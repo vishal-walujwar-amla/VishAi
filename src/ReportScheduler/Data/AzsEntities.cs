@@ -145,6 +145,8 @@ public class AzsRun
     public string? CriteriaJson { get; set; }
     /// <summary>For Execute: the preview run whose eligible files are deleted.</summary>
     public long? SourceRunId { get; set; }
+    /// <summary>Bulk cleanup: the dry runs started together for many containers share this id (one confirmation deletes what they all listed).</summary>
+    public string? BatchId { get; set; }
     /// <summary>Queued | Running | Succeeded | CompletedWithErrors | Failed | Skipped | Stopped</summary>
     public string Status { get; set; } = "Queued";
     public string Trigger { get; set; } = "Manual";

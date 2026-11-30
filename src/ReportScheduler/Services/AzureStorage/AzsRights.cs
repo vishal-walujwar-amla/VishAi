@@ -67,7 +67,7 @@ public static class AzsRights
         if (p.StartsWith("/accounts")) return Admin;
         if (p.EndsWith("/approve") || p == "/containers/delete") return Admin;
         if (p.EndsWith("/execute")) return Delete;
-        if (p == "/preview" || (p.StartsWith("/runs/") && p.EndsWith("/stop"))) return Preview;   // stopping a run is always safe
+        if (p is "/preview" or "/preview/bulk" || ((p.StartsWith("/runs/") || p.StartsWith("/batches/")) && p.EndsWith("/stop"))) return Preview;   // stopping a run is always safe
         if (p == "/files/delete") return DeleteFiles;
         if (p is "/files/upload" or "/files/copy" or "/files/zip") return Files;
         return Manage;

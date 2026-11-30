@@ -18,6 +18,10 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Not verified live: Managed Instance and Azure SQL Database. Entra logins and users, and Azure SQL logins in master, are built from the documented syntax and unit-tested only.
 - Possible next steps: copy a user's permissions to another user; compare users between two databases; a report of who has db_owner or sysadmin across the fleet.
 
+## Bulk cleanup (built 2026-11-30)
+- Azure Storage › Bulk cleanup: select containers (or all), dry run, type the file count, delete. Not verified against a real Azure account (Azurite and fakes only); try it first with a dry run on a non-production account.
+- Possible next: schedule a bulk cleanup (a storage job over many containers); size per container in the picker from the last inventory scan.
+
 ## Backup center three steps + azstorage.delete (built 2026-11-27)
 - To let a DBA delete backups and files, give their role "Azure Storage: delete backups and files" (Admin › Roles). In Containers & files they get 🗑 on each row and "Delete selected" after ticking files. To let them also change retention, add "Azure Storage: manage".
 
