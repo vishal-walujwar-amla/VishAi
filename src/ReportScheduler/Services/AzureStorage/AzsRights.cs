@@ -12,7 +12,7 @@ namespace ReportScheduler.Services.AzureStorage;
 /// <item><c>azstorage.manage</c> (storage administrator): delete/move/rename files, tiers, metadata, tags, links, containers, policies, classification, jobs and dry runs.</item>
 /// </list>
 /// <item><c>azstorage.delete</c> (backup cleanup, e.g. for DBAs): run a dry run and delete exactly the backups it listed (typed container name,
-/// ETag-checked, audited). Retention policies themselves need <c>azstorage.manage</c>.</item>
+/// ETag-checked, audited), and delete chosen files in Containers &amp; files. Retention policies themselves need <c>azstorage.manage</c>.</item>
 /// Administrators only (never grantable): connecting accounts and their credentials, approving deleting jobs, deleting containers. An account can also be limited to some roles (<see cref="AzsAccount.AllowedRoles"/>).
 /// </summary>
 public static class AzsRights
@@ -24,6 +24,8 @@ public static class AzsRights
     public const string Delete = "azstorage.delete";
     /// <summary>Starting a dry run: storage administrators and people who may delete backups.</summary>
     public const string Preview = "azstorage.preview";
+    /// <summary>Deleting chosen files in Containers &amp; files: storage administrators and people who may delete backups.</summary>
+    public const string DeleteFiles = "azstorage.deletefiles";
     public const string Admin = "azstorage.admin";
 
     public static bool Has(ClaimsPrincipal? user, string permission)
@@ -40,6 +42,7 @@ public static class AzsRights
             Manage => H(Manage),
             Delete => H(Delete),
             Preview => H(Manage) || H(Delete),
+            DeleteFiles => H(Manage) || H(Delete),
             _ => false
         };
     }
@@ -65,6 +68,7 @@ public static class AzsRights
         if (p.EndsWith("/approve") || p == "/containers/delete") return Admin;
         if (p.EndsWith("/execute")) return Delete;
         if (p == "/preview" || (p.StartsWith("/runs/") && p.EndsWith("/stop"))) return Preview;   // stopping a run is always safe
+        if (p == "/files/delete") return DeleteFiles;
         if (p is "/files/upload" or "/files/copy" or "/files/zip") return Files;
         return Manage;
     }

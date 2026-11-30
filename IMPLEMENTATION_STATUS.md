@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-11-27: Delete files in Containers & files
+- `/files/delete` needs `AzsRights.DeleteFiles` (manage or `azstorage.delete`), so DBAs with "Azure Storage: delete backups and files" can delete chosen files, not only dry-run results.
+- Explorer: 🗑 per row, a selection bar ("N selected · 🗑 Delete selected · Clear"), Delete visible to both rights; each delete is ETag-checked and audited; several files need the container name typed.
+- Fixed: a `visually-hidden` header escaped `table-responsive` and widened the page at 390 px (now `aria-label`).
+- Tests: 1647/1647; `qa_azure_storage.py` 97/97 (DBA deletes by row and by selection, typed name required, developer refused 403).
+
 ## Completed (built, tested)
 | Area | Notes |
 |---|---|

@@ -39,6 +39,7 @@ public static class AzsApi
                 {
                     AzsRights.Admin => "Only administrators can do this (connect accounts, approve deleting jobs, delete the files of a preview, delete containers).",
                     AzsRights.Manage => "Your role may not change storage (permission \"Azure Storage: manage\").",
+                    AzsRights.DeleteFiles or AzsRights.Delete or AzsRights.Preview => "Your role may not delete files (permission \"Azure Storage: delete backups and files\" or \"Azure Storage: manage\").",
                     AzsRights.Files => "Your role may not download or upload files (permission \"Azure Storage: files\").",
                     _ => "Your role may not open the Azure Storage Command Center."
                 } }, statusCode: 403);

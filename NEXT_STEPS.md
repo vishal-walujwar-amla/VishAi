@@ -19,7 +19,7 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Possible next steps: copy a user's permissions to another user; compare users between two databases; a report of who has db_owner or sysadmin across the fleet.
 
 ## Backup center three steps + azstorage.delete (built 2026-11-27)
-- To let a DBA delete backups, give their role "Azure Storage: delete backups" (Admin › Roles). To let them also change retention, add "Azure Storage: manage".
+- To let a DBA delete backups and files, give their role "Azure Storage: delete backups and files" (Admin › Roles). In Containers & files they get 🗑 on each row and "Delete selected" after ticking files. To let them also change retention, add "Azure Storage: manage".
 
 ## Alert drawer + session return (built 2026-11-26)
 - Acceptance on Docker:

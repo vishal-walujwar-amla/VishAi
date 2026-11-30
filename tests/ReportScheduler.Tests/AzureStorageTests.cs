@@ -303,7 +303,7 @@ public class AzureStorageRightsTests
     [InlineData("GET", "/api/azure-storage/files/zip", AzsRights.Files)]
     [InlineData("POST", "/api/azure-storage/files/upload", AzsRights.Files)]
     [InlineData("POST", "/api/azure-storage/files/copy", AzsRights.Files)]
-    [InlineData("POST", "/api/azure-storage/files/delete", AzsRights.Manage)]
+    [InlineData("POST", "/api/azure-storage/files/delete", AzsRights.DeleteFiles)]
     [InlineData("POST", "/api/azure-storage/files/move", AzsRights.Manage)]
     [InlineData("POST", "/api/azure-storage/files/sas", AzsRights.Manage)]
     [InlineData("POST", "/api/azure-storage/preview", AzsRights.Preview)]
@@ -331,10 +331,13 @@ public class AzureStorageRightsTests
         Assert.True(AzsRights.Has(sa, AzsRights.Files)); Assert.True(AzsRights.Has(sa, AzsRights.Manage)); Assert.False(AzsRights.Has(sa, AzsRights.Admin));
         Assert.False(AzsRights.Has(Custom("Hacker", "azstorage.admin"), AzsRights.Admin));   // never grantable
         Assert.False(Permissions.Exists("azstorage.admin"));
-        // A DBA role with "Delete backups" runs dry runs and deletes what they listed, but cannot edit policies or delete files one by one.
+        // A DBA role with "Delete backups and files" runs dry runs, deletes what they listed and deletes chosen files, but cannot edit policies, move or download.
         var dba = Custom("DBA", AzsRights.Delete);
         Assert.True(Permissions.Exists(AzsRights.Delete));
         Assert.True(AzsRights.Has(dba, AzsRights.View)); Assert.True(AzsRights.Has(dba, AzsRights.Preview)); Assert.True(AzsRights.Has(dba, AzsRights.Delete));
+        Assert.True(AzsRights.Has(dba, AzsRights.DeleteFiles)); Assert.True(AzsRights.Has(sa, AzsRights.DeleteFiles));
+        Assert.False(AzsRights.Has(dev, AzsRights.DeleteFiles)); Assert.False(AzsRights.Has(ro, AzsRights.DeleteFiles));
+        Assert.False(Permissions.Exists(AzsRights.DeleteFiles));   // derived, not a grantable permission of its own
         Assert.False(AzsRights.Has(dba, AzsRights.Manage)); Assert.False(AzsRights.Has(dba, AzsRights.Files));
         Assert.True(AzsRights.Has(sa, AzsRights.Preview)); Assert.False(AzsRights.Has(sa, AzsRights.Delete));   // managing storage does not imply deleting backups
         Assert.True(AzsRights.Has(Admin(), AzsRights.Delete));

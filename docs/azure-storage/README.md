@@ -10,7 +10,7 @@ Menu **Azure Storage** (`/Storage`). It connects several Azure Storage accounts 
 |---|---|---|
 | Storage overview | `/Storage` | Account health, consumption, containers, file types, tiers, largest, oldest and recent files, growth per inventory scan, and recent runs. |
 | Storage accounts | `/Storage/Accounts` | Guided connection wizard (test before save), edit, rotate the secret, switch an account on or off, remove the connection, import Backups › Settings destinations. |
-| Containers & files | `/Storage/Explorer` | Account › container › folder › file. Paged listing, search, upload (drag and drop, progress), download, zip, preview, copy, rename/move, delete, tier, metadata, tags, temporary links, create and delete containers. |
+| Containers & files | `/Storage/Explorer` | Account › container › folder › file. Paged listing, search, upload (drag and drop, progress), download, zip, preview, copy, rename/move, delete (🗑 on a row, or tick files and use the selection bar; storage administrators and `azstorage.delete`), tier, metadata, tags, temporary links, create and delete containers. |
 | Backup center | `/Storage/Backups` | Backup inventory, recovery view per backup set, retention policies, classification rules, cleanup dry run. |
 | Storage jobs | `/Storage/Jobs` | Scheduled inventory scans and cleanups, approval, run now, pause/resume, history. Each run shows its per-file decisions and results and a CSV report. |
 | Storage audit | `/Storage/Audit` | Every operation, including refused and failed ones. Filters and CSV export. |
@@ -26,7 +26,7 @@ Administrators may do everything. The built-in Viewer and Operator roles cannot 
 | `view.azstorage` | Read only | Dashboards; account list (never secrets); container and file lists; backup inventory; policies, jobs, runs and audit. |
 | `azstorage.files` | Developer | The above, plus: download, preview and zip files; upload new files; copy to a new name. Nothing can be overwritten or deleted. |
 | `azstorage.manage` | Storage administrator | The above, plus: delete, move and rename files; replace files on upload; change tiers, metadata and tags; create links and containers; edit retention policies, classification rules and storage jobs; start dry runs and inventory scans; run approved jobs. |
-| `azstorage.delete` | DBA (backup cleanup) | Read access, plus: start a dry run and delete exactly the backups it listed (step 3 of the Backup center). Cannot change retention policies or delete files one by one. Give it together with `azstorage.manage` to DBAs who also set retention. |
+| `azstorage.delete` | DBA (backup cleanup) | Read access, plus: start a dry run and delete exactly the backups it listed (step 3 of the Backup center). Also delete chosen files in Containers & files (🗑 on a row, or tick files and **Delete selected**; several files need the container name typed). Cannot change retention policies, move, rename or download. Give it together with `azstorage.manage` to DBAs who also set retention. |
 | administrators only | Super administrator | Connect, edit and remove accounts and their secrets; approve deleting jobs; delete containers. |
 
 An account can be limited to some custom roles (**Which custom roles may use it** in the wizard). Every handler checks this, not only the menu.

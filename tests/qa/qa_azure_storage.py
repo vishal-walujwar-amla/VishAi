@@ -7,7 +7,7 @@ developer/DBA level, and no sideways scrolling on a phone.
 Needs: the app running against an application database on LocalDB with the QA administrator (QA_USER / QA_PASSWORD), and Azurite on
 127.0.0.1:10000 (npx azurite-blob --loose --skipApiVersionCheck). Creates and removes the container qa-backups in Azurite.
 """
-import os, re, time
+import os, re, time, json
 from qa_common import Qa, BASE
 
 SHOTS = os.environ.get("QA_SHOTS")
@@ -304,7 +304,53 @@ qa.check(pd.locator("#q-save").count() == 0 and "Only a storage administrator ca
 qa.check(pd.locator("#fl-run").count() == 1, "the DBA role can start a dry run")
 pol = pd.evaluate("fetch('/api/azure-storage/policies',{method:'POST',credentials:'same-origin',headers:{'X-VishAi-Request':'1','Content-Type':'application/json'},body:JSON.stringify({id:0,name:'x',enabled:true,keepDays:1,keepLatest:1})}).then(r=>r.status)")
 qa.check(pol == 403, f"the server refuses a policy change from the DBA role ({pol})")
+# Containers & files: the DBA role deletes chosen files (row 🗑, or tick and "Delete selected"), but cannot move or download.
+for nm in ("dbadel/one.txt", "dbadel/two.txt", "dbadel/three.txt"):
+    up = p.evaluate("([u]) => fetch(u, {method:'POST', credentials:'same-origin', headers:{'X-VishAi-Request':'1'}, body:'qa delete me'}).then(r => r.status)",
+                    [f"/api/azure-storage/files/upload?account={AID}&container={C}&name={nm}"])
+    qa.check(up == 200, f"an administrator uploads {nm} for the DBA to delete ({up})")
+pd.goto(BASE + f"/Storage/Explorer?account={AID}&container={C}&prefix=dbadel/"); pd.wait_for_selector("[data-del='dbadel/one.txt']", timeout=20000)
+qa.check(pd.locator("#ex-del").count() == 1 and pd.locator("[data-act='move']").count() == 0 and pd.locator("[data-act='download']").count() == 0,
+         "the DBA role sees 🗑 Delete in Containers & files, not Rename/move or Download")
+qa.check("to delete" in pd.inner_text("#ex-selbar"), "the selection bar tells how to delete")
+pd.click("[data-del='dbadel/one.txt']"); pd.wait_for_selector("#azs-dlg[open]")
+qa.check("dbadel/one.txt" in pd.inner_text("#azs-dlg") and pd.locator("#del-c").count() == 0, "row 🗑 asks about that one file (no typed name for one file)")
+pd.click("#azs-dlg-foot button:has-text('Delete')"); pd.wait_for_selector("text=1 deleted", timeout=20000)
+pd.wait_for_function("() => !document.querySelector(\"[data-del='dbadel/one.txt']\")", timeout=20000)
+qa.check(True, "the DBA deletes one file with the row 🗑")
+pd.check("[data-sel='dbadel/two.txt']"); pd.check("[data-sel='dbadel/three.txt']")
+qa.check("2 selected" in pd.inner_text("#ex-selbar") and pd.locator("#ex-del-sel").is_visible(), "ticking files shows '2 selected' with 🗑 Delete selected")
+pd.click("#ex-del-sel"); pd.wait_for_selector("#del-c")
+pd.click("#azs-dlg-foot button:has-text('Delete')"); pd.wait_for_timeout(800)
+qa.check(pd.locator("#azs-dlg[open]").count() == 1, "several files are not deleted without the typed container name")
+pd.fill("#del-c", C); pd.click("#azs-dlg-foot button:has-text('Delete')"); pd.wait_for_selector("text=2 deleted", timeout=20000)
+left = api("GET", f"/list?account={AID}&container={C}&prefix=dbadel/")
+names = [i["name"] for i in ((left["json"] or {}).get("items") or [])]
+qa.check(not [n for n in names if n.startswith("dbadel/")], f"the three files are gone from the container ({names})")
+aud = api("GET", f"/audit?account={AID}&take=50")
+qa.check("dbadel/two.txt" in json.dumps(aud["json"]) and DBA in json.dumps(aud["json"]), "each delete is in the storage audit with the DBA's name")
 cd.close(); drop_dba()
+# A developer role (files only) still cannot delete.
+dev_del = None
+ROLE2 = "QA role azs dev"
+qa.visit("/Admin/Roles", 800)
+rf = p.locator("form:has(button:has-text('Create role'))").last
+rf.locator("[name=name]").fill(ROLE2); rf.locator("[name=description]").fill("qa")
+for box in rf.locator("input[type=checkbox]:checked").all(): box.uncheck()
+rf.locator("input[value='azstorage.files']").check(); rf.locator("button:has-text('Create role')").click(); p.wait_for_load_state("load")
+qa.visit("/Admin/Users", 800)
+f = p.locator("form:has(button:has-text('Create account'))").last
+f.locator("[name=userName]").fill(DBA); f.locator("[name=displayName]").fill("QA dev"); f.locator("[name=email]").fill(DBA + "@corp.test")
+f.locator("[name=role]").select_option(ROLE2); f.locator("[name=password]").fill(DPW)
+f.locator("button:has-text('Create account')").click(); p.wait_for_load_state("load")
+cd = qa.browser.new_context(ignore_https_errors=True); pd = cd.new_page()
+pd.goto(BASE + "/Login"); pd.fill("#Username", DBA); pd.fill("#pw", DPW); pd.click("button.btn-primary"); pd.wait_for_load_state("load")
+pd.goto(BASE + f"/Storage/Explorer?account={AID}&container={C}"); pd.wait_for_selector("#ex-selbar", timeout=20000)
+qa.check(pd.locator("#ex-del").count() == 0 and pd.locator("[data-del]").count() == 0, "a developer role sees no Delete")
+dev_del = pd.evaluate("([a,c]) => fetch('/api/azure-storage/files/delete',{method:'POST',credentials:'same-origin',headers:{'X-VishAi-Request':'1','Content-Type':'application/json'},body:JSON.stringify({accountId:a,container:c,files:[{name:'x.txt'}]})}).then(r=>r.status)", [AID, C])
+qa.check(dev_del == 403, f"the server refuses a file delete from a developer role ({dev_del})")
+cd.close()
+ROLE = ROLE2; drop_dba()
 
 # ---- cleanup
 for j in (api("GET", "/jobs")["json"] or []):

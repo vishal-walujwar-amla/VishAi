@@ -82,6 +82,23 @@
   }
 
   function selected() { return S.items.filter(function (i) { return S.sel[i.name]; }); }
+  var CAN_DEL = CAN.manage || CAN.del;
+
+  // The bar above the list: how many files are ticked, their size, and the actions for them (Delete is the obvious one).
+  function selbar() {
+    var bar = document.getElementById('ex-selbar'); if (!bar) return;
+    var sel = selected(), total = sel.reduce(function (t, i) { return t + i.size; }, 0);
+    if (!sel.length) { bar.className = 'azs-selbar small text-muted mb-2'; bar.innerHTML = CAN_DEL ? 'Tick files (or use 🗑 on a row) to delete, download or copy them.' : 'Tick files to download or copy them.'; return; }
+    bar.className = 'azs-selbar on small mb-2';
+    bar.innerHTML = '<b>' + sel.length + ' selected</b> <span class="text-muted">(' + size(total) + ')</span>' +
+      (CAN.files ? ' <button type="button" class="btn btn-sm btn-outline-secondary" data-bar="download">⬇ Download</button>' : '') +
+      (CAN_DEL ? ' <button type="button" class="btn btn-sm btn-danger" data-bar="delete" id="ex-del-sel">🗑 Delete selected</button>' : '') +
+      ' <button type="button" class="btn btn-sm btn-link" data-bar="clear">Clear selection</button>';
+    bar.querySelectorAll('[data-bar]').forEach(function (b) { b.onclick = function () {
+      if (b.dataset.bar === 'clear') { S.sel = {}; draw(); return; }
+      action(b.dataset.bar);
+    }; });
+  }
 
   function draw() {
     var main = document.getElementById('ex-main');
@@ -90,7 +107,8 @@
       '<button type="button" class="btn btn-sm btn-outline-secondary" id="ex-folder" title="Folders are name prefixes: a folder exists once a file is uploaded into it">📁 New folder</button>' +
       (CAN.files ? '<button type="button" class="btn btn-sm btn-outline-secondary" data-act="download">⬇ Download</button><button type="button" class="btn btn-sm btn-outline-secondary" data-act="zip">🗜 Zip</button><button type="button" class="btn btn-sm btn-outline-secondary" data-act="copy">⧉ Copy</button>' : '') +
       (CAN.manage ? '<button type="button" class="btn btn-sm btn-outline-secondary" data-act="move">✎ Rename / move</button><button type="button" class="btn btn-sm btn-outline-secondary azs-adv" data-act="tier">🌡 Tier</button>' +
-        '<button type="button" class="btn btn-sm btn-outline-secondary" data-act="link">🔗 Link</button><button type="button" class="btn btn-sm btn-outline-danger" data-act="delete">🗑 Delete</button>' : '') +
+        '<button type="button" class="btn btn-sm btn-outline-secondary" data-act="link">🔗 Link</button>' : '') +
+      (CAN_DEL ? '<button type="button" class="btn btn-sm btn-outline-danger" data-act="delete" id="ex-del">🗑 Delete</button>' : '') +
       '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="ex-refresh" title="Refresh">⟳</button>' +
       (CAN.admin ? '<button type="button" class="btn btn-sm btn-outline-danger azs-adv" id="ex-delc">Delete container</button>' : '') + '</div>';
     var items = sorted(), sd = S.sort || { col: 'name', dir: 'asc' };
@@ -99,21 +117,26 @@
       return '<th class="azs-sort ' + (cls || '') + '" aria-sort="' + aria + '"><button type="button" class="azs-sort-btn" data-sort-col="' + col + '" title="Sort by ' + label.toLowerCase() + '">' + label + '<span aria-hidden="true">' + (on ? (sd.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕') + '</span></button></th>';
     }
     var rows = S.folders.map(function (f) {
-      return '<tr><td></td><td class="name"><a href="#" data-p="' + esc(f) + '">📁 ' + esc(f.slice(S.prefix.length).replace(/\/$/, '')) + '</a></td><td class="text-muted small" colspan="4">folder (prefix)</td></tr>';
+      return '<tr><td></td><td class="name"><a href="#" data-p="' + esc(f) + '">📁 ' + esc(f.slice(S.prefix.length).replace(/\/$/, '')) + '</a></td><td class="text-muted small" colspan="4">folder (prefix)</td>' + (CAN_DEL ? '<td></td>' : '') + '</tr>';
     }).concat(items.map(function (i) {
       return '<tr><td><input type="checkbox" class="form-check-input" data-sel="' + esc(i.name) + '"' + (S.sel[i.name] ? ' checked' : '') + ' aria-label="Select ' + esc(i.file) + '"></td>' +
         '<td class="name"><a href="#" data-f="' + esc(i.name) + '">' + esc(i.file) + '</a>' + (i.protection ? ' <span title="' + esc(i.protection) + '">🔒</span>' : '') + (i.backup ? ' <span class="badge text-bg-light border" title="Recognised as a backup">' + A.cat(i.backup) + '</span>' : '') + '</td>' +
-        '<td class="text-end text-nowrap" data-sort="' + i.size + '">' + size(i.size) + '</td><td class="text-nowrap small">' + esc(A.when(i.lastModifiedUtc)) + '</td><td class="small azs-adv">' + esc(i.tier || '') + '</td><td class="small azs-adv">' + esc(i.contentType || '') + '</td></tr>';
+        '<td class="text-end text-nowrap" data-sort="' + i.size + '">' + size(i.size) + '</td><td class="text-nowrap small">' + esc(A.when(i.lastModifiedUtc)) + '</td><td class="small azs-adv">' + esc(i.tier || '') + '</td><td class="small azs-adv">' + esc(i.contentType || '') + '</td>' +
+        (CAN_DEL ? '<td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger p-0 azs-row-del" data-del="' + esc(i.name) + '" title="Delete ' + esc(i.file) + '" aria-label="Delete ' + esc(i.file) + '">🗑</button></td>' : '') + '</tr>';
     }));
-    main.innerHTML = tb + crumbs() + '<div id="ex-drop" class="azs-drop small text-muted mb-2' + (CAN.files ? '' : ' d-none') + '">Drop files here to upload them into <b>' + esc(S.container + '/' + S.prefix) + '</b></div><div id="ex-upl"></div>' +
-      (rows.length ? '<div class="table-responsive"><table class="table table-sm table-hover azs-table" data-no-sort><thead><tr><th><input type="checkbox" class="form-check-input" id="ex-all" aria-label="Select all"></th>' + th('name', 'Name') + th('size', 'Size', 'text-end') + th('modified', 'Modified') + th('tier', 'Tier', 'azs-adv') + th('type', 'Type', 'azs-adv') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+    main.innerHTML = tb + crumbs() + '<div id="ex-drop" class="azs-drop small text-muted mb-2' + (CAN.files ? '' : ' d-none') + '">Drop files here to upload them into <b>' + esc(S.container + '/' + S.prefix) + '</b></div><div id="ex-upl"></div><div id="ex-selbar" role="status" aria-live="polite"></div>' +
+      (rows.length ? '<div class="table-responsive"><table class="table table-sm table-hover azs-table" data-no-sort><thead><tr><th><input type="checkbox" class="form-check-input" id="ex-all" aria-label="Select all"></th>' + th('name', 'Name') + th('size', 'Size', 'text-end') + th('modified', 'Modified') + th('tier', 'Tier', 'azs-adv') + th('type', 'Type', 'azs-adv') + (CAN_DEL ? '<th class="text-end" aria-label="Delete"></th>' : '') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
         : '<div class="text-muted small py-3">This folder is empty.</div>') +
       (S.next ? '<button type="button" class="btn btn-sm btn-outline-secondary" id="ex-more">Load more…</button> ' : '') + '<span class="azs-note">' + S.items.length + ' file(s)' + (S.next ? ' loaded so far: sorting applies to these; Load more (or Load all) for the rest' : '') + '</span>' +
       (S.next ? ' <button type="button" class="btn btn-sm btn-link" id="ex-all-pages">Load all</button>' : '');
     main.querySelectorAll('[data-p]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); S.prefix = a.dataset.p; url(); list(); }; });
     main.querySelectorAll('[data-f]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); details(a.dataset.f); }; });
-    main.querySelectorAll('[data-sel]').forEach(function (c) { c.onchange = function () { S.sel[c.dataset.sel] = c.checked; }; });
-    var all = document.getElementById('ex-all'); if (all) all.onchange = function () { S.items.forEach(function (i) { S.sel[i.name] = all.checked; }); main.querySelectorAll('[data-sel]').forEach(function (c) { c.checked = all.checked; }); };
+    main.querySelectorAll('[data-sel]').forEach(function (c) { c.onchange = function () { S.sel[c.dataset.sel] = c.checked; selbar(); }; });
+    main.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () {
+      var f = S.items.filter(function (i) { return i.name === b.dataset.del; });
+      if (f.length) action('delete', f);
+    }; });
+    var all = document.getElementById('ex-all'); if (all) all.onchange = function () { S.items.forEach(function (i) { S.sel[i.name] = all.checked; }); main.querySelectorAll('[data-sel]').forEach(function (c) { c.checked = all.checked; }); selbar(); };
     var more = document.getElementById('ex-more'); if (more) more.onclick = function () { list(true); };
     main.querySelectorAll('[data-sort-col]').forEach(function (b) { b.onclick = function () {
       var c = b.dataset.sortCol, cur = S.sort || { col: 'name', dir: 'asc' };
@@ -130,6 +153,7 @@
     var up = document.getElementById('ex-up'); if (up) up.onclick = pickUpload;
     var dc = document.getElementById('ex-delc'); if (dc) dc.onclick = deleteContainer;
     main.querySelectorAll('[data-act]').forEach(function (b) { b.onclick = function () { action(b.dataset.act); }; });
+    selbar();
     var drop = document.getElementById('ex-drop');
     if (drop && CAN.files) {
       ['dragenter', 'dragover'].forEach(function (t) { main.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
@@ -141,8 +165,8 @@
   function dl(i, inline) { return A.API + '/files/download' + A.qs({ account: S.account, container: S.container, name: i, inline: inline ? 'true' : null }); }
 
   // ---------------------------------------------------------------- actions on the selection
-  function action(act) {
-    var sel = selected();
+  function action(act, only) {
+    var sel = only || selected();
     if (act === 'zip') {
       if (!sel.length) { if (!S.prefix) { A.msg('Choose files, or open a folder to zip the whole folder.', 'warning'); return; } location.href = A.API + '/files/zip' + A.qs({ account: S.account, container: S.container, prefix: S.prefix }); return; }
       location.href = A.API + '/files/zip' + A.qs({ account: S.account, container: S.container, name: sel.map(function (i) { return i.name; }) }); return;
@@ -170,13 +194,13 @@
       A.dialog('Delete ' + sel.length + ' file(s)?', '<dl class="azs-kv mb-2"><dt>Account</dt><dd>' + esc(a.name) + '</dd><dt>Container</dt><dd>' + esc(S.container) + '</dd><dt>Files</dt><dd>' + sel.length + ' (' + size(total) + ')</dd>' +
         (backups ? '<dt>Backups</dt><dd class="text-danger">' + backups + ' of them are backup files. For backups, prefer a retention preview in the Backup center.</dd>' : '') +
         '<dt>Recovery</dt><dd>' + (a.softDeleteEnabled ? 'Soft delete is on: recoverable in Azure for ' + esc(a.softDeleteDays) + ' days.' : a.softDeleteEnabled === false ? '<b class="text-danger">Soft delete is off: this is permanent.</b>' : 'Unknown (test the account to read the soft-delete setting).') + '</dd>' +
-        '<dt>Permission</dt><dd>Azure Storage: manage</dd></dl>' +
+        '</dl>' +
         '<ul class="small mt-2 mb-2" style="max-height:20vh;overflow:auto">' + sel.slice(0, 50).map(function (i) { return '<li>' + esc(i.name) + ' <span class="text-muted">' + size(i.size) + '</span></li>'; }).join('') + (sel.length > 50 ? '<li>… and ' + (sel.length - 50) + ' more</li>' : '') + '</ul>' +
         '<p class="azs-note">Each file is deleted only if it has not changed since this list was loaded. Leased, immutable and legal-hold files are skipped.</p>' +
         (sel.length > 1 ? '<label class="form-label small" for="del-c">Type the container name <b>' + esc(S.container) + '</b> to confirm</label><input id="del-c" class="form-control form-control-sm" autocomplete="off">' : ''),
         [{ label: 'Cancel' }, { label: 'Delete', cls: 'btn-danger', onClick: function (close) {
           return A.api('POST', '/files/delete', { accountId: Number(S.account), container: S.container, files: sel.map(function (i) { return { name: i.name, eTag: i.eTag }; }), confirm: A.val('del-c') }).then(function (r) {
-            close(); var ok = r.results.filter(function (x) { return x.result === 'Deleted'; }).length, bad = r.results.filter(function (x) { return x.result !== 'Deleted' && x.result !== 'Gone'; });
+            close(); sel.forEach(function (i) { delete S.sel[i.name]; }); var ok = r.results.filter(function (x) { return x.result === 'Deleted'; }).length, bad = r.results.filter(function (x) { return x.result !== 'Deleted' && x.result !== 'Gone'; });
             A.msg(ok + ' deleted.' + (bad.length ? ' Not deleted: ' + bad.map(function (x) { return x.name + ' (' + x.note + ')'; }).join('; ') : ''), bad.length ? 'warning' : 'success'); list();
           });
         } }]);
