@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-01: ZnodeUpgrade uses replaced script files on Retry / Resume
+- Reported: after replacing a script in the library (upload with Replace, or View/Edit), Retry/Resume of a waiting run still ran the old text.
+- Cause: run steps keep the revision they were created with; the retry dialog defaulted to that revision and later pending steps were never refreshed.
+- Fix (`ZupService`): `RetryPlanAsync` defaults to the script's current revision (unless Blocked); `RefreshPendingStepsAsync` (called by Retry, Ignore, Resume) moves never-started steps without excluded batches to the current revision and logs it per step.
+- Test: `Files_replaced_while_a_run_waits_are_what_the_retry_runs` (LocalDB); ZnodeUpgrade tests 69/69.
+
 ## Completed 2026-11-30: Azure Storage bulk cleanup (`/Storage/Cleanup`)
 - Tick containers across every storage account (filter, per account, Select all; max 200), one set of rules, one dry run per container grouped by `AzsRuns.BatchId` (migration `azs-002-bulk-cleanup`), then one typed confirmation (the total number of files) deletes what they listed through the normal per-container delete runs.
 - API: `POST /preview/bulk`, `GET /batches`, `GET /batches/{id}`, `POST /batches/{id}/execute` (Delete right), `POST /batches/{id}/stop`.
@@ -189,9 +195,11 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-11-30 12:12 build: Build succeeded. | 0 Error(s)
-- 2026-11-30 12:12 tests: Passed!  - Failed:     0, Passed:  1652, Skipped:     0, Total:  1652, Duration: 9 m 19 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-01 12:09 build: Build succeeded. | 0 Error(s)
+- 2026-12-01 12:09 tests: Passed!  - Failed:     0, Passed:  1653, Skipped:     0, Total:  1653, Duration: 6 m 49 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
+  - tests\ReportScheduler.Tests\ZnodeUpgradeLocalDbTests.cs (2026-12-01 11:59)
+  - src\ReportScheduler\Services\ZnodeUpgrade\ZupService.cs (2026-12-01 11:58)
   - docs\azure-storage\README.md (2026-11-30 12:02)
   - src\ReportScheduler\wwwroot\js\azs-cleanup.js (2026-11-30 12:01)
   - tests\qa\qa_azure_storage.py (2026-11-30 11:59)
@@ -202,6 +210,4 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
   - src\ReportScheduler\Pages\Storage\Cleanup.cshtml (2026-11-30 11:47)
   - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-11-30 11:46)
   - src\ReportScheduler\Services\AzureStorage\AzsRights.cs (2026-11-30 11:46)
-  - src\ReportScheduler\Services\AzureStorage\AzsJobs.cs (2026-11-30 11:46)
-  - src\ReportScheduler\Services\AzureStorage\AzsApi.cs (2026-11-30 11:46)
 <!-- HANDOFF:VERIFY:END -->

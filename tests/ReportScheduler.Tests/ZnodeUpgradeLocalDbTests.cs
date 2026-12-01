@@ -481,6 +481,33 @@ public sealed class ZnodeUpgradeLocalDbTests : IClassFixture<ZupKit>
         var step = (await _k.StateAsync(run.Value)).Steps.Single();
         Assert.Contains("'v2'", revs.Single(r => r.Id == step.RevisionId).Content);
     }
+    [Fact]
+    public async Task Files_replaced_while_a_run_waits_are_what_the_retry_runs()
+    {
+        if (!LocalDbAudit.Available) return;
+        var db = await _k.NewTargetAsync("14.0");
+        var (a, b) = (T("fails"), T("later"));
+        var ids = await _k.UploadAsync((a, "INSERT dbo.MissingTable VALUES (1);"), (b, "INSERT dbo.UpgradeTrail VALUES ('old-later');"));
+        var (id, _) = await _k.StartAsync(db, new[] { ids[a], ids[b] });
+        await _k.RunJobAsync(id!.Value);
+        Assert.Equal("Paused", (await _k.StateAsync(id.Value)).Run.Status);
+
+        // the user fixes both files on disk and uploads them again (Replace)
+        foreach (var (n, sql) in new[] { (a, "INSERT dbo.UpgradeTrail VALUES ('fixed');"), (b, "INSERT dbo.UpgradeTrail VALUES ('new-later');") })
+            await _k.WithAsync((svc, _) => svc.UploadAsync(new[] { new ZupUpload(n, Convert.ToBase64String(Encoding.UTF8.GetBytes(sql)), true) }, "tester", CancellationToken.None));
+        var current = await _k.WithAsync((_, d) => d.ZupScripts.AsNoTracking().Where(s => s.Id == ids[a]).Select(s => s.CurrentRevisionId).FirstAsync());
+
+        // Retry offers the replaced text by default, not the one the run started with
+        var plan = System.Text.Json.JsonSerializer.SerializeToElement(await _k.WithAsync((svc, _) => svc.RetryPlanAsync(id.Value, null, CancellationToken.None)), ZupText.Json);
+        Assert.Equal(current, plan.GetProperty("useRevision").GetProperty("id").GetInt32());
+        var ok = await _k.WithAsync((svc, _) => svc.RetryAsync(id.Value, new ZupRetryBody(current, plan.GetProperty("defaultStart").GetInt32(), false), "tester", CancellationToken.None));
+        Assert.True(ok.Ok, string.Join(" ", ok.Errors));
+        await _k.RunJobAsync(id.Value);
+        Assert.Equal("Completed", (await _k.StateAsync(id.Value)).Run.Status);
+        // the step that had not started yet also took the replaced file
+        Assert.Equal("fixed|new-later", await ZupKit.ScalarAsync(_k.Cs(db), "SELECT STRING_AGG(Step, '|') WITHIN GROUP (ORDER BY Id) FROM dbo.UpgradeTrail"));
+    }
+
     // the guard the real Znode scripts use: when the version is already recorded, SET NOEXEC ON makes the rest of the file compile only
     private static string ZnodeStyle(string to, string body) => $"""
         IF EXISTS (SELECT TOP 1 1 FROM Sys.Tables WHERE Name = 'ZnodeMultifront')

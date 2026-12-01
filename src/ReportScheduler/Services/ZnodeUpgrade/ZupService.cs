@@ -535,7 +535,9 @@ public sealed class ZupService
         var (run, step) = await PausedAsync(runId, ct);
         if (step is null) return new { resume = true, notes = new[] { "No step failed: the run stopped before a step (" + run.Error + "). Retry resumes it." } };
         var latest = await _db.ZupScripts.AsNoTracking().Where(s => s.Id == step.ScriptId).Select(s => (int?)s.CurrentRevisionId).FirstOrDefaultAsync(ct);
-        var useId = revisionId ?? step.RevisionId;
+        // the user re-uploaded or edited the file to fix it: offer that text by default (unless it cannot run as it is)
+        var latestOk = latest is int li && li != step.RevisionId && await _db.ZupRevisions.AnyAsync(r => r.Id == li && r.Validation != "Blocked", ct);
+        var useId = revisionId ?? (latestOk ? latest!.Value : step.RevisionId);
         var (oldRev, newRev) = await RevisionsForRetryAsync(step, useId, ct);
         var oldA = BatchSplitter.Split(oldRev.Content); var newA = BatchSplitter.Split(newRev.Content); var newF = ZupFacts.Of(newA);
         var plan = ZupRecovery.Propose(StateOf(step), oldA, newA, newRev.Id != oldRev.Id);
@@ -548,6 +550,35 @@ public sealed class ZupService
             step.Atomic, step.NoTransaction, cannotBeAtomic = ZupAtomic.Blockers(newA),
             suggestNoTransaction = step.ErrorNumber is int en && ZupAtomic.NotInTransactionErrors.Contains(en)
         };
+    }
+
+    /// <summary>
+    /// Steps of this run that have not started yet take the library's current text of their script, so a file replaced or edited while the
+    /// run waited (paused, stopped) is what runs. A step that already ran a batch, has batch exclusions chosen for its old text, or whose new
+    /// text is Blocked keeps its revision (logged).
+    /// </summary>
+    private async Task RefreshPendingStepsAsync(long runId, long? exceptStepId, CancellationToken ct)
+    {
+        var steps = await _db.ZupRunSteps.Where(s => s.RunId == runId && s.Status == "Pending" && s.Attempts == 0 && s.BatchesDone == 0 && s.Id != exceptStepId).ToListAsync(ct);
+        if (steps.Count == 0) return;
+        var ids = steps.Select(s => s.ScriptId).Distinct().ToList();
+        var scripts = await _db.ZupScripts.AsNoTracking().Where(s => ids.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
+        var revIds = scripts.Values.Select(s => s.CurrentRevisionId).ToList();
+        var revs = await _db.ZupRevisions.AsNoTracking().Where(r => revIds.Contains(r.Id))
+            .Select(r => new { r.Id, r.RevisionNo, r.Sha256, r.Validation }).ToDictionaryAsync(r => r.Id, ct);
+        foreach (var st in steps)
+        {
+            if (!scripts.TryGetValue(st.ScriptId, out var s) || s.CurrentRevisionId == st.RevisionId || !revs.TryGetValue(s.CurrentRevisionId, out var r) || r.Sha256 == st.Sha256) continue;
+            string text;
+            if (r.Validation == "Blocked") text = $"Step {st.Seq} ({st.FileName}) keeps revision {st.RevisionNo}: the latest revision {r.RevisionNo} cannot run as it is (see its problems).";
+            else if (st.ExcludedBatches is not null) text = $"Step {st.Seq} ({st.FileName}) keeps revision {st.RevisionNo} because batches {st.ExcludedBatches} were excluded for that text. Start a new run to use revision {r.RevisionNo}.";
+            else
+            {
+                text = $"Step {st.Seq} ({st.FileName}) now uses the latest revision {r.RevisionNo} (was {st.RevisionNo}): the file was replaced or edited after the run was created.";
+                st.RevisionId = r.Id; st.RevisionNo = r.RevisionNo; st.Sha256 = r.Sha256; st.FromVersion = s.FromVersion; st.ToVersion = s.ToVersion; st.BatchesTotal = 0;
+            }
+            _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = st.Seq, Level = "warn", Text = text });
+        }
     }
 
     private async Task<(ZupRevision Old, ZupRevision New)> RevisionsForRetryAsync(ZupRunStep step, int useId, CancellationToken ct)
@@ -565,6 +596,7 @@ public sealed class ZupService
         if (step is null)
         {
             _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Level = "warn", Text = $"{user} resumed the run." });
+            await RefreshPendingStepsAsync(runId, null, ct);
             await EnqueueAsync(run, ct);
             return (true, new(), new());
         }
@@ -590,6 +622,7 @@ public sealed class ZupService
         if (start == plan.MaxStart && step.FailureKind == "check" && step.FromVersion is not null) note += " (The prerequisite check is skipped because batches already ran.)";
         _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = note });
         foreach (var w in warnings) _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = "Accepted: " + w });
+        await RefreshPendingStepsAsync(runId, step.Id, ct);
         await EnqueueAsync(run, ct);
         await _audit.WriteAsync(user, null, run.DatabaseName, "ZnodeUpgradeRetry", null, true, 0, $"Run #{runId}: " + note);
         return (true, new(), warnings);
@@ -656,6 +689,7 @@ public sealed class ZupService
             step.Status = "Skipped"; step.Note = $"Skipped by {user} after an error: {reason}";
         }
         _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = note });
+        await RefreshPendingStepsAsync(runId, step.Id, ct);
         await EnqueueAsync(run, ct);
         await _audit.WriteAsync(user, null, run.DatabaseName, "ZnodeUpgradeIgnore", null, true, 0, $"Run #{runId}: {note}");
     }
@@ -748,7 +782,7 @@ public sealed class ZupService
                 run.Notification = ZupNotify.Paused(run.DatabaseName, failed!.Seq, steps.Count, failed.FileName, failed.FailedBatch, failed.Error, now, null);
                 await _db.SaveChangesAsync(ct);
             }
-            else await EnqueueAsync(run, ct);
+            else { await RefreshPendingStepsAsync(runId, null, ct); await EnqueueAsync(run, ct); }
         }
         catch (DbUpdateException)
         {

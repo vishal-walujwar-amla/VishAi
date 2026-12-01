@@ -13,6 +13,10 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## ZnodeUpgrade replaced files on retry (fixed 2026-12-01, not deployed)
+- Acceptance: start an upgrade that fails, fix the file, upload it again with Replace, open Retry After Fix: "Latest saved revision" is selected; after the retry the run log says which steps took the new revision, and the database shows the new text ran.
+- A step with excluded batches keeps its old text (logged); start a new run to use the new file there.
+
 ## Users & roles (built 2026-11-27)
 - Give DBA roles the permission "Database users and roles" (Admin › Roles). The instance needs Allow changes.
 - Not verified live: Managed Instance and Azure SQL Database. Entra logins and users, and Azure SQL logins in master, are built from the documented syntax and unit-tested only.
