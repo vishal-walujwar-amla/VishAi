@@ -13,6 +13,10 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Znode UpgradeKit zero-config (built 2026-12-02)
+- Acceptance on a clean machine: install ASP.NET Core Runtime 10, unzip the setup folder, `start.ps1`, finish Setup, sign in, Check Version on a copy of a Znode database. On IIS: give the app pool write access to `App_Data`, confirm Configuration changes restart it on the next request.
+- The scripts bundle is not in git (proprietary Znode scripts; repository public). A fresh clone loads scripts by uploading the setup zip on Setup/Configuration or copying from a VishAi database.
+
 ## Znode UpgradeKit (built 2026-12-02)
 - Integrate into the target application following `modules/ZnodeUpgradeKit/INTEGRATION.md` (project reference or `dotnet pack`; `AddZnodeUpgradeKit` + `MapRazorPages` + `MapZnodeUpgradeKit`; `Hangfire: Host` if that app already runs Hangfire; set `Layout`, `AdminRole`, permission claims). Acceptance: `/ZnodeUpgrade` opens inside the host layout, Connections can test an instance, a Check Version on a copy of a Znode database works.
 - Two copies of the module code exist (VishAi `src/ReportScheduler/Services/{ZnodeUpgrade,PostMigration,ScriptJobs}` and the kit). Possible next: make VishAi consume the kit (`IZukConnectionSource` over registered servers + Server Vault, `ZukAuditor` writing `MonitorAudit`, schema `rpt`), then delete the VishAi copy. Until then, port every fix to both.

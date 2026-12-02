@@ -36,49 +36,75 @@ modules/ZnodeUpgradeKit/
 
 ## Run it on its own
 
-**In VS Code:** open this folder on its own (`code modules/ZnodeUpgradeKit`). Then:
-
-1. Run the task **set database (user-secrets)** (Terminal › Run Task) and paste the connection string. It is stored in user-secrets, never in the repo.
-2. Run the task **create first administrator**.
-3. Press **F5** and pick "Znode UpgradeKit Host" or "Sample: embed in a .NET 8 app".
-
-The **test** task runs the tests.
-
-Or from a terminal:
-
-Needs the .NET 10 SDK and a SQL Server database for the kit's own tables (LocalDB is fine for a try-out).
+Needs the .NET 10 SDK (or only the ASP.NET Core Runtime 10 for a published copy) and a SQL Server the application can reach. LocalDB, SQL Express, a full SQL Server or Azure SQL all work. **Nothing has to be configured or created first.**
 
 ```powershell
-cd modules/ZnodeUpgradeKit/src/Znode.UpgradeKit.Host
-dotnet user-secrets set "ConnectionStrings:ZnodeUpgradeKit" "Server=...;Database=ZnodeUpgradeKit;..."
-dotnet run -- user add --name admin --role Admin      # once: the first administrator (asks for the password, or reads ZUK_PASSWORD)
-dotnet run                                            # https://localhost:7290 → /ZnodeUpgrade
+git clone https://github.com/vishal-walujwar-amla/VishAi.git
+cd VishAi/modules/ZnodeUpgradeKit/src/Znode.UpgradeKit.Host
+dotnet run                     # https://localhost:7290 opens the Setup page
 ```
 
-On first start the kit creates its schema (`zup` by default) and the Hangfire schema (`ZukHangFire`). Then:
+**First start: the Setup page.** It opens by itself while nothing is configured.
 
-1. **Connections** › Add connection: the instances that hold the Znode databases.
-2. **ZnodeUpgrade 9x → 10x** › Manage Upgrade Scripts: upload the shared upgrade scripts once.
-3. Choose the instance and database, press **Check Version**, review, then start.
+1. It looks for a SQL Server on this machine (LocalDB, `localhost`, `.\SQLEXPRESS`) and fills it in. You can also type any other server: SQL login, Microsoft Entra and Azure SQL are supported.
+2. It **creates the database** (default `ZnodeUpgradeKit`) when it does not exist, then creates all tables.
+3. It creates the first **administrator** with the name and password you type.
+4. It **loads the upgrade scripts** from one of these sources:
+   - a scripts bundle found next to the application (`setup\bundle`, or `bundle\` beside `app\` in a setup folder);
+   - an uploaded setup or bundle zip;
+   - an existing VishAi database (copied read only).
+5. It **restarts itself** and opens the sign-in page. The scripts finish loading in the background; the Configuration page shows their progress.
 
-The administrator can create more users under **Users**. A user gets only the permissions that are ticked: `view.znode`, `znode.run`, `view.postmig`, `postmig.run`, `view.scriptjobs`, `scriptjobs.edit`, `scriptjobs.run`. Some actions stay with administrators and are never granted to users:
+The settings are kept in `App_Data/zuk-settings.json` next to the application. Passwords in it are encrypted, the file is not in git, and later starts go straight to the application.
 
-- managing the script library and the post-migration menus
-- approving script jobs
-- restoring a database
+**Configuration tab** (administrators, `⚙️ Configuration` in the menu):
 
-Other commands: `dotnet Znode.UpgradeKit.Host.dll user reset-password --name admin`.
+| Section | What you can do |
+|---|---|
+| Database | Test it, or move to another server or database. It is created and filled; the accounts come along. |
+| Upgrade scripts | Load from the bundle next to the app, an uploaded zip, or a VishAi database. Safe to repeat. |
+| E-mail | SMTP settings, with a test mail. |
+| General | Product name, public https address, background workers. |
+
+Saving restarts the application by itself. A restart is refused while an upgrade, post-migration run or script job is active.
+
+> Opening `/Setup` from another machine (server install) asks for the **setup token**. The token is printed in the application log and written to `App_Data/setup-token.txt`; it is not needed from the machine itself. Values in appsettings, user-secrets or environment variables (`ConnectionStrings__ZnodeUpgradeKit`, ...) always win over the Setup and Configuration pages, so unattended installs still work.
+
+**In VS Code:** open `modules/ZnodeUpgradeKit` on its own and press **F5** ("Znode UpgradeKit Host"). The Setup page opens in the browser.
+
+Command line (optional, for scripts):
+
+| Command | What it does |
+|---|---|
+| `dotnet Znode.UpgradeKit.Host.dll user add --name admin --role Admin` | Add a user |
+| `dotnet Znode.UpgradeKit.Host.dll user reset-password --name admin` | Set a new password |
+| `dotnet Znode.UpgradeKit.Host.dll setup export --out <folder>` | Export the scripts to a bundle folder |
+| `dotnet Znode.UpgradeKit.Host.dll setup import --folder <bundle>` | Import a bundle folder |
+
+Each command uses the saved settings or `ConnectionStrings__ZnodeUpgradeKit`. A command that asks for a password also reads it from `ZUK_PASSWORD`, if set.
 
 ### Docker
 
 ```powershell
 cd modules/ZnodeUpgradeKit
 docker build -t znode-upgradekit .
-docker run -d -p 8080:8080 -e ConnectionStrings__ZnodeUpgradeKit="..." znode-upgradekit
-docker exec -it <container> dotnet Znode.UpgradeKit.Host.dll user add --name admin --role Admin
+docker run -d -p 8080:8080 -v zuk-data:/app/App_Data znode-upgradekit
 ```
 
-The container listens on http 8080 and expects a TLS-terminating proxy in front (`Hosting__BehindProxy=true`). Windows authentication to SQL Server is not available inside a Linux container: use SQL logins or Microsoft Entra.
+1. Open the app and finish `/Setup`, using the token from `docker logs`. The settings and keys stay in the `zuk-data` volume.
+2. Point Setup at a SQL Server the container can reach. Windows authentication is not available in a Linux container, so use a SQL login or Microsoft Entra.
+3. Put a TLS proxy in front of it. The container listens on plain http 8080 and sets `Hosting__BehindProxy=true`.
+
+## Setup folder (scripts already loaded)
+
+`setup/` builds a ready-to-run folder: the published app, a **bundle** exported from an existing VishAi or kit database (upgrade script library in order, client projects with plans and post-migration scripts, Post Migration menus, script jobs for reference), `setup.ps1` and `start.ps1`. See [setup/README.md](setup/README.md).
+
+```powershell
+$env:ZUK_SOURCE = "<connection string of the VishAi database>"
+powershell -ExecutionPolicy Bypass -File setup\make-setup.ps1 -Out E:\ZnodeUpgradeKit-setup -SourceSchema rpt -Zip
+```
+
+The host's command line does the same in parts: `setup export --out <folder>` and `setup import --folder <bundle>` (idempotent: same name = new revision only when the content changed). The bundle holds the Znode upgrade scripts and client scripts: keep it out of public repositories.
 
 ## Add it to another application
 

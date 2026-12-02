@@ -42,3 +42,12 @@ node_modules/
 
 # the kit ships its VS Code launch/tasks so the folder opens and runs on its own
 !modules/ZnodeUpgradeKit/.vscode/
+
+# setup bundles hold Znode upgrade scripts and client scripts: never commit them
+*-setup/
+*-setup.zip
+modules/ZnodeUpgradeKit/setup/bundle/
+modules/ZnodeUpgradeKit/setup/app/
+
+# settings saved by the kit host (Setup / Configuration pages): encrypted secrets and keys of one machine
+**/App_Data/

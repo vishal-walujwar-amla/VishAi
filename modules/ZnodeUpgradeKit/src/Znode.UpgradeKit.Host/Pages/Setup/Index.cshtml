@@ -1,0 +1,64 @@
+@page
+@model Znode.UpgradeKit.Host.Pages.Setup.IndexModel
+@{ ViewData["Title"] = "Setup"; Layout = "/Areas/ZnodeUpgrade/Pages/Shared/_ZukLayout.cshtml"; }
+<div id="st-root" class="mx-auto" style="max-width:56rem" data-base="@ViewContext.HttpContext.Request.PathBase">
+    <h3 class="mb-1">⚙️ Set up Znode UpgradeKit</h3>
+    <p class="text-muted small">One page, once. The application creates its database and tables, the first administrator and loads the upgrade scripts, then starts. Everything can be changed later on <b>Configuration</b>.</p>
+    <div id="st-msg" aria-live="polite"></div>
+
+    <section class="card p-3 mb-3 d-none" id="st-token-box">
+        <label class="form-label small mb-0" for="st-token">Setup token <span class="text-muted">(opened from another machine: it is in the application log and in App_Data/setup-token.txt on the server)</span></label>
+        <input id="st-token" class="form-control form-control-sm" autocomplete="off" />
+    </section>
+
+    <section class="card p-3 mb-3">
+        <h5>1 · Database</h5>
+        <div id="st-probes" class="small text-muted mb-2">Looking for SQL Server on this machine…</div>
+        <div class="row g-2">
+            <div class="col-12 col-md-6"><label class="form-label small mb-0" for="st-server">SQL Server</label><input id="st-server" class="form-control form-control-sm" placeholder="(localdb)\MSSQLLocalDB, localhost, myserver.database.windows.net" /></div>
+            <div class="col-12 col-md-6"><label class="form-label small mb-0" for="st-db">Database name</label><input id="st-db" class="form-control form-control-sm" value="ZnodeUpgradeKit" /></div>
+            <div class="col-12 col-md-4"><label class="form-label small mb-0" for="st-auth">Sign in with</label>
+                <select id="st-auth" class="form-select form-select-sm"><option value="windows">Windows (this application's identity)</option><option value="sql">SQL login</option><option value="entra-password">Microsoft Entra password</option><option value="entra-default">Microsoft Entra default</option><option value="entra-msi">Managed identity</option></select></div>
+            <div class="col-12 col-md-4 st-cred"><label class="form-label small mb-0" for="st-user">Login</label><input id="st-user" class="form-control form-control-sm" autocomplete="off" /></div>
+            <div class="col-12 col-md-4 st-cred st-pw"><label class="form-label small mb-0" for="st-pass">Password</label><input id="st-pass" type="password" class="form-control form-control-sm" autocomplete="new-password" /></div>
+            <div class="col-12 d-flex flex-wrap gap-3 small">
+                <div class="form-check"><input class="form-check-input" type="checkbox" id="st-enc" checked /><label class="form-check-label" for="st-enc">Encrypt</label></div>
+                <div class="form-check"><input class="form-check-input" type="checkbox" id="st-trust" checked /><label class="form-check-label" for="st-trust">Trust server certificate</label></div>
+                <div class="form-check"><input class="form-check-input" type="checkbox" id="st-create" checked /><label class="form-check-label" for="st-create">Create the database if it does not exist</label></div>
+            </div>
+        </div>
+        <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-secondary" id="st-test">Test connection</button> <span id="st-test-out" class="small"></span></div>
+    </section>
+
+    <section class="card p-3 mb-3" id="st-admin-box">
+        <h5>2 · Administrator</h5>
+        <div class="row g-2">
+            <div class="col-12 col-md-4"><label class="form-label small mb-0" for="st-aname">User name</label><input id="st-aname" class="form-control form-control-sm" value="admin" autocomplete="off" /></div>
+            <div class="col-12 col-md-4"><label class="form-label small mb-0" for="st-apass">Password <span class="text-muted">(10+ characters, a letter and a digit)</span></label><input id="st-apass" type="password" class="form-control form-control-sm" autocomplete="new-password" /></div>
+            <div class="col-12 col-md-4"><label class="form-label small mb-0" for="st-apass2">Password again</label><input id="st-apass2" type="password" class="form-control form-control-sm" autocomplete="new-password" /></div>
+            <div class="col-12 col-md-6"><label class="form-label small mb-0" for="st-amail">E-mail <span class="text-muted">(optional, for notifications)</span></label><input id="st-amail" class="form-control form-control-sm" /></div>
+        </div>
+        <div class="small text-muted mt-1 d-none" id="st-admin-kept">This database already has an administrator: those accounts are kept.</div>
+    </section>
+
+    <section class="card p-3 mb-3">
+        <h5>3 · Upgrade scripts</h5>
+        <div id="st-scripts" class="small"></div>
+        <div class="mt-2 small">
+            <div class="form-check"><input class="form-check-input" type="radio" name="st-src" id="st-src-upload" value="upload" /><label class="form-check-label" for="st-src-upload">Upload a setup zip or bundle zip</label></div>
+            <div class="ms-4 mb-2"><input type="file" id="st-zip" accept=".zip" class="form-control form-control-sm" style="max-width:28rem" /> <span id="st-zip-out"></span></div>
+            <div class="form-check"><input class="form-check-input" type="radio" name="st-src" id="st-src-db" value="vishai" /><label class="form-check-label" for="st-src-db">Copy them from an existing VishAi database (read only)</label></div>
+            <div class="ms-4 mb-2 row g-2" id="st-src-db-box">
+                <div class="col-12 col-md-5"><input id="st-s-server" class="form-control form-control-sm" placeholder="Server (empty = the same as above)" /></div>
+                <div class="col-12 col-md-4"><input id="st-s-db" class="form-control form-control-sm" value="VishAiDB" aria-label="VishAi database" /></div>
+                <div class="col-12 col-md-3"><input id="st-s-schema" class="form-control form-control-sm" value="rpt" aria-label="Schema" /></div>
+                <div class="col-12 small text-muted">Same sign-in as above.</div>
+            </div>
+            <div class="form-check"><input class="form-check-input" type="radio" name="st-src" id="st-src-none" value="none" /><label class="form-check-label" for="st-src-none">Not now (upload them later on the ZnodeUpgrade page or Configuration)</label></div>
+        </div>
+    </section>
+
+    <button type="button" class="btn btn-primary" id="st-go">Set up and start</button>
+    <div id="st-progress" class="small mt-2" aria-live="polite"></div>
+</div>
+@section Scripts { <script src="~/js/host-setup.js" asp-append-version="true"></script> }

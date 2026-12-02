@@ -3,6 +3,17 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-02: UpgradeKit runs without any setup (Setup page + Configuration tab)
+- First start without configuration opens **Setup**: finds the local SQL Server, creates the database (if missing), tables, first administrator, loads the scripts (bundle next to the app, uploaded zip, or a VishAi database) in the background and restarts itself in-process. **Configuration** tab (admins): database move, e-mail (+test), name/address/workers, load scripts, restart; settings in `App_Data/zuk-settings.json` (secrets encrypted, gitignored).
+- Verified: `qa_zero_config.py` 25/25 (published app, no configuration, LocalDB database created, 19 scripts loaded, SMTP password only encrypted on disk, restart after Configuration changes keeps the session); `qa_kit.py` 63/63 on the new host; kit tests 150/150 (`HostSetupTests` new); a repository run (`dotnet run`, launch profile) shows Setup when no connection string is set. Setup folder `E:\poc\ZnodeUpgradeKit-setup(.zip)` refreshed: `start.ps1` only, no prompts.
+- Not verified: IIS (restart = process stop) and the container's setup mode with a token from another machine.
+
+## Completed 2026-12-02: UpgradeKit setup folder (scripts bundle)
+- `ZukSetup` (export/import of a bundle: manifest.json + ordered .sql files of the library, projects with plans and post scripts, Post Migration menus; script jobs as reference JSON), host CLI `setup export|import`, `modules/ZnodeUpgradeKit/setup/` (`make-setup.ps1`, `setup.ps1`, `start.ps1`, README incl. IIS).
+- Built `E:\poc\ZnodeUpgradeKit-setup` (+ `.zip`, 41 MB) from the VishAi application database (read only; nothing created there): 19 library scripts (9.6.0 to 10x), 8 projects (10 post scripts, 4 plans), 1 menu, 1 script job for reference. Not in git (proprietary scripts; the repo is public).
+- Verified: import into a fresh LocalDB database twice (order, SHA-256, versions identical, one revision each), `setup.ps1` end to end, the published app in Production over https (sign-in, 19 scripts, 8 projects). Kit tests 144/144 (new `SetupBundleTests`).
+- Incident: an older build ran the full app against the VishAi database once and created an empty `rpt.HostUsers`; it was confirmed empty and dropped.
+
 ## Completed 2026-12-02: Znode UpgradeKit (ZnodeUpgrade as a separate application / embeddable kit)
 - New folder `modules/ZnodeUpgradeKit` with its own solution: `src/Znode.UpgradeKit` (Razor Class Library, net8.0 + net10.0: ZnodeUpgrade 9x to 10x, Post Migration Scripts, Scheduled script jobs, Upgrade Center, plus new Connections and Audit pages), `src/Znode.UpgradeKit.Host` (standalone app: sign-in, users and permissions, Hangfire dashboard, CLI), `samples/EmbedInMyApp` (net8.0 host with its own sign-in and layout), tests, docs (`README.md`, `INTEGRATION.md`, module guides), `Dockerfile`.
 - Integration points replace VishAi services: connection source, audit, mailer, user directory, progress, rights (`ZukAccess`). Schema configurable (`zup` default, `rpt` shares a VishAi database; same migration ids and same target-database upgrade lock name).
@@ -238,8 +249,8 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-02 18:49 build: Build succeeded. | 0 Error(s)
-- 2026-12-02 18:49 tests: Passed!  - Failed:     0, Passed:  1716, Skipped:     0, Total:  1716, Duration: 7 m 40 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-02 20:33 build: Build succeeded. | 0 Error(s)
+- 2026-12-02 20:33 tests: Passed!  - Failed:     0, Passed:  1716, Skipped:     0, Total:  1716, Duration: 9 m 17 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
   - tests\qa\qa_blob_insights.py (2026-12-02 14:34)
   - docs\NAVIGATION-MAP.md (2026-12-02 14:33)

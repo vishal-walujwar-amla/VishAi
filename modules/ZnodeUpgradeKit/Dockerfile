@@ -13,6 +13,9 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
     Hosting__BehindProxy=true
 WORKDIR /app
 COPY --from=build /app .
+# App_Data keeps the settings made on the Setup and Configuration pages: mount a volume there (-v zuk-data:/app/App_Data)
+RUN mkdir -p /app/App_Data && chown app /app/App_Data
+VOLUME /app/App_Data
 USER app
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "Znode.UpgradeKit.Host.dll"]

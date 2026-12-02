@@ -1,0 +1,82 @@
+@page
+@{ ViewData["Title"] = "Configuration"; }
+<div id="cf-root" data-base="@ViewContext.HttpContext.Request.PathBase">
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <div><h3 class="mb-0">⚙️ Configuration</h3><div class="text-muted small">Database, e-mail, name and scripts of this installation. Saving restarts the application (a few seconds); it refuses while a run is active.</div></div>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="cf-restart">Restart now</button>
+    </div>
+    <div id="cf-msg" aria-live="polite"></div>
+
+    <div class="row g-3">
+        <section class="col-12 col-xl-6"><div class="card p-3 h-100">
+            <h5>🗄️ Database</h5>
+            <div id="cf-db-now" class="small mb-2">Loading…</div>
+            <details id="cf-db-change"><summary class="small">Change the database</summary>
+                <div class="row g-2 mt-1">
+                    <div class="col-12 col-md-7"><label class="form-label small mb-0" for="cf-server">SQL Server</label><input id="cf-server" class="form-control form-control-sm" /></div>
+                    <div class="col-12 col-md-5"><label class="form-label small mb-0" for="cf-db">Database</label><input id="cf-db" class="form-control form-control-sm" /></div>
+                    <div class="col-12 col-md-4"><label class="form-label small mb-0" for="cf-auth">Sign in with</label>
+                        <select id="cf-auth" class="form-select form-select-sm"><option value="windows">Windows</option><option value="sql">SQL login</option><option value="entra-password">Entra password</option><option value="entra-default">Entra default</option><option value="entra-msi">Managed identity</option></select></div>
+                    <div class="col-12 col-md-4 cf-cred"><label class="form-label small mb-0" for="cf-user">Login</label><input id="cf-user" class="form-control form-control-sm" autocomplete="off" /></div>
+                    <div class="col-12 col-md-4 cf-cred cf-pw"><label class="form-label small mb-0" for="cf-pass">Password</label><input id="cf-pass" type="password" class="form-control form-control-sm" autocomplete="new-password" placeholder="empty = keep" /></div>
+                    <div class="col-12 d-flex flex-wrap gap-3 small">
+                        <div class="form-check"><input class="form-check-input" type="checkbox" id="cf-enc" /><label class="form-check-label" for="cf-enc">Encrypt</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" id="cf-trust" /><label class="form-check-label" for="cf-trust">Trust server certificate</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" id="cf-create" checked /><label class="form-check-label" for="cf-create">Create it if it does not exist</label></div>
+                    </div>
+                    <div class="col-12 small text-muted">The tables are created in the new database and the accounts are copied when it has none. Existing scripts and runs stay in the old database.</div>
+                    <div class="col-12"><button type="button" class="btn btn-sm btn-outline-secondary" id="cf-db-test">Test</button> <button type="button" class="btn btn-sm btn-primary" id="cf-db-save">Save and restart</button> <span id="cf-db-out" class="small"></span></div>
+                </div>
+            </details>
+        </div></section>
+
+        <section class="col-12 col-xl-6"><div class="card p-3 h-100">
+            <h5>📦 Upgrade scripts</h5>
+            <div id="cf-bundles" class="small mb-2"></div>
+            <div class="small mb-2">
+                <label class="form-label small mb-0" for="cf-zip">Upload a setup zip or bundle zip</label>
+                <input type="file" id="cf-zip" accept=".zip" class="form-control form-control-sm" />
+            </div>
+            <details class="small mb-2"><summary>Copy from an existing VishAi database (read only)</summary>
+                <div class="row g-2 mt-1">
+                    <div class="col-12 col-md-6"><input id="cf-s-server" class="form-control form-control-sm" placeholder="Server" /></div>
+                    <div class="col-12 col-md-3"><input id="cf-s-db" class="form-control form-control-sm" value="VishAiDB" aria-label="Database" /></div>
+                    <div class="col-12 col-md-3"><input id="cf-s-schema" class="form-control form-control-sm" value="rpt" aria-label="Schema" /></div>
+                    <div class="col-12 col-md-4"><select id="cf-s-auth" class="form-select form-select-sm" aria-label="Sign in with"><option value="windows">Windows</option><option value="sql">SQL login</option></select></div>
+                    <div class="col-12 col-md-4"><input id="cf-s-user" class="form-control form-control-sm" placeholder="Login" autocomplete="off" /></div>
+                    <div class="col-12 col-md-4"><input id="cf-s-pass" type="password" class="form-control form-control-sm" placeholder="Password" autocomplete="new-password" /></div>
+                    <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="cf-s-trust" checked /><label class="form-check-label" for="cf-s-trust">Trust server certificate</label></div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="cf-s-go">Copy the scripts</button></div>
+                </div>
+            </details>
+            <div id="cf-import" class="small" aria-live="polite"></div>
+            <div class="small text-muted mt-1">Loading again is safe: unchanged files are left alone, a changed file becomes a new revision.</div>
+        </div></section>
+
+        <section class="col-12 col-xl-6"><div class="card p-3 h-100">
+            <h5>✉️ E-mail</h5>
+            <div class="row g-2">
+                <div class="col-12 col-md-6"><label class="form-label small mb-0" for="cf-mhost">SMTP server <span class="text-muted">(empty = off)</span></label><input id="cf-mhost" class="form-control form-control-sm" /></div>
+                <div class="col-6 col-md-2"><label class="form-label small mb-0" for="cf-mport">Port</label><input id="cf-mport" type="number" class="form-control form-control-sm" /></div>
+                <div class="col-6 col-md-4"><label class="form-label small mb-0" for="cf-msec">Security</label><select id="cf-msec" class="form-select form-select-sm"><option>Auto</option><option>StartTls</option><option>SslOnConnect</option><option value="None">None (relay on this machine)</option></select></div>
+                <div class="col-12 col-md-4"><label class="form-label small mb-0" for="cf-muser">User</label><input id="cf-muser" class="form-control form-control-sm" autocomplete="off" /></div>
+                <div class="col-12 col-md-4"><label class="form-label small mb-0" for="cf-mpass">Password</label><input id="cf-mpass" type="password" class="form-control form-control-sm" autocomplete="new-password" placeholder="empty = keep" /></div>
+                <div class="col-12 col-md-4"><label class="form-label small mb-0" for="cf-mfrom">From</label><input id="cf-mfrom" class="form-control form-control-sm" /></div>
+                <div class="col-12 d-flex flex-wrap gap-2 align-items-center"><input id="cf-mto" class="form-control form-control-sm" style="max-width:16rem" placeholder="send a test to…" aria-label="Test address" />
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="cf-mtest">Send test</button><button type="button" class="btn btn-sm btn-primary" id="cf-msave">Save and restart</button> <span id="cf-mout" class="small"></span></div>
+            </div>
+        </div></section>
+
+        <section class="col-12 col-xl-6"><div class="card p-3 h-100">
+            <h5>🏷️ General</h5>
+            <div class="row g-2">
+                <div class="col-12 col-md-6"><label class="form-label small mb-0" for="cf-name">Product name</label><input id="cf-name" class="form-control form-control-sm" maxlength="60" /></div>
+                <div class="col-12 col-md-6"><label class="form-label small mb-0" for="cf-url">Public address <span class="text-muted">(https, for links in e-mails)</span></label><input id="cf-url" class="form-control form-control-sm" /></div>
+                <div class="col-12 col-md-4"><label class="form-label small mb-0" for="cf-workers">Background workers</label><input id="cf-workers" type="number" min="1" max="50" class="form-control form-control-sm" /></div>
+                <div class="col-12"><button type="button" class="btn btn-sm btn-primary" id="cf-gsave">Save and restart</button> <span id="cf-gout" class="small"></span></div>
+            </div>
+            <div id="cf-file" class="small text-muted mt-2"></div>
+        </div></section>
+    </div>
+</div>
+@section Scripts { <script src="~/js/host-config.js" asp-append-version="true"></script> }
