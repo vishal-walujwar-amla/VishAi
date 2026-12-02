@@ -57,6 +57,15 @@ public class AlertRulesTests
     }
 
     [Fact]
+    public void A_volume_listed_twice_gives_one_alert_judged_by_its_worst_row()
+    {
+        // seen on a real server: the same C:\ came back twice, which made the alert engine throw for the whole poll
+        var vols = new[] { new DiskVolume("C:\\", 100, 20, 20), new DiskVolume("c:\\", 100, 3, 3), new DiskVolume("C:\\", 100, 3, 3) };
+        var disk = Assert.Single(Eval(M(), vols), x => x.Kind == "disk");
+        Assert.Equal(2, disk.Severity); Assert.Contains("3", disk.Title);
+    }
+
+    [Fact]
     public void Without_a_volume_list_the_single_smallest_figure_is_used()
     {
         Assert.Equal(2, Eval(M(("min_disk_free_pct", 4))).Single(x => x.Kind == "disk").Severity);

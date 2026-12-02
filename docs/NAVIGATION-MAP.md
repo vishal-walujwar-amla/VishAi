@@ -64,6 +64,7 @@ make the entry visible to a custom role (any = every role).
 | Administration | Users & roles | `/Admin/Users` | Admin | not grantable |
 | Administration | Roles & permissions | `/Admin/Roles` | Admin | not grantable |
 | Administration | Application database | `/Admin/Database` | Admin | not grantable |
+| Administration | Background jobs | `/Admin/Jobs` | Admin | not grantable |
 | Administration | Job monitor | `/hangfire` (new tab) | Admin | not grantable |
 | Settings | Databases | `/Databases` | Admin | `view.servers`, `servers.manage` |
 | Settings | Email delivery | `/Configure` | Admin | `config.manage` |

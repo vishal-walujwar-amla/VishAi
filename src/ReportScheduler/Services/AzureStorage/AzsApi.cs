@@ -37,7 +37,7 @@ public static class AzsApi
             if (!AzsRights.Has(ctx.HttpContext.User, need))
                 return Results.Json(new { error = need switch
                 {
-                    AzsRights.Admin => "Only administrators can do this (connect accounts, approve deleting jobs, delete the files of a preview, delete containers).",
+                    AzsRights.Admin => "Only administrators can do this (connect accounts, approve deleting jobs, delete the files of a preview, delete containers, queue reset and history cleanup).",
                     AzsRights.Manage => "Your role may not change storage (permission \"Azure Storage: manage\").",
                     AzsRights.DeleteFiles or AzsRights.Delete or AzsRights.Preview => "Your role may not delete files (permission \"Azure Storage: delete backups and files\" or \"Azure Storage: manage\").",
                     AzsRights.Files => "Your role may not download or upload files (permission \"Azure Storage: files\").",
@@ -51,14 +51,14 @@ public static class AzsApi
         });
 
         // ---------------------------------------------------------------- overview
-        api.MapGet("/overview", async (AzsService svc, AzsJobService jobs, AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
+        api.MapGet("/overview", async (AzsService svc, AzsJobService jobs, AzsMaintenance maint, AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
         {
             await jobs.SweepAsync(ct);
             var accounts = await svc.AccountsAsync(user, ct);
             var ids = accounts.Select(a => a.Id).ToList();
             var inv = await db.AzsRuns.AsNoTracking().Where(r => ids.Contains(r.AccountId) && r.Kind == "Inventory" && r.Status == "Succeeded")
                 .GroupBy(r => r.AccountId).Select(g => g.OrderByDescending(r => r.Id).First()).ToListAsync(ct);
-            var since = DateTime.UtcNow.AddDays(-7);
+            var since = await maint.CountWindowStartAsync(DateTime.UtcNow, ct);
             var recent = await db.AzsRuns.AsNoTracking().Where(r => ids.Contains(r.AccountId) && r.CreatedUtc >= since).OrderByDescending(r => r.Id).Take(200).ToListAsync(ct);
             var jobList = await db.AzsJobs.AsNoTracking().Where(j => !j.IsArchived && ids.Contains(j.AccountId)).ToListAsync(ct);
             var stamp = await jobs.StampAsync(ct);
@@ -72,7 +72,8 @@ public static class AzsApi
                 runs7 = new
                 {
                     total = recent.Count, failed = recent.Count(r => r.Status is "Failed" or "CompletedWithErrors"), active = recent.Count(r => r.Active),
-                    deleted = recent.Sum(r => r.Deleted), reclaimed = recent.Sum(r => r.BytesReclaimed), skipped = recent.Count(r => r.Status == "Skipped")
+                    deleted = recent.Sum(r => r.Deleted), reclaimed = recent.Sum(r => r.BytesReclaimed), skipped = recent.Count(r => r.Status == "Skipped"),
+                    sinceUtc = since, resetUtc = await maint.CountersSinceAsync(ct)
                 },
                 jobs = new
                 {
@@ -322,8 +323,32 @@ public static class AzsApi
             var (started, refused) = await jobs.ExecuteBulkAsync(batch, b.Confirm, user, ct);
             return Results.Ok(new { started = started.Count, refused = refused.Select(x => new { x.Preview.AccountName, x.Preview.Container, why = x.Why }) });
         });
+        api.MapGet("/batches/{batch}/protected", async (string batch, int? take, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(await jobs.ProtectedAsync(batch, user, take ?? 500, ct)));
+        api.MapGet("/batches/{batch}/protected.csv", async (string batch, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var rows = await jobs.ProtectedAsync(batch, user, 50_000, ct);
+            static string C(object? o) { var s = Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture) ?? ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+            var sb = new StringBuilder("Account,Storage account,Container,File,Size (bytes),Last modified (UTC),Protection,Why,How to release in the Azure portal,Azure CLI\r\n");
+            foreach (var r in rows.Select(x => System.Text.Json.JsonSerializer.SerializeToElement(x, AzsLogic.Json)))
+                sb.Append(string.Join(",", new[] { "account", "storageAccount", "container", "blob", "size", "lastModifiedUtc", "kind", "reason", "portal", "cli" }.Select(k => C(r.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : "")))).Append("\r\n");
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"protected-files-{batch}.csv");
+        });
         api.MapPost("/batches/{batch}/stop", async (string batch, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(new { stopped = await jobs.StopBulkAsync(batch, user, ct) }));
         api.MapPost("/inventory", async (AzsPreviewBody b, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(RunDto(await jobs.InventoryAsync(b.AccountId, user, ct))));
+
+        // ---------------------------------------------------------------- maintenance (administrators)
+        api.MapGet("/maintenance", async (AzsMaintenance m, AzsJobService jobs, CancellationToken ct) => { await jobs.SweepAsync(ct); return Results.Ok(await m.StatusAsync(ct)); });
+        api.MapPost("/maintenance/queue/reset", async (AzsQueueResetBody b, AzsMaintenance m, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var (stopped, stopping) = await m.ResetQueueAsync(b, user, ct);
+            return Results.Ok(new { stopped, stopping });
+        });
+        api.MapPost("/maintenance/counters/reset", async (AzsMaintenance m, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(new { sinceUtc = await m.ResetCountersAsync(user, ct) }));
+        api.MapPost("/maintenance/history/clear", async (AzsHistoryClearBody b, AzsMaintenance m, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var (runs, items) = await m.ClearHistoryAsync(b, user, ct);
+            return Results.Ok(new { runs, items });
+        });
 
         // ---------------------------------------------------------------- runs
         api.MapGet("/runs", async (int? job, int? account, string? kind, int? take, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) =>
@@ -334,11 +359,13 @@ public static class AzsApi
             var executed = await jobs.RunsAsync(user, null, r.AccountId, "Execute", 50, ct);
             return Results.Ok(new { run = RunDto(r), summary = r.SummaryJson is null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(r.SummaryJson), executedBy = executed.FirstOrDefault(x => x.SourceRunId == id)?.Id });
         });
-        api.MapGet("/runs/{id:long}/items", async (long id, string? decision, int? skip, int? take, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        api.MapGet("/runs/{id:long}/items", async (long id, string? decision, int? skip, int? take, bool? newest, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) =>
         {
             await jobs.RunAsync(id, user, ct);
             var q = jobs.Items(id, decision);
-            return Results.Ok(new { total = await q.CountAsync(ct), items = await q.OrderBy(i => i.Id).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 200, 1, 1000)).ToListAsync(ct) });
+            // newest first while a delete runs, so the files just processed are on the first page
+            var ordered = newest == true ? q.OrderByDescending(i => i.Id) : q.OrderBy(i => i.Id);
+            return Results.Ok(new { total = await q.CountAsync(ct), items = await ordered.Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 200, 1, 1000)).ToListAsync(ct) });
         });
         api.MapGet("/runs/{id:long}/report.csv", async (long id, AzsJobService jobs, ClaimsPrincipal user, HttpContext http, CancellationToken ct) =>
         {

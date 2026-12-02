@@ -118,6 +118,9 @@ public sealed class EmailSender
         msg.Body = body.ToMessageBody();
 
         var security = ResolveSecurity(config.Security, config.Port);
+        // mail and the SMTP password must not cross the network in clear text: plain SMTP is only for a relay on this machine
+        if (security == SecureSocketOptions.None && !SecureUrl.IsLoopbackHost(config.Host.Trim()))
+            throw new InvalidOperationException("SMTP security 'None' is only allowed for a mail relay on this machine (localhost). Choose STARTTLS (port 587) or SSL on connect (port 465).");
 
         using var client = new SmtpClient { Timeout = 120_000 };
         await client.ConnectAsync(config.Host, config.Port, security, ct);
@@ -144,6 +147,8 @@ public sealed class EmailSender
             _ => SecureSocketOptions.Auto
         };
 
+        // Auto would fall back to clear text when the server offers no STARTTLS (a downgrade anyone on the path can force): TLS is required instead
+        if (requested is SecureSocketOptions.Auto) requested = port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
         if (port is 587 or 25 or 2525 && requested is SecureSocketOptions.SslOnConnect)
             return SecureSocketOptions.StartTls;
         if (port == 465 && requested is SecureSocketOptions.StartTls)

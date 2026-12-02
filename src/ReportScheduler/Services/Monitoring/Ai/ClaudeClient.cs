@@ -48,7 +48,7 @@ public sealed class ClaudeClient : IClaudeClient
     public async Task<string> CompleteAsync(string apiKey, string model, string system, string user, int maxTokens, CancellationToken ct)
     {
         var client = _http.CreateClient("claude");
-        using var req = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/v1/messages");
+        using var req = new HttpRequestMessage(HttpMethod.Post, SecureUrl.Require(_baseUrl, "Ai:BaseUrl").GetLeftPart(UriPartial.Path).TrimEnd('/') + "/v1/messages");   // the API key is in a header: never over plain http
         req.Headers.Add("x-api-key", apiKey);
         req.Headers.Add("anthropic-version", "2023-06-01");
         if (await WorkspaceAsync(ct) is { Length: > 0 } ws) req.Headers.Add("anthropic-workspace-id", ws);

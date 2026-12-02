@@ -32,14 +32,14 @@ public static class UrlGuard
     public static Uri Parse(string? url, bool allowPrivate = false)
     {
         if (string.IsNullOrWhiteSpace(url) || url.Length > 2000 || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u)) throw new WebLearningException("That is not a web address (it must start with https://).");
-        if (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp) throw new WebLearningException("Only http:// and https:// addresses can be learned from.");
+        if (u.Scheme != Uri.UriSchemeHttps && !(allowPrivate && u.Scheme == Uri.UriSchemeHttp)) throw new WebLearningException("Only https:// addresses can be learned from (plain http can be altered on the way).");
         if (!string.IsNullOrEmpty(u.UserInfo)) throw new WebLearningException("Addresses with a user name or password are not allowed.");
         var host = u.IdnHost.ToLowerInvariant();
         if (allowPrivate) return u;   // tests only: a local test server
         if (host == "localhost" || host.EndsWith(".local") || host.EndsWith(".internal") || host.EndsWith(".lan") || host.EndsWith(".corp") || host.EndsWith(".home") || !host.Contains('.') && !IPAddress.TryParse(host, out _))
             throw new WebLearningException("That is an internal address. VishAI only learns from the public internet.");
         if (IPAddress.TryParse(host, out var ip) && !IsPublic(ip)) throw new WebLearningException("That is a private or internal IP address. VishAI only learns from the public internet.");
-        if (u.Port is not (80 or 443 or 8080 or 8443)) throw new WebLearningException("Only the standard web ports (80, 443, 8080, 8443) are allowed.");
+        if (u.Port is not (443 or 8443)) throw new WebLearningException("Only the standard https ports (443, 8443) are allowed.");
         return u;
     }
 }

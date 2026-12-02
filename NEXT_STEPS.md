@@ -13,6 +13,25 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Dry run scope + protected files (built 2026-12-02)
+- Acceptance on a real account: Bulk cleanup › tick containers › Folder scope › Choose folders… › tick the backup folders › dry run: "Scanned" counts only those folders. A container with leased or held files shows 🔒 with the release steps; give the CSV to whoever owns the lease/hold.
+- Not verified on real Azure: version-level immutability and container legal hold flags (Azurite does not emulate them); the SDK calls are the documented ones.
+- Possible next: remember folder choices per container for the next bulk cleanup; Blob Inventory (Azure's own daily CSV) for containers with millions of files.
+
+## Maintenance features (built 2026-12-02)
+- Acceptance: Admin › Background jobs lists default / storage / storage_delete with counts and the servers; Storage jobs and Bulk cleanup show 🛠 Maintenance for administrators. Try history cleanup with 30 days first.
+- Possible next: schedule an automatic history cleanup (e.g. weekly, keep 90 days); a "requeue failed jobs" button.
+
+## Storage queues (fixed 2026-12-01)
+- Acceptance: open /Storage/Cleanup, start a dry run while bulk deletes are running: it starts within seconds. Hangfire dashboard shows servers `-storage` and `-storage-delete`. Interrupted delete runs (#367-371 and those stopped by redeploys) show Failed "Interrupted"; press Delete on the batch again to continue them.
+- Possible next: Azure Blob batch delete (256 per request) if 16 parallel deletes are still too slow.
+
+## HTTPS-only hardening (built 2026-12-01, deployed to local Docker, not committed)
+- Local Docker is HTTPS-only on both https://127.0.0.1:8080 and https://localhost:8443 (plain http no longer answers). If Tailscale serve is used again, point it at `https+insecure://localhost:8443`.
+- Production: put a real certificate on the host/proxy; behind a proxy set `Hosting:BehindProxy=true` and ideally `Hosting:KnownProxies`.
+- Check e-mail still sends (Configure > Send test): a mail server without TLS now fails instead of sending in clear text.
+- Next hardening candidates: re-save targets that still have Encrypt off (list them on /Admin/Database), move inline scripts out to drop 'unsafe-inline' from the CSP, warn on TrustServerCertificate for production targets.
+
 ## ZnodeUpgrade replaced files on retry (fixed 2026-12-01, not deployed)
 - Acceptance: start an upgrade that fails, fix the file, upload it again with Replace, open Retry After Fix: "Latest saved revision" is selected; after the retry the run log says which steps took the new revision, and the database shows the new text ran.
 - A step with excluded batches keeps its old text (logged); start a new run to use the new file there.

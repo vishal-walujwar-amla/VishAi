@@ -60,6 +60,49 @@ public static class AzsLogic
 
     /// <summary>Case-insensitive wildcard match (* any run, ? one character). Empty pattern matches everything.</summary>
     /// <remarks>Iterative matcher with one backtrack point (the last *): O(pattern x value) at worst, no regex, so a hostile pattern cannot stall a scan.</remarks>
+    /// <summary>
+    /// The folders one run lists, stored in <c>AzsRun.Prefix</c> one per line (blob names cannot hold a line break in practice, and the field is
+    /// shown as text). Empty = the whole container. A folder inside another chosen folder is dropped, so no blob is listed twice.
+    /// </summary>
+    public static List<string?> Prefixes(string? field)
+    {
+        var list = (field ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.Ordinal).OrderBy(p => p.Length).ToList();
+        var keep = new List<string>();
+        foreach (var p in list) if (!keep.Any(k => p.StartsWith(k, StringComparison.Ordinal))) keep.Add(p);
+        return keep.Count == 0 ? new List<string?> { null } : keep.Cast<string?>().ToList();
+    }
+
+    /// <summary>Joins chosen folders for <c>AzsRun.Prefix</c> (500 characters), or explains why they do not fit.</summary>
+    public static (string? Field, string? Error) JoinPrefixes(IEnumerable<string?>? folders)
+    {
+        var list = (folders ?? Enumerable.Empty<string?>()).Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f!.Trim().TrimStart('/')).Where(f => f.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (list.Count == 0) return (null, null);
+        if (list.Any(f => f.Any(char.IsControl) || f.Length > 400)) return (null, "A folder name is not valid.");
+        var joined = string.Join("\n", Prefixes(string.Join("\n", list)));
+        return joined.Length > 500 ? (null, "Too many folders in one container for one dry run: choose their parent folder instead.") : (joined, null);
+    }
+
+    /// <summary>How an Azure administrator releases a protection the app never bypasses (Azure portal steps and the matching Azure CLI command).</summary>
+    public static (string Kind, string Portal, string? Cli) Release(string? reason, string? storageAccount, string container, string blob, DateTime? untilUtc = null)
+    {
+        var r = reason ?? "";
+        string Q(string v) => "\"" + v.Replace("\"", "\\\"") + "\"";
+        var target = $"--account-name {Q(storageAccount ?? "<account>")} --container-name {Q(container)}";
+        if (r.Contains("container legal hold", StringComparison.OrdinalIgnoreCase))
+            return ("Container legal hold", "Storage account › Containers › " + container + " › Access policy › Legal hold: remove the tags (needs the Storage Account Contributor role). Every blob in the container is held until then.",
+                $"az storage container legal-hold clear {target} --tags <tag>");
+        if (r.Contains("legal hold", StringComparison.OrdinalIgnoreCase))
+            return ("Legal hold", "Storage account › Containers › " + container + " › the file › Version-level immutability (Access policy) › clear the legal hold.",
+                $"az storage blob set-legal-hold --legal-hold false {target} --blob-name {Q(blob)}");
+        if (r.Contains("immutable", StringComparison.OrdinalIgnoreCase) || r.Contains("retention", StringComparison.OrdinalIgnoreCase))
+            return ("Immutable (time-based retention)", "Cannot be deleted before " + (untilUtc is { } u ? u.ToString("yyyy-MM-dd HH:mm") + " UTC" : "the retention period ends") +
+                ". An unlocked policy can be shortened or removed in Storage account › Containers › " + container + " › Access policy; a locked policy cannot be changed by anyone, the file is deletable once it expires.", null);
+        if (r.Contains("leased", StringComparison.OrdinalIgnoreCase))
+            return ("Leased", "Storage account › Containers › " + container + " › the file › Break lease (first check which process holds it: a running backup or a VM disk keeps its lease on purpose).",
+                $"az storage blob lease break {target} --blob-name {Q(blob)}");
+        return ("Protected", r, null);
+    }
+
     public static bool Like(string? pattern, string value)
     {
         if (string.IsNullOrWhiteSpace(pattern)) return true;

@@ -350,8 +350,8 @@ public sealed class DbaIncidentManager
         var rules = await RoutesAsync(inc, profile, ct);
         var channels = await _db.DbaNotificationChannels.AsNoTracking().Where(c => c.Enabled).ToDictionaryAsync(c => c.Id, ct);
         var detail = RecommendationDetail.FromJson(inc.DetailJson);
-        var (subject, html) = NotificationFormatter.Build(inc, kind, targetName, profile.Environment, detail, _opt.PublicBaseUrl, note);
-        var text = MessageText.Build(new DbaIncidentLike(inc.Id, inc.Severity, inc.Title, inc.DatabaseName, inc.RuleId), kind, targetName, note ?? detail?.Evidence.FirstOrDefault(), _opt.PublicBaseUrl);
+        var (subject, html) = NotificationFormatter.Build(inc, kind, targetName, profile.Environment, detail, SecureUrl.OrEmpty(_opt.PublicBaseUrl), note);
+        var text = MessageText.Build(new DbaIncidentLike(inc.Id, inc.Severity, inc.Title, inc.DatabaseName, inc.RuleId), kind, targetName, note ?? detail?.Evidence.FirstOrDefault(), SecureUrl.OrEmpty(_opt.PublicBaseUrl));
         var queued = 0;
         foreach (var rule in rules)
         {

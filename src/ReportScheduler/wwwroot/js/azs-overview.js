@@ -29,9 +29,9 @@
       kpi(scanned.length ? A.num(blobs) : '–', 'files') +
       kpi(scanned.length ? size(bytes) : '–', 'stored') +
       kpi(scanned.length ? size(bb) : '–', 'in backup files', '', '/Storage/Backups') +
-      kpi(data.runs7.failed, 'failed runs (7 days)', data.runs7.failed ? 'bad' : '', '/Storage/Jobs') +
+      kpi(data.runs7.failed, 'failed runs (' + (data.runs7.resetUtc && A.utc(data.runs7.resetUtc) > Date.now() - 7 * 864e5 ? 'since reset' : '7 days') + ')', data.runs7.failed ? 'bad' : '', '/Storage/Jobs') +
       kpi(data.jobs.waitingApproval, 'jobs waiting for approval', data.jobs.waitingApproval ? 'warn' : '', '/Storage/Jobs') +
-      kpi(size(data.runs7.reclaimed), 'reclaimed by cleanups (7 days)', '', '/Storage/Jobs');
+      kpi(size(data.runs7.reclaimed), 'reclaimed by cleanups (' + (data.runs7.resetUtc && A.utc(data.runs7.resetUtc) > Date.now() - 7 * 864e5 ? 'since reset' : '7 days') + ')', '', '/Storage/Jobs');
 
     var cards = accts.map(function (a) {
       var x = a.account, inv = a.inventory, s = inv && inv.summary;

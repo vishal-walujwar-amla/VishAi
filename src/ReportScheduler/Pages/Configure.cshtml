@@ -38,8 +38,8 @@
                             <select asp-for="Input.Security" class="form-select">
                                 <option value="StartTls">STARTTLS</option>
                                 <option value="SslOnConnect">SSL on connect</option>
-                                <option value="Auto">Automatic</option>
-                                <option value="None">None (not recommended)</option>
+                                <option value="Auto">Automatic (TLS required: 465 = SSL, else STARTTLS)</option>
+                                <option value="None">None (only for a relay on this machine)</option>
                             </select>
                         </div>
                         <div class="col-md-6">

@@ -66,6 +66,7 @@
     var el = document.getElementById('jb-run'); if (!S.runId) { el.innerHTML = ''; return; }
     A.api('GET', '/runs/' + S.runId).then(function (d) {
       var r = d.run, sum = d.summary || {};
+      S.runActive = !!r.active;   // while it runs, the newest files come first; the page the person is on is kept across the refresh
       var canExec = CAN.del && (r.kind === 'Preview' || (r.kind === 'Cleanup' && r.mode === 'DryRun')) && r.status === 'Succeeded' && !r.truncated && r.eligible > 0 && !d.executedBy;
       var k = function (v, l, cls) { return '<div class="azs-kpi ' + (cls || '') + '"><div class="v">' + v + '</div><div class="l">' + esc(l) + '</div></div>'; };
       var kp = k(A.num(r.scanned), 'files scanned (' + size(r.bytesScanned) + ')') + (r.kind === 'Inventory' ? '' : k(A.num(r.matched), 'matched the selection') + k(A.num(r.eligible), (r.mode === 'Delete' ? 'eligible' : 'would be deleted') + ' (' + size(r.bytesEligible) + ')', r.eligible ? 'warn' : '') + k(A.num(r.protected), 'protected')) +
@@ -93,7 +94,7 @@
   }
   function items() {
     var el = document.getElementById('rn-items'); if (!el) return;
-    A.api('GET', '/runs/' + S.runId + '/items' + A.qs({ decision: S.itemsFilter, skip: S.skip, take: 200 })).then(function (d) {
+    A.api('GET', '/runs/' + S.runId + '/items' + A.qs({ decision: S.itemsFilter, skip: S.skip, take: 200, newest: S.runActive ? 'true' : null })).then(function (d) {
       el.innerHTML = !d.items.length ? '<div class="text-muted small">Nothing here.</div>' : '<div class="table-responsive"><table class="table table-sm azs-table mb-1"><thead><tr><th>File</th><th>Type</th><th class="text-end">Size</th><th>Modified</th><th>Decision</th><th class="azs-adv">Why</th><th>Result</th></tr></thead><tbody>' + d.items.map(function (i) {
         return '<tr><td class="name">' + esc(i.blobName) + '</td><td class="small">' + A.cat(i.category) + '</td><td class="text-end text-nowrap">' + size(i.size) + '</td><td class="small text-nowrap">' + esc(A.when(i.lastModifiedUtc)) + '</td><td>' + A.decision(i.decision) + '</td><td class="small azs-adv">' + esc(i.reason) + '</td>' +
           '<td class="small">' + (i.result ? '<b class="' + (i.result === 'Deleted' ? 'text-success' : i.result === 'Failed' ? 'text-danger' : 'text-warning-emphasis') + '">' + esc(i.result) + '</b> ' + esc(i.resultNote || '') : '–') + '</td></tr>';

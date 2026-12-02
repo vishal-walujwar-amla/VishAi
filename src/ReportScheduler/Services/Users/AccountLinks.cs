@@ -67,10 +67,12 @@ public sealed class AccountLinks
     public string? BaseUrl(HttpRequest req)
     {
         var configured = _config["App:PublicBaseUrl"];
-        if (Uri.TryCreate(configured, UriKind.Absolute, out var u) && (u.Scheme == "https" || u.Scheme == "http")) return u.GetLeftPart(UriPartial.Authority) + u.AbsolutePath.TrimEnd('/');
+        // the link carries a one-time token: an http address (other than this machine) would expose it on the way, so it is never used
+        if (SecureUrl.IsAllowed(configured, out var u)) return u!.GetLeftPart(UriPartial.Authority) + u.AbsolutePath.TrimEnd('/');
         var host = req.Host.Host;
         var allowed = (_config["AllowedHosts"] ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(h => h != "*" && !h.StartsWith("*.")).ToArray();
-        if (host is "localhost" or "127.0.0.1" or "[::1]" || allowed.Contains(host, StringComparer.OrdinalIgnoreCase)) return $"{req.Scheme}://{req.Host}";
+        if (host is "localhost" or "127.0.0.1" or "[::1]") return $"{req.Scheme}://{req.Host}";
+        if (allowed.Contains(host, StringComparer.OrdinalIgnoreCase)) return $"https://{req.Host}";
         return null;
     }
 

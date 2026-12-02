@@ -144,7 +144,8 @@ public static class AlertRules
         // Disk: every volume separately; a server without a volume list falls back to the single smallest-free figure.
         if (volumes is { Count: > 0 })
         {
-            foreach (var v in volumes)
+            // a volume can be listed more than once (one row per database file, mount points, case): judge each mount once, by its worst row
+            foreach (var v in volumes.GroupBy(v => v.Mount, StringComparer.OrdinalIgnoreCase).Select(g => g.OrderBy(v => v.FreePct ?? double.MaxValue).ThenBy(v => v.FreeGb ?? double.MaxValue).First()))
             {
                 var sev = 0;
                 if (v.FreePct is { } p) sev = p <= t.DiskCritPct ? 2 : p <= t.DiskWarnPct ? 1 : 0;

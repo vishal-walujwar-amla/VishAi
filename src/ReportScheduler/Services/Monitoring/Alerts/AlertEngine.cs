@@ -85,6 +85,8 @@ public sealed class AlertEngine
         if (!t.AlertsEnabled) return;
 
         var now = DateTime.UtcNow;
+        // one alert per kind and key: if a rule produced the same one twice (e.g. a volume listed twice), the most severe wins instead of failing the whole poll
+        candidates = candidates.GroupBy(c => (c.Kind, c.Key)).Select(g => g.OrderByDescending(c => c.Severity).First()).ToList();
         var seen = candidates.ToDictionary(c => (c.Kind, c.Key));
         var opened = new List<MonitorAlert>();
         var resolved = new List<MonitorAlert>();

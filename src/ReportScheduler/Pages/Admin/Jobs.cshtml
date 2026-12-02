@@ -1,0 +1,50 @@
+@page
+@model ReportScheduler.Pages.Admin.JobsModel
+@{ ViewData["Title"] = "Background jobs"; }
+
+<div class="mb-3">
+    <div class="small"><a asp-page="/Dashboard">← Dashboard</a></div>
+    <h3 class="mb-0">⚙️ Background jobs</h3>
+    <div class="text-muted small">Reports, backups, upgrades, storage cleanups and every other scheduled task run as background jobs. Here you see what waits in each queue and which servers work on it, and you can empty a queue, restart the counters or delete old job history. Every action is audited. For a single job, use the <a href="/hangfire" target="_blank" rel="noopener">job monitor</a>.</div>
+</div>
+
+<div id="bj-root" data-no-filter>
+    <div id="bj-msg" role="status" aria-live="polite"></div>
+    <div id="bj-counters" class="mb-3"><div class="text-muted small">Loading…</div></div>
+    <div class="card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2"><h5 class="mb-0 me-auto">Queues</h5><button type="button" class="btn btn-sm btn-outline-secondary" id="bj-refresh">↻ Refresh</button></div>
+        <div id="bj-queues"></div>
+    </div>
+    <div class="row g-3 mb-3">
+        <div class="col-lg-6">
+            <div class="card p-3 h-100">
+                <h5>Counters</h5>
+                <p class="small text-muted mb-2">Restart the succeeded and deleted totals and the history graphs of the job monitor from zero. Jobs are not changed; the failed count goes down only when failed jobs are deleted below.</p>
+                <button type="button" class="btn btn-sm btn-outline-warning" id="bj-counters-reset">Reset counters</button>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card p-3 h-100">
+                <h5>Job history cleanup</h5>
+                <p class="small text-muted mb-2">Delete finished jobs and their state history. Waiting, running and scheduled jobs are never deleted. Succeeded jobs also expire by themselves after a day.</p>
+                <div class="row g-2 align-items-end">
+                    <div class="col-sm-4"><label class="form-label small" for="bj-days">Older than (days)</label><input id="bj-days" type="number" min="1" max="3650" value="7" class="form-control form-control-sm"></div>
+                    <div class="col-sm-8 small">
+                        <label class="form-check-label me-2"><input type="checkbox" class="form-check-input" id="bj-st-failed" checked> Failed</label>
+                        <label class="form-check-label me-2"><input type="checkbox" class="form-check-input" id="bj-st-deleted" checked> Deleted</label>
+                        <label class="form-check-label"><input type="checkbox" class="form-check-input" id="bj-st-succeeded"> Succeeded</label>
+                    </div>
+                    <div class="col-12"><button type="button" class="btn btn-sm btn-outline-danger" id="bj-history-clear">Delete job history…</button></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="card p-3 mb-3">
+        <h5>Servers</h5>
+        <div id="bj-servers"></div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/admin-jobs.js" asp-append-version="true"></script>
+}

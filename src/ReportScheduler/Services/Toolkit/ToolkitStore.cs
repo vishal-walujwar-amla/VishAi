@@ -85,7 +85,7 @@ public sealed class ToolkitStore
         if (title.Length is 0 or > 200) return ("Give it a title (200 characters at most).", 0);
         if (sql is null && url is null) return ("Add the script text, or a link.", 0);
         if (sql is not null && sql.Length > ToolkitImporter.MaxCell) return ("The script is too long (200,000 characters at most).", 0);
-        if (url is not null && !ToolkitImporter.IsHttpUrl(url)) return ("The link must start with http:// or https://.", 0);
+        if (url is not null && !ToolkitImporter.IsHttpsUrl(url)) return ("The link must start with https:// (plain http links are not accepted).", 0);
         if ((b.Description ?? "").Length > 1000 || (b.Category ?? "").Length > 80) return ("The description (1000) or category (80) is too long.", 0);
         var scope = b.Scope is "server" or "database" ? b.Scope : "any";
         if (!await _db.ToolkitTabs.AnyAsync(t => t.Id == b.TabId, ct)) return ("Choose a tab.", 0);

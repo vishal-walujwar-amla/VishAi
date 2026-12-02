@@ -27,6 +27,8 @@ public sealed class AzureStorageOptions
     public int Retries { get; set; } = 5;
     /// <summary>Hours a preview stays valid for "delete these files".</summary>
     public int PreviewValidHours { get; set; } = 24;
+    /// <summary>How many blob deletes of one run are sent to Azure at the same time (each is still ETag-checked and audited).</summary>
+    public int DeleteParallelism { get; set; } = 32;
 }
 
 public sealed record AzsAccountInfo(string? SkuName, string? AccountKind, bool? Hns, bool? SoftDelete, int? SoftDeleteDays, int Containers, List<string> Notes);
@@ -47,6 +49,7 @@ public sealed record AzsItem(string Container, string Name, long Size, string? C
 }
 
 public sealed record AzsListing(List<string> Folders, List<AzsItem> Items, string? Next);
+public sealed record AzsContainerProtection(bool LegalHold, bool RetentionPolicy, bool VersionLevelWorm);
 public sealed record AzsDownload(Stream Content, string ContentType, long Length, string? ETag);
 /// <summary>Result: Deleted | Gone (already deleted) | Changed (ETag differs) | Protected (Azure refused) | Failed.</summary>
 public sealed record AzsDeleteResult(string Result, string? Note);
@@ -59,6 +62,8 @@ public interface IAzsStore
     Task<AzsAccountInfo> InfoAsync(CancellationToken ct);
     Task<AzsPage<AzsContainerInfo>> ContainersAsync(string? prefix, string? next, int size, CancellationToken ct);
     Task<AzsListing> ListAsync(string container, string? prefix, bool flat, string? next, int size, CancellationToken ct);
+    /// <summary>Container-level protection: a legal hold blocks every delete in it; a time-based retention policy blocks deletes of blobs younger than its period.</summary>
+    Task<AzsContainerProtection> ContainerProtectionAsync(string container, CancellationToken ct) => Task.FromResult(new AzsContainerProtection(false, false, false));
     IAsyncEnumerable<AzsItem> ScanAsync(string container, string? prefix, CancellationToken ct);
     Task<AzsItem?> PropertiesAsync(string container, string name, CancellationToken ct);
     Task<AzsDownload> OpenReadAsync(string container, string name, CancellationToken ct);
@@ -159,9 +164,21 @@ public sealed class AzsBlobStore : IAzsStore
         return new(new(), null);
     }
 
+    /// <summary>
+    /// What every listing asks Azure for. Legal hold and immutability are only returned when asked for: without them a held or immutable blob
+    /// looked deletable in a dry run and the delete then failed at Azure.
+    /// </summary>
+    internal const BlobTraits ListTraits = BlobTraits.Metadata | BlobTraits.LegalHold | BlobTraits.ImmutabilityPolicy;
+
+    public async Task<AzsContainerProtection> ContainerProtectionAsync(string container, CancellationToken ct)
+    {
+        var p = (await C(container).GetPropertiesAsync(cancellationToken: ct)).Value;
+        return new(p.HasLegalHold == true, p.HasImmutabilityPolicy == true, p.HasImmutableStorageWithVersioning == true);
+    }
+
     public async Task<AzsListing> ListAsync(string container, string? prefix, bool flat, string? next, int size, CancellationToken ct)
     {
-        var traits = BlobTraits.Metadata;
+        var traits = ListTraits;
         if (flat)
         {
             await foreach (var page in C(container).GetBlobsAsync(traits, BlobStates.None, prefix, ct).AsPages(next, size))
@@ -178,7 +195,7 @@ public sealed class AzsBlobStore : IAzsStore
 
     public async IAsyncEnumerable<AzsItem> ScanAsync(string container, string? prefix, [EnumeratorCancellation] CancellationToken ct)
     {
-        await foreach (var b in C(container).GetBlobsAsync(BlobTraits.Metadata, BlobStates.None, string.IsNullOrEmpty(prefix) ? null : prefix, ct))
+        await foreach (var b in C(container).GetBlobsAsync(ListTraits, BlobStates.None, string.IsNullOrEmpty(prefix) ? null : prefix, ct))
             yield return Map(container, b);
     }
 

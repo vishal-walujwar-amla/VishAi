@@ -66,6 +66,22 @@ builder.Services.AddHangfireServer(o =>
     o.ServerName = $"{Environment.MachineName}-reports";
     o.ShutdownTimeout = TimeSpan.FromSeconds(35);
 });
+// Azure Storage runs have their own workers: a bulk delete can take hours and must never hold the workers reports, backups and upgrades need,
+// and a dry run must not wait behind deletes either.
+builder.Services.AddHangfireServer(o =>
+{
+    o.Queues = new[] { ReportScheduler.Services.AzureStorage.AzsJobService.ScanQueue };
+    o.WorkerCount = Math.Clamp(builder.Configuration.GetValue("AzureStorage:ScanWorkers", 6), 1, 32);
+    o.ServerName = $"{Environment.MachineName}-storage";
+    o.ShutdownTimeout = TimeSpan.FromSeconds(35);
+});
+builder.Services.AddHangfireServer(o =>
+{
+    o.Queues = new[] { ReportScheduler.Services.AzureStorage.AzsJobService.DeleteQueue };
+    o.WorkerCount = Math.Clamp(builder.Configuration.GetValue("AzureStorage:DeleteWorkers", 8), 1, 32);
+    o.ServerName = $"{Environment.MachineName}-storage-delete";
+    o.ShutdownTimeout = TimeSpan.FromSeconds(35);
+});
 
 // ---- App services ----
 builder.Services.AddSingleton<ConnectionProtector>();
@@ -193,6 +209,8 @@ builder.Services.Configure<ReportScheduler.Services.AzureStorage.AzureStorageOpt
 builder.Services.AddSingleton<ReportScheduler.Services.AzureStorage.IAzsStoreFactory, ReportScheduler.Services.AzureStorage.AzsStoreFactory>();
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsService>();
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsJobService>();
+builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsMaintenance>();
+builder.Services.AddScoped<ReportScheduler.Services.Operations.JobMaintenance>();
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsRunner>();
 
 // Behind a reverse proxy (Azure App Service, Container Apps, nginx...) trust X-Forwarded-* so HTTPS detection and client IPs are correct.
@@ -205,6 +223,20 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     o.KnownIPNetworks.Clear();
     o.KnownProxies.Clear();
+    // Hosting:KnownProxies (comma separated IPs) limits whose X-Forwarded-* headers are believed; without it any caller that can reach the app is
+    // trusted, which is only safe when the app port is reachable by the proxy alone (e.g. the container bound to 127.0.0.1).
+    foreach (var p in (builder.Configuration["Hosting:KnownProxies"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        if (System.Net.IPAddress.TryParse(p, out var ip)) o.KnownProxies.Add(ip);
+});
+// Outside Development every page and API call must arrive over HTTPS (directly, or through a proxy that says so in X-Forwarded-Proto).
+// Hosting:RequireHttps=false turns it off, e.g. for a test rig without certificates. /healthz stays reachable for load-balancer probes.
+var requireHttps = builder.Configuration.GetValue("Hosting:RequireHttps", !builder.Environment.IsDevelopment());
+builder.Services.AddHsts(o => { o.MaxAge = TimeSpan.FromDays(365); });
+builder.Services.AddAntiforgery(o =>
+{
+    o.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    o.Cookie.HttpOnly = true;
+    o.Cookie.SameSite = SameSiteMode.Strict;
 });
 // Give a running backup time to record "Interrupted" when the host shuts down (Hangfire then re-queues it).
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(40));
@@ -295,6 +327,26 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+if (requireHttps)
+{
+    app.Use(async (ctx, next) =>
+    {
+        if (ctx.Request.IsHttps || ctx.Request.Path.Equals("/healthz", StringComparison.OrdinalIgnoreCase)) { await next(); return; }
+        // a call made on this machine itself (no proxy in between) never crosses a network, e.g. the local sign-in unlock
+        if (ctx.Connection.RemoteIpAddress is { } rip && System.Net.IPAddress.IsLoopback(rip) && !ctx.Request.Headers.ContainsKey("X-Forwarded-For") && !ctx.Request.Headers.ContainsKey("X-Original-For")) { await next(); return; }
+        // A page asked for over http is sent to the same address over https (the default port: an http port is never an https port).
+        // Anything else is refused, so a form post or an API call is never accepted unencrypted.
+        if ((HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method)) && ctx.Request.Host.HasValue)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status308PermanentRedirect;
+            ctx.Response.Headers.Location = "https://" + ctx.Request.Host.Host + ctx.Request.PathBase + ctx.Request.Path + ctx.Request.QueryString;
+            return;
+        }
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await ctx.Response.WriteAsync("HTTPS is required.");
+    });
+}
+
 app.Use(async (ctx, next) =>
 {
     // Only the methods this app uses. TRACE/CONNECT and friends are not needed and only help an attacker probe.
@@ -319,7 +371,8 @@ app.Use(async (ctx, next) =>
 // Local recovery: clears the sign-in lock of the running app. Only answers a request that really comes from this machine (no proxy header, loopback address).
 app.MapPost("/_local/unlock-login", (HttpContext ctx, LoginThrottle throttle) =>
 {
-    var local = ctx.Connection.RemoteIpAddress is { } ip && System.Net.IPAddress.IsLoopback(ip) && !ctx.Request.Headers.ContainsKey("X-Forwarded-For") && ctx.Request.Headers.ContainsKey(ReportScheduler.Services.Monitoring.MonitorApi.CsrfHeader);
+    // X-Original-For: the forwarded-headers middleware already replaced the address with one a proxy (or a client posing as one) supplied
+    var local = ctx.Connection.RemoteIpAddress is { } ip && System.Net.IPAddress.IsLoopback(ip) && !ctx.Request.Headers.ContainsKey("X-Forwarded-For") && !ctx.Request.Headers.ContainsKey("X-Original-For") && ctx.Request.Headers.ContainsKey(ReportScheduler.Services.Monitoring.MonitorApi.CsrfHeader);
     return local ? Results.Ok(new { cleared = throttle.Clear() }) : Results.NotFound();
 }).AllowAnonymous();
 
@@ -365,6 +418,7 @@ ReportScheduler.Services.Sage.SageApi.MapSageApi(app);
 app.MapInsightsApi();
 ReportScheduler.Services.Dba.DbaIntelApi.MapDbaIntelApi(app);
 app.MapPrefsApi();
+ReportScheduler.Services.Operations.JobMaintenanceApi.MapJobMaintenanceApi(app);
 app.MapToolkitApi();
 ReportScheduler.Services.Migration.MigrationApi.MapMigrationApi(app);
 ReportScheduler.Services.Migration.MigrationRunApi.MapMigrationRunApi(app);

@@ -62,6 +62,7 @@ public static class AzsRights
         var p = path.TrimEnd('/').ToLowerInvariant();
         var i = p.IndexOf("/api/azure-storage", StringComparison.Ordinal);
         if (i >= 0) p = p[(i + "/api/azure-storage".Length)..];
+        if (p == "/maintenance" || p.StartsWith("/maintenance/")) return Admin;   // queue reset, counters reset, history cleanup
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
             return p.EndsWith("/files/download") || p.EndsWith("/files/preview") || p.EndsWith("/files/zip") ? Files : View;
         if (p.StartsWith("/accounts")) return Admin;

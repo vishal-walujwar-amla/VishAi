@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Hangfire;
+using Hangfire.States;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -15,7 +16,8 @@ namespace ReportScheduler.Services.AzureStorage;
 public sealed record AzsJobBody(string? Name, string? Description, string? Kind, int AccountId, string? Container, string? Prefix, AzsCriteria? Criteria,
     string? Mode, int? MaxDeletes, int? GraceHours, bool? Enabled, string? Cron, string? TimeZoneId, string? NotifyOn, string? NotifyEmails);
 public sealed record AzsPreviewBody(int AccountId, string? Container, string? Prefix, AzsCriteria? Criteria);
-public sealed record AzsTarget(int AccountId, string? Container);
+/// <summary>One container of a bulk dry run; <see cref="Folders"/> limits it to those folders (prefixes), none = the whole container.</summary>
+public sealed record AzsTarget(int AccountId, string? Container, List<string>? Folders = null);
 public sealed record AzsBulkPreviewBody(List<AzsTarget>? Targets, string? Prefix, AzsCriteria? Criteria);
 /// <summary>A bulk cleanup as the person may see it: its dry runs, the delete runs started from them, and why a dry run cannot be deleted (null = ready).</summary>
 public sealed record AzsBatch(string Id, List<AzsRun> Previews, Dictionary<long, AzsRun> Executes, Dictionary<long, string?> Why);
@@ -31,8 +33,25 @@ public sealed class AzsJobService
     private readonly AzureStorageOptions _opt;
     private readonly ILogger<AzsJobService> _log;
 
-    public AzsJobService(AppDbContext db, AzsService svc, IBackgroundJobClient jobs, IRecurringJobManager recurring, IOptions<AzureStorageOptions> opt, ILogger<AzsJobService> log)
-    { _db = db; _svc = svc; _jobs = jobs; _recurring = recurring; _opt = opt.Value; _log = log; }
+    public AzsJobService(AppDbContext db, AzsService svc, IBackgroundJobClient jobs, IRecurringJobManager recurring, IOptions<AzureStorageOptions> opt, ILogger<AzsJobService> log, IServiceProvider? sp = null)
+    {
+        _db = db; _svc = svc; _jobs = jobs; _recurring = recurring; _opt = opt.Value; _log = log;
+        // the job storage registered by AddHangfire (none in tests: then a job's state is "unknown" and never triggers a re-enqueue)
+        JobInfoOf = id =>
+        {
+            try
+            {
+                if (sp?.GetService(typeof(JobStorage)) is not JobStorage storage) return ("unknown", null);
+                using var c = storage.GetConnection();
+                var state = c.GetJobData(id)?.State;
+                return (state, state == EnqueuedState.StateName && c.GetStateData(id)?.Data is { } d && d.TryGetValue("Queue", out var q) ? q : null);
+            }
+            catch (Exception) { return ("unknown", null); }
+        };
+    }
+
+    /// <summary>The Hangfire state of a job id (null = it no longer exists) and, while enqueued, its queue. Replaceable in tests.</summary>
+    public Func<string, (string? State, string? Queue)> JobInfoOf { get; set; }
 
     public static string RecurringId(int id) => $"storage-job-{id}";
     public static string LockOf(int accountId, string? container) => $"del:{accountId}:{(container ?? "").ToLowerInvariant()}";
@@ -64,6 +83,39 @@ public sealed class AzsJobService
         foreach (var j in await _db.AzsJobs.AsNoTracking().ToListAsync(ct)) Sync(j, stamp);
     }
 
+    /// <summary>
+    /// Storage runs have their own Hangfire queues and workers (see Program.cs): a bulk delete of many large containers takes hours and used to hold
+    /// every shared worker, so dry runs, reports and backups waited behind it. Scans (inventory, dry runs) and deletes are kept apart for the same reason.
+    /// </summary>
+    public const string ScanQueue = "storage";
+    public const string DeleteQueue = "storage_delete";
+    public static string QueueFor(AzsRun r) => r.Kind == "Execute" || r.Mode == "Delete" ? DeleteQueue : ScanQueue;
+
+    /// <summary>
+    /// Every queued run must have a live job on its own queue. A run waiting in another queue (queued before the storage queues existed) is moved;
+    /// a run whose job no longer waits (it failed while the application shut down, was deleted, or vanished) gets a new job. Without this such a run
+    /// showed "Queued" for ever. A job that is processing, or whose state cannot be read, is left alone: the run's own claim decides.
+    /// </summary>
+    public async Task RequeueAsync(CancellationToken ct)
+    {
+        foreach (var r in await _db.AzsRuns.Where(r => r.Active && r.Status == "Queued").ToListAsync(ct))
+        {
+            var (state, queue) = r.HangfireJobId is null ? ((string?)null, (string?)null) : JobInfoOf(r.HangfireJobId);
+            if (state is "Processing" or "Scheduled" or "Awaiting" or "unknown") continue;
+            if (state == EnqueuedState.StateName)
+            {
+                if (queue is not null && queue != QueueFor(r))
+                    try { _jobs.ChangeState(r.HangfireJobId!, new EnqueuedState(QueueFor(r)), EnqueuedState.StateName); } catch (Exception) { }
+                continue;
+            }
+            if (r.HangfireJobId is null && r.CreatedUtc > DateTime.UtcNow.AddMinutes(-1)) continue;   // CreateRunAsync is between saving the run and handing it over
+            var id = r.Id;
+            r.HangfireJobId = _jobs.Enqueue<AzsRunner>(QueueFor(r), x => x.RunAsync(id, CancellationToken.None));
+            _log.LogWarning("Storage run {Id} was queued but its background job was {State}: queued again.", r.Id, state ?? "missing");
+        }
+        await _db.SaveChangesAsync(ct);
+    }
+
     /// <summary>A run whose process died (no heartbeat for 3 minutes) is marked interrupted. It is never re-run on its own.</summary>
     public async Task SweepAsync(CancellationToken ct)
     {
@@ -72,9 +124,11 @@ public sealed class AzsJobService
             .ExecuteUpdateAsync(u => u.SetProperty(r => r.Status, "Failed").SetProperty(r => r.Active, false).SetProperty(r => r.FinishedUtc, DateTime.UtcNow)
                 .SetProperty(r => r.Error, "Interrupted: the application stopped while this run was working. Nothing is re-run automatically; start it again."), ct);
         var queuedStale = DateTime.UtcNow.AddHours(-6);
-        await _db.AzsRuns.Where(r => r.Active && r.Status == "Queued" && r.CreatedUtc < queuedStale)
+        // a delete waiting behind a long bulk cleanup is not stale: it is bounded by its dry run's validity instead (checked when it starts)
+        await _db.AzsRuns.Where(r => r.Active && r.Status == "Queued" && r.Kind != "Execute" && r.CreatedUtc < queuedStale)
             .ExecuteUpdateAsync(u => u.SetProperty(r => r.Status, "Failed").SetProperty(r => r.Active, false).SetProperty(r => r.FinishedUtc, DateTime.UtcNow)
                 .SetProperty(r => r.Error, "The run never started (queued for more than 6 hours)."), ct);
+        await RequeueAsync(ct);
     }
 
     // ---------------------------------------------------------------- jobs
@@ -197,6 +251,10 @@ public sealed class AzsJobService
     {
         run.Status = "Queued"; run.Active = true; run.CreatedUtc = DateTime.UtcNow;
         run.LockKey = run.Mode == "Delete" ? LockOf(run.AccountId, run.Container) : null;
+        // the usual case (a second click, a bulk delete over a container still busy) is answered without a failed insert; the unique index below
+        // still decides a true race
+        if (run.LockKey is { } lk && await _db.AzsRuns.AnyAsync(r => r.LockKey == lk && r.Active, ct))
+            throw new AzsException("Another deleting run is already active on this container. Wait for it to finish.");
         _db.AzsRuns.Add(run);
         try { await _db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
@@ -205,7 +263,7 @@ public sealed class AzsJobService
             throw new AzsException("Another deleting run is already active on this container. Wait for it to finish.");
         }
         var id = run.Id;
-        run.HangfireJobId = _jobs.Enqueue<AzsRunner>(r => r.RunAsync(id, CancellationToken.None));
+        run.HangfireJobId = _jobs.Enqueue<AzsRunner>(QueueFor(run), r => r.RunAsync(id, CancellationToken.None));
         await _db.SaveChangesAsync(CancellationToken.None);
         return run;
     }
@@ -237,13 +295,19 @@ public sealed class AzsJobService
     {
         var p = await _db.AzsRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == previewId, ct) ?? throw new AzsException("That preview does not exist.");
         var a = await _svc.AccountAsync(p.AccountId, user, ct);
-        var why = WhyNotExecutable(p, await _db.AzsRuns.AnyAsync(r => r.SourceRunId == previewId && r.Kind == "Execute", ct))
+        var why = WhyNotExecutable(p, await _db.AzsRuns.AnyAsync(r => r.SourceRunId == previewId && r.Kind == "Execute" && (r.Active || r.Status == "Succeeded" || r.Status == "CompletedWithErrors"), ct))
             ?? (!string.Equals(confirm?.Trim(), p.Container, StringComparison.Ordinal) ? "Type the container name to confirm." : null);
         if (why is not null) { await _svc.AuditAsync(user, a, p.Container, null, "ExecuteRefused", false, error: why, runId: previewId); throw new AzsException(why); }
         return await StartExecuteAsync(p, a, user, ct);
     }
 
     /// <summary>Why a dry run cannot be deleted (null = it can): finished, complete, fresh, found something, not executed before.</summary>
+    /// <summary>
+    /// An execute that is still active or ran to its end uses up the preview. One that was interrupted (Failed) or stopped does not: executing the
+    /// preview again continues with the files that were not deleted yet (each delete is still ETag-checked).
+    /// </summary>
+    internal static bool ExecutedFully(AzsRun e) => e.Active || e.Status is "Succeeded" or "CompletedWithErrors";
+
     private string? WhyNotExecutable(AzsRun p, bool alreadyExecuted) =>
         p.Kind != "Preview" && !(p.Kind == "Cleanup" && p.Mode == "DryRun") ? "Only a dry run can be executed."
         : p.Active ? "The dry run is still running."
@@ -268,7 +332,8 @@ public sealed class AzsJobService
     /// <summary>Starts one dry run per chosen container with the same criteria, grouped by a new batch id. Nothing is deleted.</summary>
     public async Task<string> PreviewBulkAsync(AzsBulkPreviewBody b, ClaimsPrincipal user, CancellationToken ct)
     {
-        var targets = (b.Targets ?? new()).Where(t => !string.IsNullOrWhiteSpace(t.Container)).Select(t => new AzsTarget(t.AccountId, t.Container!.Trim())).Distinct().ToList();
+        var targets = (b.Targets ?? new()).Where(t => !string.IsNullOrWhiteSpace(t.Container)).GroupBy(t => (t.AccountId, Container: t.Container!.Trim()))
+            .Select(g => new AzsTarget(g.Key.AccountId, g.Key.Container, g.SelectMany(t => t.Folders ?? new()).ToList())).ToList();
         if (targets.Count == 0) throw new AzsException("Choose at least one container.");
         if (targets.Count > MaxBulkTargets) throw new AzsException($"Choose at most {MaxBulkTargets} containers in one bulk cleanup.");
         foreach (var t in targets) AzsService.Container(t.Container);
@@ -279,16 +344,53 @@ public sealed class AzsJobService
         var accounts = new Dictionary<int, AzsAccount>();
         foreach (var id in targets.Select(t => t.AccountId).Distinct()) accounts[id] = await _svc.AccountAsync(id, user, ct);
         var batch = "b" + Guid.NewGuid().ToString("N")[..16];
-        var prefix = string.IsNullOrWhiteSpace(b.Prefix) ? null : b.Prefix.Trim();
+        var common = string.IsNullOrWhiteSpace(b.Prefix) ? null : b.Prefix.Trim();
+        // folders chosen for a container win; otherwise the common folder prefix (if any); otherwise the whole container
+        var scopes = new Dictionary<AzsTarget, string?>();
         foreach (var t in targets)
         {
-            var a = accounts[t.AccountId];
+            var (field, err) = AzsLogic.JoinPrefixes(t.Folders is { Count: > 0 } f ? f : new List<string> { common ?? "" });
+            if (err is not null) throw new AzsException($"{t.Container}: {err}");
+            scopes[t] = field;
+        }
+        foreach (var t in targets)
+        {
+            var a = accounts[t.AccountId]; var prefix = scopes[t];
             var run = await CreateRunAsync(new AzsRun { Kind = "Preview", Mode = "DryRun", AccountId = a.Id, AccountName = a.Name, Container = t.Container, Prefix = prefix,
                 CriteriaJson = crit.ToJson(), BatchId = batch, Trigger = "Manual", CreatedBy = user.Identity?.Name }, ct);
             await _svc.AuditAsync(user, a, t.Container, prefix, "PreviewStart", true, $"bulk {batch}: {crit.ToJson()}", runId: run.Id);
         }
         return batch;
     }
+
+    /// <summary>
+    /// Files the dry runs of a bulk cleanup found protected by Azure (lease, legal hold, immutability). The app never deletes or releases them; the
+    /// list says per file how an Azure administrator can, so the people who own the lease or the hold can decide.
+    /// </summary>
+    public async Task<List<object>> ProtectedAsync(string batch, ClaimsPrincipal user, int take, CancellationToken ct)
+    {
+        var b = await BatchAsync(batch, user, ct);
+        var ids = b.Previews.Select(p => p.Id).ToList();
+        var accounts = await _db.AzsAccounts.AsNoTracking().Where(a => b.Previews.Select(p => p.AccountId).Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+        var runAccount = b.Previews.ToDictionary(p => p.Id, p => p.AccountId);
+        var items = await _db.AzsRunItems.AsNoTracking().Where(i => ids.Contains(i.RunId) && i.Decision == "Protected").OrderBy(i => i.Container).ThenBy(i => i.BlobName).Take(Math.Clamp(take, 1, 50_000)).ToListAsync(ct);
+        return items.Select(i =>
+        {
+            var a = accounts.GetValueOrDefault(runAccount[i.RunId]);
+            var until = Until(i.Reason);
+            var (kind, portal, cli) = AzsLogic.Release(i.Reason, a?.AccountName, i.Container, i.BlobName, until);
+            return (object)new { account = a?.Name, storageAccount = a?.AccountName, i.Container, blob = i.BlobName, i.Size, i.LastModifiedUtc, reason = i.Reason, kind, portal, cli, portalUrl = PortalUrl(a) };
+        }).ToList();
+    }
+
+    private static DateTime? Until(string? reason) =>
+        reason is not null && System.Text.RegularExpressions.Regex.Match(reason, @"until (\d{4}-\d{2}-\d{2} \d{2}:\d{2})") is { Success: true } m && DateTime.TryParse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+
+    /// <summary>The storage account in the Azure portal, when its subscription id and resource group are known (else null: search for it in the portal).</summary>
+    public static string? PortalUrl(AzsAccount? a) =>
+        a is { AccountName: { Length: > 0 } n, ResourceGroup: { Length: > 0 } rg } && Guid.TryParse(a.Subscription, out var sub)
+            ? $"https://portal.azure.com/#@/resource/subscriptions/{sub}/resourceGroups/{Uri.EscapeDataString(rg)}/providers/Microsoft.Storage/storageAccounts/{Uri.EscapeDataString(n)}/containersList"
+            : null;
 
     /// <summary>Accounts this person may use (role scope); bulk lists and actions only include their runs.</summary>
     private async Task<HashSet<int>> UsableAccountsAsync(ClaimsPrincipal user, CancellationToken ct) =>
@@ -303,7 +405,7 @@ public sealed class AzsJobService
         var ids = previews.Select(p => p.Id).ToList();
         var execs = (await _db.AzsRuns.AsNoTracking().Where(r => r.Kind == "Execute" && r.SourceRunId != null && ids.Contains(r.SourceRunId.Value)).ToListAsync(ct))
             .GroupBy(r => r.SourceRunId!.Value).ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Id).First());
-        return new AzsBatch(batch, previews, execs, previews.ToDictionary(p => p.Id, p => WhyNotExecutable(p, execs.ContainsKey(p.Id))));
+        return new AzsBatch(batch, previews, execs, previews.ToDictionary(p => p.Id, p => WhyNotExecutable(p, execs.TryGetValue(p.Id, out var e) && ExecutedFully(e))));
     }
 
     /// <summary>The recent bulk cleanups, newest first, counted over the accounts this person may use.</summary>
@@ -497,15 +599,28 @@ public sealed class AzsRunner
 
     // ---------------------------------------------------------------- scan + select (+ delete for approved cleanup jobs)
 
+    private AzsContainerProtection? _containerProtection;
+
     private async Task<List<AzsFile>?> ScanAsync(AzsRun run, IAzsStore store, CancellationToken ct)
     {
-        var files = new List<AzsFile>(); var now = Now();
-        await foreach (var i in store.ScanAsync(run.Container!, run.Prefix, ct))
+        var files = new List<AzsFile>(); var now = Now(); var seen = new HashSet<string>(StringComparer.Ordinal);
+        // only the chosen folders are listed (Azure filters by prefix on the server), never the whole container when folders were chosen
+        foreach (var prefix in AzsLogic.Prefixes(run.Prefix))
         {
-            if (files.Count >= _opt.MaxScanBlobs) { run.Truncated = true; break; }
-            files.Add(i.ToFile(now)); run.Scanned++; run.BytesScanned += i.Size;
-            if (run.Scanned % 5000 == 0) await _db.SaveChangesAsync(CancellationToken.None);
+            await foreach (var i in store.ScanAsync(run.Container!, prefix, ct))
+            {
+                if (files.Count >= _opt.MaxScanBlobs) { run.Truncated = true; break; }
+                if (!seen.Add(i.Name)) continue;
+                files.Add(i.ToFile(now)); run.Scanned++; run.BytesScanned += i.Size;
+                if (run.Scanned % 5000 == 0) await _db.SaveChangesAsync(CancellationToken.None);
+            }
+            if (run.Truncated) break;
         }
+        // a legal hold on the container blocks every delete in it, whatever the blob says
+        AzsContainerProtection? cp = null;
+        try { cp = await store.ContainerProtectionAsync(run.Container!, ct); } catch (Exception) { /* a SAS without container rights cannot read it: the blob-level flags still apply */ }
+        _containerProtection = cp;
+        if (cp is { LegalHold: true }) files = files.Select(f => f.AzureProtection is null ? f with { AzureProtection = "container legal hold (Azure)" } : f).ToList();
         return files;
     }
 
@@ -520,7 +635,10 @@ public sealed class AzsRunner
         var decisions = AzsLogic.Cleanup(crit, files, policies, a.Id, now, rules);
         run.Matched = decisions.Count; run.Eligible = decisions.Count(d => d.Decision == "Delete"); run.Protected = decisions.Count(d => d.Decision == "Protected");
         run.BytesEligible = decisions.Where(d => d.Decision == "Delete").Sum(d => d.File.Size);
-        run.SummaryJson = JsonSerializer.Serialize(new { conflicts = plan.Conflicts, policies = policies.Count(p => p.Enabled), softDelete = a.SoftDeleteEnabled, softDeleteDays = a.SoftDeleteDays }, AzsLogic.Json);
+        run.SummaryJson = JsonSerializer.Serialize(new { conflicts = plan.Conflicts, policies = policies.Count(p => p.Enabled), softDelete = a.SoftDeleteEnabled, softDeleteDays = a.SoftDeleteDays,
+            containerLegalHold = _containerProtection?.LegalHold, containerRetentionPolicy = _containerProtection?.RetentionPolicy,
+            folders = AzsLogic.Prefixes(run.Prefix).Where(p => p is not null).ToList(),
+            note = _containerProtection is { RetentionPolicy: true, LegalHold: false } ? "The container has a time-based retention policy: Azure refuses to delete blobs younger than its period; such deletes are reported as failed, never forced." : null }, AzsLogic.Json);
         await _db.SaveChangesAsync(CancellationToken.None);   // the page shows the counts while files are being processed
 
         var deleting = run.Kind == "Cleanup" && run.Mode == "Delete";
@@ -583,27 +701,45 @@ public sealed class AzsRunner
         if (preview is null || preview.Status != "Succeeded" || preview.Truncated || preview.FinishedUtc < DateTime.UtcNow.AddHours(-_opt.PreviewValidHours))
             throw new AzsException($"The dry run is no longer valid (older than {_opt.PreviewValidHours} hours, or incomplete). Nothing was deleted; run the dry run again.");
         var source = await _db.AzsRunItems.AsNoTracking().Where(i => i.RunId == run.SourceRunId && i.Decision == "Delete").OrderBy(i => i.Id).ToListAsync(CancellationToken.None);
-        run.Matched = run.Eligible = source.Count; run.BytesEligible = source.Sum(i => i.Size);
+        // an earlier execute of this preview that was interrupted already deleted part of it: continue with the rest
+        var earlier = await _db.AzsRuns.AsNoTracking().Where(r => r.SourceRunId == run.SourceRunId && r.Kind == "Execute" && r.Id != run.Id).Select(r => r.Id).ToListAsync(CancellationToken.None);
+        var done = earlier.Count == 0 ? new HashSet<string>()
+            : (await _db.AzsRunItems.AsNoTracking().Where(i => earlier.Contains(i.RunId) && i.Result == "Deleted").Select(i => i.Container + "/" + i.BlobName).ToListAsync(CancellationToken.None)).ToHashSet();
+        var todo = source.Where(s => !done.Contains(s.Container + "/" + s.BlobName)).ToList();
+        run.Matched = source.Count; run.Eligible = todo.Count; run.BytesEligible = todo.Sum(i => i.Size);
         await _db.SaveChangesAsync(CancellationToken.None);
-        var batch = 0;
-        foreach (var s in source)
+        // Deletes are independent calls to Azure, so a group of them runs at once; the results are recorded one by one (the DbContext is not thread-safe).
+        var parallel = Math.Clamp(_opt.DeleteParallelism, 1, 64);
+        foreach (var group in todo.Chunk(parallel))
         {
             ct.ThrowIfCancellationRequested();
-            var item = new AzsRunItem { RunId = run.Id, Container = s.Container, BlobName = s.BlobName, Size = s.Size, LastModifiedUtc = s.LastModifiedUtc, ETag = s.ETag, Category = s.Category,
-                SetKey = s.SetKey, Decision = "Delete", Reason = s.Reason };
-            await DeleteOneAsync(run, a, store, item, null);
-            _db.AzsRunItems.Add(item);
-            if (++batch % 25 == 0) await _db.SaveChangesAsync(CancellationToken.None);
+            var results = await Task.WhenAll(group.Select(s => TryDeleteAsync(store, s.Container, s.BlobName, s.ETag)));
+            for (var i = 0; i < group.Length; i++)
+            {
+                var s = group[i];
+                var item = new AzsRunItem { RunId = run.Id, Container = s.Container, BlobName = s.BlobName, Size = s.Size, LastModifiedUtc = s.LastModifiedUtc, ETag = s.ETag, Category = s.Category,
+                    SetKey = s.SetKey, Decision = "Delete", Reason = s.Reason };
+                Record(run, a, item, results[i], null);
+                _db.AzsRunItems.Add(item);
+            }
+            await _db.SaveChangesAsync(CancellationToken.None);
         }
-        await _svc.AuditAsync(null, a, run.Container, null, "ExecuteRun", run.FailedCount == 0, $"preview #{run.SourceRunId}: deleted {run.Deleted}, skipped {run.Skipped}, failed {run.FailedCount}, reclaimed {AzsLogic.Size(run.BytesReclaimed)}", runId: run.Id);
+        await _svc.AuditAsync(null, a, run.Container, null, "ExecuteRun", run.FailedCount == 0, $"preview #{run.SourceRunId}: deleted {run.Deleted}, skipped {run.Skipped}, failed {run.FailedCount}, reclaimed {AzsLogic.Size(run.BytesReclaimed)}" +
+            (done.Count > 0 ? $"; {done.Count} file(s) had already been deleted by an earlier interrupted run" : ""), runId: run.Id);
     }
 
     /// <summary>One delete, only if the ETag still matches what was checked. Azure's protections (lease, legal hold, immutability) are reported, never bypassed.</summary>
     private async Task DeleteOneAsync(AzsRun run, AzsAccount a, IAzsStore store, AzsRunItem item, int? jobId)
+        => Record(run, a, item, await TryDeleteAsync(store, item.Container, item.BlobName, item.ETag), jobId);
+
+    private static async Task<AzsDeleteResult> TryDeleteAsync(IAzsStore store, string container, string name, string? etag)
     {
-        AzsDeleteResult r;
-        try { r = await store.DeleteAsync(item.Container, item.BlobName, item.ETag, CancellationToken.None); }
-        catch (Exception ex) { r = new("Failed", AzsService.Friendly(ex)); }
+        try { return await store.DeleteAsync(container, name, etag, CancellationToken.None); }
+        catch (Exception ex) { return new("Failed", AzsService.Friendly(ex)); }
+    }
+
+    private void Record(AzsRun run, AzsAccount a, AzsRunItem item, AzsDeleteResult r, int? jobId)
+    {
         switch (r.Result)
         {
             case "Deleted": item.Result = "Deleted"; run.Deleted++; run.BytesReclaimed += item.Size; break;

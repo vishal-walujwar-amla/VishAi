@@ -79,6 +79,7 @@ public static class ToolkitImporter
     public static bool LooksLikeSql(string? s) => !string.IsNullOrWhiteSpace(s) && s.Length >= 8 && SqlSignal.IsMatch(s);
 
     public static bool IsHttpUrl(string? s) => Uri.TryCreate((s ?? "").Trim(), UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) && (s ?? "").Trim().Length <= 1000;
+    public static bool IsHttpsUrl(string? s) => IsHttpUrl(s) && (s ?? "").Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase);
     private static bool IsOnlyUrls(string s) => s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).All(IsHttpUrl);
 
     private static readonly HashSet<string> HeaderWords = new(StringComparer.OrdinalIgnoreCase) { "script", "script name", "par", "steps", "name", "title", "link", "remarks", "remark", "query", "old link", "sql", "description", "script text" };
@@ -123,6 +124,8 @@ public static class ToolkitImporter
             {
                 var urls = content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 url = urls[0];
+                // links are opened by people's browsers: a plain http one would travel unencrypted, so only https is kept
+                if (!IsHttpsUrl(url)) { Skip("Only https:// links are accepted (this one is plain http)."); continue; }
                 foreach (var more in urls.Skip(1)) description.Add("Also: " + more);
                 foreach (var e in extra) { if (IsOnlyUrls(e)) description.Add("Older link: " + e.Trim()); else description.Add(ScrubRemark(e, ref redactions)); }
             }

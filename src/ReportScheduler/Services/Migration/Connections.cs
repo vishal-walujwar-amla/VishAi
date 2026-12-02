@@ -33,6 +33,8 @@ public sealed class ConnectionSpec
         if (Port is < 1 or > 65535) return (null, "The port must be between 1 and 65535.");
         var db = (Database ?? "").Trim();
         if (db.Length > 0 && !NameRule.IsMatch(db)) return (null, "The database name contains characters that are not allowed.");
+        if (!Encrypt && !ConnectionProtector.IsLocalDataSource(host))
+            return (null, "Encryption is required for a server on the network: turn Encrypt on (and Trust server certificate if the server only has its self-signed certificate).");
         var b = new SqlConnectionStringBuilder
         {
             DataSource = (host.Contains('\\') || Port is null ? host : host) + (Port is { } p && !host.Contains('\\') ? "," + p : ""),

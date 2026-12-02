@@ -35,5 +35,18 @@ public sealed class ConnectionProtector
         var b = new SqlConnectionStringBuilder(connectionString);
         if (string.IsNullOrWhiteSpace(b.DataSource)) throw new ArgumentException("Connection string has no Server / Data Source.");
         if (string.IsNullOrWhiteSpace(b.InitialCatalog)) throw new ArgumentException("Connection string has no Database / Initial Catalog.");
+        if (b.Encrypt == SqlConnectionEncryptOption.Optional && !IsLocalDataSource(b.DataSource))
+            throw new ArgumentException("Encryption is required for a server on the network: turn Encrypt on (tick Trust server certificate as well if the server only has its self-signed certificate).");
+    }
+
+    /// <summary>A server on this machine (LocalDB, ".", localhost, loopback): its traffic never crosses a network, so it may run unencrypted.</summary>
+    public static bool IsLocalDataSource(string? dataSource)
+    {
+        var s = (dataSource ?? "").Trim();
+        foreach (var prefix in new[] { "tcp:", "np:", "lpc:", "admin:" })
+            if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { s = s[prefix.Length..]; break; }
+        if (s.StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase)) return true;
+        var host = s.Split('\\', ',')[0].Trim();
+        return host is "." or "(local)" || SecureUrl.IsLoopbackHost(host);
     }
 }

@@ -536,10 +536,10 @@ public class ClaudeClientTests
     public async Task Sends_the_documented_request_and_returns_the_text_blocks()
     {
         var h = new Handler(_ => Json(HttpStatusCode.OK, "{\"content\":[{\"type\":\"text\",\"text\":\"Hel\"},{\"type\":\"tool_use\"},{\"type\":\"text\",\"text\":\"lo\"}]}"));
-        var client = new ClaudeClient(new Factory(h), new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ai:BaseUrl"] = "http://claude.test/" }).Build());
+        var client = new ClaudeClient(new Factory(h), new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ai:BaseUrl"] = "https://claude.test/" }).Build());
         var text = await client.CompleteAsync("sk-ant-key", "claude-sonnet-5-5", "SYS", "USER", 123, default);
         Assert.Equal("Hello", text);
-        Assert.Equal("http://claude.test/v1/messages", h.Seen!.RequestUri!.ToString());
+        Assert.Equal("https://claude.test/v1/messages", h.Seen!.RequestUri!.ToString());
         Assert.Equal("sk-ant-key", h.Seen.Headers.GetValues("x-api-key").Single());
         Assert.Equal("2023-06-01", h.Seen.Headers.GetValues("anthropic-version").Single());
         using var doc = JsonDocument.Parse(h.Body!);

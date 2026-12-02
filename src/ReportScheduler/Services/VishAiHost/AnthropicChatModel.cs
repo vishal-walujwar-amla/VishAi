@@ -31,7 +31,7 @@ public sealed class AnthropicChatModel : IVishAiModel
         };
         if (request.WebSearch) payload["tools"] = new object[] { new { type = "web_search_20250305", name = "web_search", max_uses = 3 } };
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/v1/messages");
+        using var req = new HttpRequestMessage(HttpMethod.Post, ReportScheduler.Services.SecureUrl.Require(_baseUrl, "Ai:BaseUrl").GetLeftPart(UriPartial.Path).TrimEnd('/') + "/v1/messages");   // the API key is in a header: never over plain http
         req.Headers.Add("x-api-key", cfg.ApiKey); req.Headers.Add("anthropic-version", "2023-06-01");
         if (!string.IsNullOrWhiteSpace(cfg.WorkspaceId)) req.Headers.Add("anthropic-workspace-id", cfg.WorkspaceId);
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));

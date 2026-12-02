@@ -108,3 +108,68 @@ public class AnthropicWorkspaceHeaderTests
         Assert.Equal("Rate limited", ReportScheduler.Services.Monitoring.Ai.ClaudeClient.WithHint("Rate limited"));
     }
 }
+
+/// <summary>Nothing this app sends or links to may travel over plain http (only this machine is exempt), and SQL/SMTP must use TLS.</summary>
+public class TransportSecurityTests
+{
+    [Theory]
+    [InlineData("https://api.anthropic.com", true)] [InlineData("http://127.0.0.1:5199", true)] [InlineData("http://localhost:7180", true)] [InlineData("http://[::1]/", true)]
+    [InlineData("http://api.anthropic.com", false)] [InlineData("http://10.0.0.5", false)] [InlineData("ftp://x.example", false)] [InlineData("javascript:alert(1)", false)] [InlineData("", false)] [InlineData(null, false)]
+    public void Only_https_or_this_machine_is_allowed(string? url, bool ok) => Assert.Equal(ok, SecureUrl.IsAllowed(url, out _));
+
+    [Fact]
+    public void Ai_base_url_over_plain_http_is_refused_before_the_key_is_sent()
+    {
+        var h = new Counting();
+        var client = new ReportScheduler.Services.Monitoring.Ai.ClaudeClient(new F(h), new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ai:BaseUrl"] = "http://proxy.example.com" }).Build());
+        var ex = Assert.ThrowsAsync<InvalidOperationException>(() => client.CompleteAsync("sk-test", "m", "s", "u", 10, CancellationToken.None)).Result;
+        Assert.Contains("https", ex.Message); Assert.Equal(0, h.Calls);
+    }
+    private sealed class Counting : HttpMessageHandler { public int Calls; protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) { Calls++; return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)); } }
+    private sealed class F(HttpMessageHandler h) : IHttpClientFactory { public HttpClient CreateClient(string name) => new(h, false); }
+
+    [Fact]
+    public void Public_base_url_over_http_is_never_put_in_an_email()
+    {
+        var links = new AccountLinks(null!, null!, new MemoryCache(new MemoryCacheOptions()), new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:PublicBaseUrl"] = "http://vishai.corp.com" }).Build());
+        var ctx = new DefaultHttpContext(); ctx.Request.Scheme = "http"; ctx.Request.Host = new HostString("evil.example");
+        Assert.Null(links.BaseUrl(ctx.Request));
+        Assert.Equal("", SecureUrl.OrEmpty("http://vishai.corp.com"));
+        Assert.Equal("https://vishai.corp.com", SecureUrl.OrEmpty("https://vishai.corp.com"));
+    }
+
+    [Theory]
+    [InlineData("Auto", 587, MailKit.Security.SecureSocketOptions.StartTls)] [InlineData("Auto", 25, MailKit.Security.SecureSocketOptions.StartTls)]
+    [InlineData("Auto", 465, MailKit.Security.SecureSocketOptions.SslOnConnect)] [InlineData(null, 587, MailKit.Security.SecureSocketOptions.StartTls)]
+    [InlineData("StartTls", 465, MailKit.Security.SecureSocketOptions.SslOnConnect)] [InlineData("SslOnConnect", 587, MailKit.Security.SecureSocketOptions.StartTls)]
+    public void Smtp_never_falls_back_to_clear_text(string? mode, int port, MailKit.Security.SecureSocketOptions expected) => Assert.Equal(expected, EmailSender.ResolveSecurity(mode, port));
+
+    [Theory]
+    [InlineData("Server=sql01.corp.com;Database=Shop;User ID=u;Password=p;Encrypt=False", false)]
+    [InlineData("Server=sql01.corp.com;Database=Shop;User ID=u;Password=p;Encrypt=True;TrustServerCertificate=True", true)]
+    [InlineData("Server=x.database.windows.net;Database=Shop;User ID=u;Password=p;Encrypt=Strict", true)]
+    [InlineData("Server=(localdb)\\MSSQLLocalDB;Database=Shop;Integrated Security=True;Encrypt=False", true)]
+    [InlineData("Server=.;Database=Shop;Integrated Security=True;Encrypt=False", true)]
+    [InlineData("Server=tcp:127.0.0.1,1433;Database=Shop;User ID=u;Password=p;Encrypt=False", true)]
+    public void Network_sql_connections_must_be_encrypted(string cs, bool ok)
+    {
+        if (ok) ConnectionProtector.Validate(cs);
+        else Assert.Contains("Encryption is required", Assert.Throws<ArgumentException>(() => ConnectionProtector.Validate(cs)).Message);
+    }
+
+    [Fact]
+    public void Migration_connection_without_encryption_is_refused_for_a_network_server()
+    {
+        var spec = new ReportScheduler.Services.Migration.ConnectionSpec { Host = "sql01.corp.com", Database = "Shop", Auth = "sql", User = "u", Password = "p", Encrypt = false };
+        Assert.Contains("Encryption is required", spec.Build(true).Error);
+        spec.Encrypt = true; Assert.Null(spec.Build(true).Error);
+        Assert.Null(new ReportScheduler.Services.Migration.ConnectionSpec { Host = "127.0.0.1", Database = "Shop", Auth = "windows", Encrypt = false }.Build(true).Error);
+    }
+
+    [Fact]
+    public void Toolkit_links_must_be_https()
+    {
+        Assert.True(ReportScheduler.Services.Toolkit.ToolkitImporter.IsHttpsUrl("https://learn.microsoft.com/sql"));
+        Assert.False(ReportScheduler.Services.Toolkit.ToolkitImporter.IsHttpsUrl("http://learn.microsoft.com/sql"));
+    }
+}

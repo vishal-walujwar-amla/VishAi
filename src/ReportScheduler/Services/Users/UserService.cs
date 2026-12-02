@@ -313,7 +313,7 @@ public static class ViewerAccess
 {
     private static readonly string[] DeniedPrefixes =
     {
-        "/Admin", "/Account/Admin", "/hangfire", "/Monitor/Users", "/api/monitor/security", "/Monitor/Console", "/Monitor/Changes", "/Monitor/Investigate", "/Monitor/Audit", "/Monitor/Settings", "/Monitor/Tuning",
+        "/Admin", "/Account/Admin", "/hangfire", "/api/admin", "/Monitor/Users", "/api/monitor/security", "/Monitor/Console", "/Monitor/Changes", "/Monitor/Investigate", "/Monitor/Audit", "/Monitor/Settings", "/Monitor/Tuning",
         "/Insights/Assistant", "/Migration", "/api/migration", "/Profiler", "/api/profiler", "/ZnodeUpgrade", "/api/znode-upgrade", "/PostMigration", "/api/post-migration", "/ScriptJobs", "/api/script-jobs", "/UpgradeCenter", "/Storage", "/api/azure-storage", "/Etl", "/api/etl", "/Databases/Edit", "/Configure", "/Backups/Edit", "/Backups/Settings", "/Backups/RunNow", "/Reports/Edit",
         "/api/monitor/audit", "/api/monitor/changes", "/api/monitor/tuning", "/api/monitor/console", "/api/monitor/actions", "/api/monitor/ai", "/api/monitor/fix", "/api/monitor/connections", "/api/monitor/site24x7/settings", "/api/monitor/site24x7/connect", "/api/monitor/site24x7/disconnect", "/api/monitor/site24x7/test", "/api/monitor/site24x7/collect", "/api/monitor/site24x7/email",
         "/api/insights/assistant", "/api/insights/schema", "/api/insights/rules",

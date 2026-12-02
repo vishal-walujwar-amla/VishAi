@@ -69,7 +69,7 @@ public class BrainWebTests
     [InlineData("https://wiki.corp/")] [InlineData("https://example.com:1433/")] [InlineData("http://[::1]/")] [InlineData("")]
     public void Dangerous_or_internal_addresses_are_refused(string url) => Assert.Throws<WebLearningException>(() => UrlGuard.Parse(url));
 
-    [Fact] public void Normal_public_addresses_pass() { Assert.Equal("learn.microsoft.com", UrlGuard.Parse("https://learn.microsoft.com/sql/relational-databases").Host); UrlGuard.Parse("http://example.com:8080/a"); }
+    [Fact] public void Normal_public_addresses_pass() { Assert.Equal("learn.microsoft.com", UrlGuard.Parse("https://learn.microsoft.com/sql/relational-databases").Host); Assert.Throws<WebLearningException>(() => UrlGuard.Parse("http://example.com/a")); UrlGuard.Parse("https://example.com:8443/a"); }
 
     [Fact]
     public void Html_is_reduced_to_its_readable_text()

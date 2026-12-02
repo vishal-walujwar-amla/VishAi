@@ -120,7 +120,7 @@ public sealed class DbaDigestService
         return sent;
     }
 
-    public async Task<(string Subject, string Html, string Text)> PreviewAsync(DbaDigest d, DateTime nowUtc, CancellationToken ct) => DigestBuilder.Build(await GatherAsync(d, nowUtc, ct), _opt.PublicBaseUrl);
+    public async Task<(string Subject, string Html, string Text)> PreviewAsync(DbaDigest d, DateTime nowUtc, CancellationToken ct) => DigestBuilder.Build(await GatherAsync(d, nowUtc, ct), SecureUrl.OrEmpty(_opt.PublicBaseUrl));
 
     public async Task EnqueueAsync(DbaDigest d, DateTime nowUtc, string discriminator, CancellationToken ct)
     {

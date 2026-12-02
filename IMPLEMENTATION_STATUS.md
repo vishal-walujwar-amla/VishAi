@@ -3,6 +3,35 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-02: Dry run scope, protected files, results paging
+- **Dry run scanned every blob**: a bulk dry run could only be narrowed by one common prefix, so each container was listed whole. Step 1 now has **Choose folders…** per container (browse and tick folders); the dry run lists only those prefixes on the Azure side. Dry run workers 3 → 6.
+- **Held / immutable files looked deletable** (bug): listings never asked Azure for legal hold and immutability. Fixed (ListTraits), plus container-level legal hold and retention policy are read before deciding.
+- **Protected files**: the bulk results show 🔒 N protected files with the reason (leased / legal hold / container legal hold / immutable until), the Azure portal steps and the Azure CLI command to release each one, a portal link for the account and a CSV. The app never releases anything.
+- **Results paging bug**: the table refreshed every 2 s and jumped back to page 1. It now has its own pages (25/50/100/200), order (activity: deleting first, then scanning, then ready by size, done, failed), filter and keeps them across refreshes; the open/closed state of the scope list and the protected list is kept too. Run detail lists newest files first while a run is active.
+- Tests: `AzureStorageScopeTests.cs` (pure + LocalDB: folder scope, container legal hold, release text, portal link), `AzureStorageSdkTests` on Azurite (new traits, container protection) 2/2; browser `qa_bulk_scope.py` 22/22, `qa_azure_storage.py` 122/122, `qa_maintenance.py` 32/32.
+
+## Completed 2026-12-02: Counter reset, queue reset and log cleanup
+- **Azure Storage › Storage jobs / Bulk cleanup › Maintenance** (administrators): scan and delete queue counts, queue reset (typed RESET; running runs only when ticked), overview counters reset (counts from the reset, audited), run history cleanup (typed DELETE, older than N days, kind filter; audit trail kept; young runs and dry runs in use kept).
+- **Admin › Background jobs** (new tile): every Hangfire queue with waiting/running counts and job types, servers, queue reset, counters reset (succeeded/deleted totals and graphs), job history cleanup (failed/deleted/succeeded older than N days). All audited.
+- Bug found by the tests and fixed before release: a deleted Hangfire job keeps its queue row until a worker fetches it, so a naive reset loop deleted the same jobs again and again; the reset now deletes each waiting job once and removes the stale queue rows.
+- Tests: `MaintenanceTests.cs` (rights; storage maintenance on LocalDB; background maintenance on Hangfire's real SQL storage: queue reset, storage-queue reset stops runs, counters, history with a real worker); browser `tests/qa/qa_maintenance.py` 32/32 on a scratch LocalDB application database.
+
+## Completed 2026-12-01: Bug fixes from the production logs
+- **Bulk cleanup stuck on "Queued"** (`/Storage/Cleanup`): 70 bulk delete runs (~30,000 files each, about 4 deletes/s) held all 5 shared Hangfire workers for hours, so dry runs, reports and backups waited. Storage runs now have their own queues/workers (`storage` for scans, `storage_delete` for deletes), deletes go to Azure 16 at a time, queued runs whose Hangfire job failed or vanished (a stopping container failed 56 of them) get a new job on the next sweep, and an interrupted execute can be executed again (continues with the files left).
+- **Alert engine crash**: a server listing the same volume twice (C:\ twice) made `AlertEngine.ProcessAsync` throw for the whole poll. Volumes are judged once per mount (worst row) and duplicate candidates keep the most severe.
+- **Noise**: a second delete click on a busy container is answered before the insert (no failed-insert error in the log). The DBA incident unique-index race is expected and handled; left as is.
+- Not code: monitoring timeouts / "Name or service not known" / "Success [SocketException]" for some 9x/10x servers are network or name resolution from the container (they also occur in the previous image).
+- Tests: `An_interrupted_delete_can_be_executed_again_and_continues_with_the_files_left`, `A_volume_listed_twice_gives_one_alert_judged_by_its_worst_row`.
+
+## Completed 2026-12-01: HTTPS-only and encrypted outbound traffic (production exposure)
+- Inbound: outside Development plain HTTP is refused (page GET/HEAD 308 to https, others 400; `/healthz` and direct loopback calls exempt; `Hosting:RequireHttps`), HSTS 365 days, antiforgery cookie Secure + SameSite Strict, optional `Hosting:KnownProxies`, `/_local/unlock-login` also refuses requests that carried forwarded headers (`X-Original-For`).
+- Outbound: `SecureUrl` (https, http only to loopback) for `Ai:BaseUrl` (both Claude clients), `App:PublicBaseUrl`, `Dba:PublicBaseUrl`; allowed-host reset links always https; Toolkit links https only (manual and import); VishAI web learning https only, ports 443/8443.
+- SMTP: Automatic never falls back to clear text (465 SSL, else required STARTTLS); None only to a loopback relay.
+- SQL: saving a network target (Databases, Migration connections) with Encrypt off is refused; local servers ((localdb), ".", loopback) exempt. Existing saved connections are not changed at runtime.
+- Docker (local): container now serves HTTPS itself on https://127.0.0.1:8080 and https://localhost:8443 with the trusted .NET dev certificate (`%USERPROFILE%\.vishai\certs`, mounted read-only); plain http is gone.
+- Tests: `TransportSecurityTests` (new) + updated Claude/UrlGuard tests; full suite 1679/1679.
+- Known gaps (not changed): CSP still allows 'unsafe-inline' scripts; `TrustServerCertificate` is still allowed (encrypted but not server-authenticated); connections saved earlier without Encrypt keep working until edited.
+
 ## Completed 2026-12-01: ZnodeUpgrade uses replaced script files on Retry / Resume
 - Reported: after replacing a script in the library (upload with Replace, or View/Edit), Retry/Resume of a waiting run still ran the old text.
 - Cause: run steps keep the revision they were created with; the retry dialog defaulted to that revision and later pending steps were never refreshed.
@@ -195,19 +224,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-01 12:09 build: Build succeeded. | 0 Error(s)
-- 2026-12-01 12:09 tests: Passed!  - Failed:     0, Passed:  1653, Skipped:     0, Total:  1653, Duration: 6 m 49 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-02 12:36 build: Build succeeded. | 0 Error(s)
+- 2026-12-02 12:36 tests: Passed!  - Failed:     0, Passed:  1706, Skipped:     0, Total:  1706, Duration: 7 m 22 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\ReportScheduler.Tests\ZnodeUpgradeLocalDbTests.cs (2026-12-01 11:59)
-  - src\ReportScheduler\Services\ZnodeUpgrade\ZupService.cs (2026-12-01 11:58)
-  - docs\azure-storage\README.md (2026-11-30 12:02)
-  - src\ReportScheduler\wwwroot\js\azs-cleanup.js (2026-11-30 12:01)
-  - tests\qa\qa_azure_storage.py (2026-11-30 11:59)
-  - tests\qa\__pycache__\qa_azure_storage.cpython-314.pyc (2026-11-30 11:53)
-  - docs\NAVIGATION-MAP.md (2026-11-30 11:51)
-  - tests\ReportScheduler.Tests\AzureStorageTests.cs (2026-11-30 11:50)
-  - src\ReportScheduler\wwwroot\css\azure-storage.css (2026-11-30 11:48)
-  - src\ReportScheduler\Pages\Storage\Cleanup.cshtml (2026-11-30 11:47)
-  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-11-30 11:46)
-  - src\ReportScheduler\Services\AzureStorage\AzsRights.cs (2026-11-30 11:46)
+  - tests\qa\qa_bulk_scope.py (2026-12-02 12:01)
+  - src\ReportScheduler\wwwroot\js\azs-cleanup.js (2026-12-02 11:57)
+  - tests\ReportScheduler.Tests\AzureStorageSdkTests.cs (2026-12-02 11:53)
+  - src\ReportScheduler\wwwroot\js\azs-jobs.js (2026-12-02 11:49)
+  - src\ReportScheduler\Services\AzureStorage\AzsApi.cs (2026-12-02 11:49)
+  - tests\ReportScheduler.Tests\AzureStorageScopeTests.cs (2026-12-02 11:47)
+  - tests\ReportScheduler.Tests\AzureStorageTests.cs (2026-12-02 11:40)
+  - src\ReportScheduler\Services\AzureStorage\AzsLogic.cs (2026-12-02 11:38)
+  - src\ReportScheduler\Services\AzureStorage\AzsGateway.cs (2026-12-02 11:37)
+  - src\ReportScheduler\Services\AzureStorage\AzsJobs.cs (2026-12-02 11:36)
+  - src\ReportScheduler\Program.cs (2026-12-02 11:36)
+  - docs\NAVIGATION-MAP.md (2026-12-02 11:29)
 <!-- HANDOFF:VERIFY:END -->

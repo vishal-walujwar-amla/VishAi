@@ -30,6 +30,8 @@ public class AzureStorageSdkTests
         await s.CreateContainerAsync(c, default);
         try
         {
+            // container-level protection is read with the real SDK (a fresh container has none)
+            Assert.Equal(new AzsContainerProtection(false, false, false), await s.ContainerProtectionAsync(c, default));
             var info = await s.InfoAsync(default);
             Assert.True(info.Containers >= 1);
             for (var i = 0; i < 5; i++) await s.UploadAsync(c, $"SRV/Sales/FULL/Sales_FULL_2026112{i}.bak", new MemoryStream(new byte[100 + i]), null, false, default);

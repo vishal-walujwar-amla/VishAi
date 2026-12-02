@@ -396,8 +396,13 @@ public sealed class FakeStore : IAzsStore
         var folders = flat ? new List<string>() : all.Keys.Where(k => k.StartsWith(prefix) && k[prefix.Length..].Contains('/')).Select(k => prefix + k[prefix.Length..].Split('/')[0] + "/").Distinct().ToList();
         return Task.FromResult(new AzsListing(folders, items, null));
     }
+    /// <summary>Containers with a container-level legal hold, and every (container, prefix) a scan listed.</summary>
+    public HashSet<string> HeldContainers { get; } = new();
+    public List<(string Container, string? Prefix)> Scans { get; } = new();
+    public Task<AzsContainerProtection> ContainerProtectionAsync(string container, CancellationToken ct) => Task.FromResult(new AzsContainerProtection(HeldContainers.Contains(container), false, false));
     public async IAsyncEnumerable<AzsItem> ScanAsync(string container, string? prefix, [EnumeratorCancellation] CancellationToken ct)
     {
+        Scans.Add((container, prefix));
         foreach (var k in (C.GetValueOrDefault(container) ?? new()).ToList()) if (k.Key.StartsWith(prefix ?? "")) { await Task.Yield(); yield return Item(container, k.Key, k.Value); }
     }
     public Task<AzsItem?> PropertiesAsync(string container, string name, CancellationToken ct) =>
@@ -458,14 +463,14 @@ public sealed class AzsKit : IAsyncLifetime
         await DbBootstrapper.EnsureSchemaAsync(Cs, NullLogger.Instance);
         var s = new ServiceCollection();
         s.AddLogging();
-        s.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        s.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:SchedulerDb"] = Cs }).Build());
         s.AddDbContext<AppDbContext>(o => o.UseSqlServer(Cs, sql => sql.EnableRetryOnFailure(5)));
         s.AddSingleton(Protector);
         s.AddSingleton<IBackgroundJobClient>(Jobs);
         s.AddSingleton<IRecurringJobManager>(Recurring);
         s.AddSingleton<IAzsStoreFactory>(Stores);
         s.Configure<AzureStorageOptions>(o => { o.MaxStoredKeptItems = 100; });
-        s.AddScoped<EmailSender>(); s.AddScoped<AzsService>(); s.AddScoped<AzsJobService>(); s.AddScoped<AzsRunner>();
+        s.AddScoped<EmailSender>(); s.AddScoped<AzsService>(); s.AddScoped<AzsJobService>(); s.AddScoped<AzsRunner>(); s.AddScoped<AzsMaintenance>(); s.AddScoped<ReportScheduler.Services.Monitoring.MonitorAuditor>();
         Sp = s.BuildServiceProvider();
         using var scope = Sp.CreateScope();
         var svc = scope.ServiceProvider.GetRequiredService<AzsService>();
@@ -572,6 +577,71 @@ public class AzureStorageLocalDbTests : IAsyncLifetime
         var audited = await Use(sp => sp.GetRequiredService<AppDbContext>().AzsAudit.CountAsync(e => e.Operation == "BlobDelete" && e.RunId == exec.Id));
         Assert.Equal(eligible.Count, audited);                                    // every attempt, including the skipped one
         await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteAsync(p.Id, "db-backups", _k.Admin, default)));   // only once
+    }
+
+    [Fact]
+    public async Task A_queued_run_whose_background_job_failed_is_queued_again_on_its_own_queue()
+    {
+        if (!LocalDbAudit.Available) return;
+        Seed();
+        // seen in production: the old container failed waiting jobs while it shut down, and their runs showed "Queued" for ever
+        var preview = await Use(sp => sp.GetRequiredService<AzsJobService>().PreviewAsync(new AzsPreviewBody(_k.AccountId, "db-backups", null, new AzsCriteria()), _k.Admin, default));
+        _k.Jobs.Created.Clear();
+        await Use(async sp =>
+        {
+            var svc = sp.GetRequiredService<AzsJobService>();
+            svc.JobInfoOf = _ => ("Processing", null); await svc.SweepAsync(default);
+            Assert.Empty(_k.Jobs.Created);                                           // a job that is running is left alone
+            svc.JobInfoOf = _ => ("Failed", null); await svc.SweepAsync(default);
+            return 0;
+        });
+        var job = Assert.Single(_k.Jobs.Created);
+        Assert.Equal(AzsJobService.ScanQueue, job.Queue);
+        var r = await Use(sp => sp.GetRequiredService<AppDbContext>().AzsRuns.AsNoTracking().SingleAsync(x => x.Id == preview.Id));
+        Assert.Equal("1", r.HangfireJobId); Assert.Equal("Queued", r.Status);
+        await _k.RunQueuedAsync();
+        Assert.Equal("Succeeded", (await Use(sp => sp.GetRequiredService<AppDbContext>().AzsRuns.AsNoTracking().SingleAsync(x => x.Id == preview.Id))).Status);
+    }
+
+    [Fact]
+    public async Task An_interrupted_delete_can_be_executed_again_and_continues_with_the_files_left()
+    {
+        if (!LocalDbAudit.Available) return;
+        Seed();
+        await Use(async sp => { await sp.GetRequiredService<AzsService>().SavePolicyAsync(new AzsPolicy { Name = "fulls", KeepDays = 7, Categories = "Full", KeepLatest = 1, Enabled = true, Priority = 1 }, _k.Admin, default);
+            return await sp.GetRequiredService<AzsService>().SavePolicyAsync(new AzsPolicy { Name = "logs", KeepDays = 3, Categories = "TransactionLog", KeepLatest = 1, Enabled = true, Priority = 2 }, _k.Admin, default); });
+        var preview = await Use(sp => sp.GetRequiredService<AzsJobService>().PreviewAsync(new AzsPreviewBody(_k.AccountId, "db-backups", null, new AzsCriteria()), _k.Admin, default));
+        Assert.Equal(AzsJobService.ScanQueue, _k.Jobs.Created.Last().Queue);   // dry runs never wait behind deletes
+        await _k.RunQueuedAsync();
+        var eligible = await Use(sp => sp.GetRequiredService<AppDbContext>().AzsRunItems.Where(i => i.RunId == preview.Id && i.Decision == "Delete").OrderBy(i => i.Id).ToListAsync());
+        Assert.True(eligible.Count >= 3);
+
+        // the first execute deleted two files, then the application stopped (the sweep marks such a run Failed / interrupted)
+        var first = await Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteAsync(preview.Id, "db-backups", _k.Admin, default));
+        Assert.Equal(AzsJobService.DeleteQueue, _k.Jobs.Created.Last().Queue);
+        _k.Jobs.Created.Clear();
+        await Use(async sp =>
+        {
+            var db = sp.GetRequiredService<AppDbContext>();
+            var run = await db.AzsRuns.SingleAsync(r => r.Id == first.Id);
+            run.Status = "Failed"; run.Active = false; run.Error = "Interrupted"; run.Deleted = 2;
+            foreach (var e in eligible.Take(2))
+            {
+                db.AzsRunItems.Add(new AzsRunItem { RunId = run.Id, Container = e.Container, BlobName = e.BlobName, Size = e.Size, ETag = e.ETag, Category = e.Category, Decision = "Delete", Result = "Deleted" });
+                _k.Stores.Store.C["db-backups"].Remove(e.BlobName);
+            }
+            return await db.SaveChangesAsync();
+        });
+
+        var again = await Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteAsync(preview.Id, "db-backups", _k.Admin, default));
+        await _k.RunQueuedAsync();
+        var x = await Use(sp => sp.GetRequiredService<AppDbContext>().AzsRuns.AsNoTracking().SingleAsync(r => r.Id == again.Id));
+        Assert.Equal("Succeeded", x.Status);
+        Assert.Equal(eligible.Count, x.Matched); Assert.Equal(eligible.Count - 2, x.Eligible);
+        Assert.Equal(eligible.Count - 2, x.Deleted); Assert.Equal(0, x.Skipped);
+        Assert.All(eligible, e => Assert.False(_k.Stores.Store.C["db-backups"].ContainsKey(e.BlobName)));
+        // a finished execute uses the preview up
+        await Assert.ThrowsAsync<AzsException>(() => Use(sp => sp.GetRequiredService<AzsJobService>().ExecuteAsync(preview.Id, "db-backups", _k.Admin, default)));
     }
 
     [Fact]
