@@ -1,0 +1,12 @@
+@inject Microsoft.Extensions.Options.IOptions<ZukOptions> Kit
+@{
+    Layout = string.IsNullOrWhiteSpace(Kit.Value.Layout) ? "/Areas/ZnodeUpgrade/Pages/Shared/_ZukLayout.cshtml" : Kit.Value.Layout;
+    var pathBase = Context.Request.PathBase.Value ?? "";
+}
+<script>window.ZUK = { base: @Json.Serialize(pathBase), ui: @Json.Serialize(pathBase + "/ZnodeUpgrade") };</script>
+<script src="~/_content/Znode.UpgradeKit/js/zuk-common.js" asp-append-version="true"></script>
+<div class="zuk-app">
+    <partial name="/Areas/ZnodeUpgrade/Pages/Shared/_ZukNav.cshtml" />
+    @RenderBody()
+</div>
+@section Scripts { @await RenderSectionAsync("Scripts", required: false) }

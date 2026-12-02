@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "build", "type": "shell", "command": "dotnet build ZnodeUpgradeKit.sln", "group": { "kind": "build", "isDefault": true }, "problemMatcher": "$msCompile" },
+    { "label": "build host", "type": "shell", "command": "dotnet build src/Znode.UpgradeKit.Host", "problemMatcher": "$msCompile" },
+    { "label": "build sample", "type": "shell", "command": "dotnet build samples/EmbedInMyApp", "problemMatcher": "$msCompile" },
+    { "label": "test", "type": "shell", "command": "dotnet test tests/Znode.UpgradeKit.Tests", "group": "test", "problemMatcher": "$msCompile" },
+    { "label": "set database (user-secrets)", "type": "shell", "command": "dotnet user-secrets set ConnectionStrings:ZnodeUpgradeKit \"${input:cs}\" --project src/Znode.UpgradeKit.Host", "problemMatcher": [] },
+    { "label": "create first administrator", "type": "shell", "command": "dotnet run --project src/Znode.UpgradeKit.Host -- user add --name ${input:admin} --role Admin", "problemMatcher": [] }
+  ],
+  "inputs": [
+    { "id": "cs", "type": "promptString", "description": "Connection string of the kit's database (stored in user-secrets, never in the repo)", "password": true },
+    { "id": "admin", "type": "promptString", "description": "Administrator user name", "default": "admin" }
+  ]
+}

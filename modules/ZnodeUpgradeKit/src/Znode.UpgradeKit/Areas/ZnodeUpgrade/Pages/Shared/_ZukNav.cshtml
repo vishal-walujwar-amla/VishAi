@@ -1,0 +1,37 @@
+@inject PmMenuCache PmMenus
+@inject Microsoft.Extensions.Options.IOptions<ZukOptions> Kit
+@{
+    var path = (Context.Request.Path.Value ?? "").TrimEnd('/');
+    bool On(string p, bool exact = false) => exact ? string.Equals(path, "/ZnodeUpgrade" + p, StringComparison.OrdinalIgnoreCase)
+        : path.StartsWith("/ZnodeUpgrade" + p, StringComparison.OrdinalIgnoreCase);
+    var z = ZupRights.Has(User, ZupRights.View); var p = PmRights.Has(User, PmRights.View); var s = SjRights.Has(User, SjRights.View);
+    var admin = ZukAccess.IsAdmin(User);
+    var menus = p ? await PmMenus.GetAsync() : Array.Empty<(int Id, string Name, string Icon)>();
+}
+@* The kit's own menu, shown above every kit page (inside the host's layout too). *@
+<nav class="zuk-nav mb-3" aria-label="ZnodeUpgrade">
+    <ul class="nav nav-pills flex-wrap gap-1">
+        <li class="nav-item"><a class="nav-link @(On("", true) || On("/Index", true) ? "active" : "")" href="~/ZnodeUpgrade">🧭 Upgrade Center</a></li>
+        @if (z) { <li class="nav-item"><a class="nav-link @(On("/Upgrade") ? "active" : "")" href="~/ZnodeUpgrade/Upgrade">⏫ ZnodeUpgrade 9x → 10x</a></li> }
+        @if (p)
+        {
+            <li class="nav-item dropdown">
+                <a class="nav-link dropdown-toggle @(On("/PostMigration") ? "active" : "")" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">🧩 Post Migration Scripts</a>
+                <ul class="dropdown-menu">
+                    <li><a class="dropdown-item" href="~/ZnodeUpgrade/PostMigration">All menus</a></li>
+                    <li><a class="dropdown-item" href="~/ZnodeUpgrade/PostMigration/History">Run history</a></li>
+                    @if (menus.Count > 0) { <li><hr class="dropdown-divider" /></li> }
+                    @foreach (var m in menus) { <li><a class="dropdown-item" href="~/ZnodeUpgrade/PostMigration/@m.Id">@m.Icon @m.Name</a></li> }
+                </ul>
+            </li>
+        }
+        @if (s) { <li class="nav-item"><a class="nav-link @(On("/ScriptJobs") ? "active" : "")" href="~/ZnodeUpgrade/ScriptJobs">⏱️ Scheduled script jobs</a></li> }
+        @if (z || p || s) { <li class="nav-item"><a class="nav-link @(On("/Connections") ? "active" : "")" href="~/ZnodeUpgrade/Connections">🔌 Connections</a></li> }
+        @if (admin) { <li class="nav-item"><a class="nav-link @(On("/Audit") ? "active" : "")" href="~/ZnodeUpgrade/Audit">📜 Audit</a></li> }
+        @foreach (var x in Kit.Value.ExtraNav.Where(x => !x.AdminOnly || admin))
+        {
+            var url = Url.Content(x.Url);
+            <li class="nav-item"><a class="nav-link @(path.Length > 0 && url.TrimEnd('/').EndsWith(path, StringComparison.OrdinalIgnoreCase) ? "active" : "")" href="@url">@x.Title</a></li>
+        }
+    </ul>
+</nav>

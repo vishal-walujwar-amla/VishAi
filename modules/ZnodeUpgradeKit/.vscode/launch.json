@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Znode UpgradeKit Host",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build host",
+      "program": "${workspaceFolder}/src/Znode.UpgradeKit.Host/bin/Debug/net10.0/Znode.UpgradeKit.Host.dll",
+      "cwd": "${workspaceFolder}/src/Znode.UpgradeKit.Host",
+      "env": { "ASPNETCORE_ENVIRONMENT": "Development", "ASPNETCORE_URLS": "https://localhost:7290" },
+      "serverReadyAction": { "action": "openExternally", "pattern": "Now listening on: (https?://\S+)", "uriFormat": "%s/ZnodeUpgrade" }
+    },
+    {
+      "name": "Sample: embed in a .NET 8 app",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build sample",
+      "program": "${workspaceFolder}/samples/EmbedInMyApp/bin/Debug/net8.0/EmbedInMyApp.dll",
+      "cwd": "${workspaceFolder}/samples/EmbedInMyApp",
+      "env": { "ASPNETCORE_ENVIRONMENT": "Development", "ASPNETCORE_URLS": "http://localhost:5391" },
+      "serverReadyAction": { "action": "openExternally", "pattern": "Now listening on: (https?://\S+)", "uriFormat": "%s/ZnodeUpgrade" }
+    }
+  ]
+}

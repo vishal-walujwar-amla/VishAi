@@ -34,6 +34,7 @@ sql/                            least-privilege login scripts (readonly reportin
 deploy/                         deploy-azure.ps1 (App Service), iis-setup.ps1 + IIS.md, README.md
 Dockerfile                      Linux container build
 publish/                        generated publish output (publish/iis is the IIS build). Do not edit.
+modules/ZnodeUpgradeKit/        the ZnodeUpgrade module as a separate kit (own solution; see "Znode UpgradeKit" below)
 ```
 
 There is no `.sln` file and no git repo at the moment. `bin/`, `obj/` and `publish/` are build output. Ignore them when searching.
@@ -308,3 +309,13 @@ A **separate menu** (group `Migration` in `NavCatalog`, top-nav "DB Migration"),
 - Schema: migrations `azs-001-storage-command-center` (`rpt.Azs*`; the run column is `[Trigger]`, a reserved word) and `azs-002-bulk-cleanup` (`AzsRuns.BatchId`). Never edit them once deployed; add `azs-003-...`.
 - Tests: `AzureStorageTests.cs` (pure, rights, `AzureStorageLocalDbTests` with `AzsKit` + `FakeStore`), `AzureStorageZipTests`, `AzureStorageSdkTests` (real SDK on Azurite, `VISHAI_AZURITE=1`). Browser: `tests/qa/qa_azure_storage.py` (app on LocalDB + Azurite).
 - Not built yet: Resource Manager discovery, native lifecycle policies, cost estimates, restore tests/RPO-RTO, storage alerts, AI copilot (see `docs/azure-storage/README.md`).
+
+## Znode UpgradeKit (modules/ZnodeUpgradeKit)
+
+- The ZnodeUpgrade master menu (Upgrade Center, ZnodeUpgrade 9x to 10x, Post Migration Scripts, Scheduled script jobs) as a **separate, embeddable kit**: own solution `ZnodeUpgradeKit.sln`, not referenced by VishAi. `README.md` (run standalone, settings, safety) and `INTEGRATION.md` (add it to another app) are the docs.
+- `src/Znode.UpgradeKit`: Razor Class Library, **net8.0 + net10.0** (EF Core 8 / 10 per target). The three modules are the VishAi code copied on 2026-12-02 (commit f40252c) with namespace `Znode.UpgradeKit.*`; VishAi services are replaced by `Integration/`: `IZukConnectionSource` (default `ZukConnectionStore`: encrypted `ZukConnections` rows `c:<id>` + configured `s:<key>`), `ZukAuditor` (table `ZukAudit`), `IZukMailer` (MailKit SMTP from `ZnodeUpgradeKit:Smtp`), `IZukUserDirectory`, `OperationTracker` (log only), `ZukAccess` (admin role + `perm` claims, optional `Resolver`), `ZukSql` (FriendlyError, FindForbidden, CSRF header `X-ZnodeUpgrade-Request`). Registration: `AddZnodeUpgradeKit(config)` + `MapRazorPages()` + `MapZnodeUpgradeKit()`.
+- Schema: `ZukMigrations` = VishAi's zup-*/pm-*/sj-* statements with `{S}.` for the configurable schema (default `zup`; `rpt` shares a VishAi database) plus `zuk-001/002`. `ZukStartup` (hosted service registered first) applies them before Data Protection and Hangfire start. Hangfire `Own` (schema `ZukHangFire`) or `Host`.
+- Pages: area `ZnodeUpgrade` (`/ZnodeUpgrade`, `/Upgrade`, `/PostMigration`, `/ScriptJobs`, `/Connections`, `/Audit`), frame `_ZukFrame` (kit menu `_ZukNav`, `window.ZUK.base/ui` from the path base) over the host's `Layout` or `_ZukLayout`. Module JS builds every URL with `ZUK.base`/`ZUK.ui`; layouts are referenced by full path (`/Areas/ZnodeUpgrade/Pages/Shared/...`) so host pages can use them.
+- `src/Znode.UpgradeKit.Host`: standalone app (cookie sign-in against `[schema].HostUsers`, PBKDF2 via Identity's hasher, lockout 5/10 min, stamp re-check every 30 s, Users page, `/hangfire` admins only, CLI `user add|reset-password`). `samples/EmbedInMyApp`: a net8.0 app with its own sign-in and layout embedding the kit.
+- **Keep both copies in step**: a fix to a ZnodeUpgrade/PostMigration/ScriptJobs file in VishAi must be made in the kit too (and the other way round) until VishAi consumes the kit.
+- Tests: `dotnet test modules/ZnodeUpgradeKit/tests/Znode.UpgradeKit.Tests` (142: ported module tests with fixtures on `KitServices`, refs `s:local`/`s:locked`, plus `KitIntegrationTests`); browser `modules/ZnodeUpgradeKit/tests/qa/qa_kit.py` (63 checks, host on a scratch LocalDB database).

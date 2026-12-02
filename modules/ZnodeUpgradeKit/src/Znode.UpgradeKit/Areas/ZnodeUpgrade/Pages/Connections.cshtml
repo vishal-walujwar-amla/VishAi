@@ -1,0 +1,55 @@
+@page
+@{
+    ViewData["Title"] = "Connections";
+    var admin = ZukAccess.IsAdmin(User);
+    if (!ZukConnectionsApi.AnyRight(User)) { Response.StatusCode = 403; }
+}
+@if (!ZukConnectionsApi.AnyRight(User))
+{
+    <div class="alert alert-warning">Your role may not open ZnodeUpgrade.</div>
+    return;
+}
+<div id="zc-root" data-admin="@(admin ? "1" : "0")">
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <div>
+            <h3 class="mb-0">🔌 Connections</h3>
+            <div class="text-muted small">The SQL Server, Managed Instance and Azure SQL instances the upgrade, post-migration scripts and script jobs can use. Passwords are encrypted and never shown again.</div>
+        </div>
+        @if (admin) { <button type="button" class="btn btn-sm btn-primary" id="zc-new">➕ Add connection</button> }
+    </div>
+    <div id="zc-msg" aria-live="polite"></div>
+    <div class="card p-0 mb-3"><div id="zc-list" class="table-responsive"><div class="p-3 text-muted small">Loading…</div></div></div>
+    <div class="text-muted small">Scheduled script jobs may only write to a connection with <b>Allow changes</b> on. Upgrades and post-migration runs are confirmed per run by typing the database name.</div>
+</div>
+
+<div class="modal fade" id="zc-dlg" tabindex="-1" aria-labelledby="zc-dlg-h" aria-hidden="true">
+    <div class="modal-dialog modal-lg"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="zc-dlg-h">Connection</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body zuk-conn-form">
+            <div class="row g-2">
+                <div class="col-12 col-md-6"><label class="form-label" for="zc-name">Name</label><input id="zc-name" class="form-control form-control-sm" maxlength="100" placeholder="UNEC UAT" /></div>
+                <div class="col-12 col-md-6"><label class="form-label" for="zc-group">Group <span class="text-muted">(optional)</span></label><input id="zc-group" class="form-control form-control-sm" maxlength="100" placeholder="Client or environment" /></div>
+                <div class="col-12"><label class="form-label" for="zc-server">Server</label><input id="zc-server" class="form-control form-control-sm" maxlength="300" placeholder="myserver.database.windows.net  or  HOST\INSTANCE,1433" autocomplete="off" /></div>
+                <div class="col-12 col-md-4"><label class="form-label" for="zc-auth">Sign in with</label>
+                    <select id="zc-auth" class="form-select form-select-sm">
+                        <option value="sql">SQL login</option><option value="windows">Windows (the app's identity)</option><option value="entra-password">Microsoft Entra password</option>
+                        <option value="entra-default">Microsoft Entra default</option><option value="entra-msi">Managed identity</option>
+                    </select></div>
+                <div class="col-12 col-md-4 zc-cred"><label class="form-label" for="zc-user">Login</label><input id="zc-user" class="form-control form-control-sm" maxlength="128" autocomplete="off" /></div>
+                <div class="col-12 col-md-4 zc-cred zc-pw"><label class="form-label" for="zc-pass">Password</label><input id="zc-pass" type="password" class="form-control form-control-sm" autocomplete="new-password" /><div class="form-text" id="zc-pass-hint"></div></div>
+                <div class="col-12 d-flex flex-wrap gap-3">
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="zc-enc" checked /><label class="form-check-label small" for="zc-enc">Encrypt (required except for a server on this machine)</label></div>
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="zc-trust" /><label class="form-check-label small" for="zc-trust">Trust server certificate</label></div>
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="zc-allow" /><label class="form-check-label small" for="zc-allow">Allow changes (scheduled script jobs may write)</label></div>
+                </div>
+                <div class="col-12"><label class="form-label" for="zc-note">Note <span class="text-muted">(optional)</span></label><input id="zc-note" class="form-control form-control-sm" maxlength="500" /></div>
+            </div>
+            <div id="zc-test-out" class="small mt-2" aria-live="polite"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="zc-test">Test connection</button>
+            <button type="button" class="btn btn-sm btn-primary" id="zc-save">Save</button>
+        </div>
+    </div></div>
+</div>
+@section Scripts { <script src="~/_content/Znode.UpgradeKit/js/zuk-connections.js" asp-append-version="true"></script> }

@@ -1,0 +1,39 @@
+/* Shared run diagrams (va-flow.js): flow chart, step timeline and the schedule timeline. Colours follow the Bootstrap theme. */
+.va-diagram { width: 100%; max-width: 100%; overflow-x: auto; }
+svg.va-flow { display: block; font-family: var(--bs-body-font-family); }
+svg.va-flow text { fill: var(--bs-body-color); }
+svg.va-flow .muted { fill: var(--bs-secondary-color); }
+svg.va-flow .va-arrow { fill: var(--bs-secondary-color); }
+svg.va-flow .va-edge { stroke: var(--bs-secondary-color); stroke-width: 1.6; fill: none; }
+svg.va-flow .va-edge.done { stroke: var(--bs-success); }
+svg.va-flow .va-node rect { fill: var(--bs-tertiary-bg); stroke: var(--bs-border-color); stroke-width: 1.5; }
+svg.va-flow .va-node.disabled { opacity: .5; }
+svg.va-flow .va-node.disabled rect { stroke-dasharray: 5 4; }
+svg.va-flow .va-node.t-ok rect { stroke: var(--bs-success); fill: var(--bs-success-bg-subtle); }
+svg.va-flow .va-node.t-warn rect { stroke: var(--bs-warning); fill: var(--bs-warning-bg-subtle); }
+svg.va-flow .va-node.t-bad rect { stroke: var(--bs-danger); fill: var(--bs-danger-bg-subtle); }
+svg.va-flow .va-node.t-run rect { stroke: var(--bs-primary); fill: var(--bs-primary-bg-subtle); stroke-width: 2.5; stroke-dasharray: 8 4; animation: va-march 1s linear infinite; }
+svg.va-flow .va-node.t-skip rect { stroke: var(--bs-warning); fill: var(--bs-secondary-bg); }
+svg.va-flow .va-node.t-wait rect { stroke: var(--bs-secondary-color); }
+svg.va-flow .va-term circle { fill: var(--bs-secondary-bg); stroke: var(--bs-secondary-color); stroke-width: 1.5; }
+svg.va-flow .va-term.t-ok circle { stroke: var(--bs-success); fill: var(--bs-success-bg-subtle); }
+svg.va-flow .va-term.t-warn circle { stroke: var(--bs-warning); fill: var(--bs-warning-bg-subtle); }
+svg.va-flow .va-term.t-bad circle { stroke: var(--bs-danger); fill: var(--bs-danger-bg-subtle); }
+svg.va-flow .va-term.t-run circle { stroke: var(--bs-primary); }
+svg.va-flow .tail-bad { fill: var(--bs-danger-text-emphasis); }
+svg.va-flow .tail-warn { fill: var(--bs-warning-text-emphasis); }
+svg.va-flow .tail-none { fill: var(--bs-secondary-color); }
+@keyframes va-march { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { svg.va-flow .va-node.t-run rect { animation: none; } }
+
+svg.va-flow .va-grid { stroke: var(--bs-border-color); stroke-width: 1; }
+svg.va-flow .va-lane { fill: var(--bs-tertiary-bg); }
+svg.va-flow .va-now { stroke: var(--bs-primary); stroke-width: 2; }
+svg.va-flow .va-bar.t-ok { fill: var(--bs-success); }
+svg.va-flow .va-bar.t-bad { fill: var(--bs-danger); }
+svg.va-flow .va-bar.t-warn { fill: var(--bs-warning); }
+svg.va-flow .va-bar.t-skip { fill: var(--bs-secondary); }
+svg.va-flow .va-bar.t-run, svg.va-flow .va-bar.t-wait { fill: var(--bs-primary); }
+svg.va-flow .va-bar.t-hollow { fill: none; stroke: var(--bs-warning); stroke-width: 1.5; }
+svg.va-flow .va-next { fill: var(--bs-body-bg); stroke: var(--bs-primary); stroke-width: 1.5; }
+.va-legend span { display: inline-flex; align-items: center; gap: .3rem; margin-right: .8rem; }

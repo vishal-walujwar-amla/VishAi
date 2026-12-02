@@ -13,6 +13,11 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Znode UpgradeKit (built 2026-12-02)
+- Integrate into the target application following `modules/ZnodeUpgradeKit/INTEGRATION.md` (project reference or `dotnet pack`; `AddZnodeUpgradeKit` + `MapRazorPages` + `MapZnodeUpgradeKit`; `Hangfire: Host` if that app already runs Hangfire; set `Layout`, `AdminRole`, permission claims). Acceptance: `/ZnodeUpgrade` opens inside the host layout, Connections can test an instance, a Check Version on a copy of a Znode database works.
+- Two copies of the module code exist (VishAi `src/ReportScheduler/Services/{ZnodeUpgrade,PostMigration,ScriptJobs}` and the kit). Possible next: make VishAi consume the kit (`IZukConnectionSource` over registered servers + Server Vault, `ZukAuditor` writing `MonitorAudit`, schema `rpt`), then delete the VishAi copy. Until then, port every fix to both.
+- Not yet done: the kit container run against a real database, a CI job for the kit, a NuGet feed.
+
 ## Blob insights (built 2026-12-02)
 - Acceptance on a real account: Storage accounts › edit › fill Subscription (GUID) and Resource group; Blob insights › Scan all accounts now; when done, Leased & protected lists leased backups; "Open in Azure portal" opens the file's page (Break lease / Delete there). If the portal opens the wrong page, change `AzsLogic.PortalBlobUrl` / `PortalContainerUrl` and their test.
 - Possible next: e-mail a weekly "leased backups" digest; flag leases older than N days.

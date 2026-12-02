@@ -1,0 +1,89 @@
+@page
+@using Znode.UpgradeKit.ZnodeUpgrade
+@using Znode.UpgradeKit.PostMigration
+@using Znode.UpgradeKit.ScriptJobs
+@{
+    ViewData["Title"] = "Upgrade Center";
+    var z = ZupRights.Has(User, ZupRights.View); var zr = ZupRights.Has(User, ZupRights.Run);
+    var p = PmRights.Has(User, PmRights.View);
+    var s = SjRights.Has(User, SjRights.View); var se = SjRights.Has(User, SjRights.Edit);
+}
+
+<div id="uc-root" data-no-filter data-z="@(z ? "1" : "0")" data-p="@(p ? "1" : "0")" data-s="@(s ? "1" : "0")">
+    <section class="uc-hero mb-3">
+        <div class="d-flex flex-wrap align-items-center gap-3">
+            <div class="me-auto">
+                <h3 class="mb-1">🧭 Upgrade Center</h3>
+                <div class="uc-tag">Znode 9x → 10x, end to end: upgrade the database, run the post-migration scripts, keep systems in sync.</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                @if (zr) { <a class="btn btn-light btn-sm" href="~/ZnodeUpgrade/Upgrade">⏫ Start an upgrade</a> }
+                @if (se) { <a class="btn btn-outline-light btn-sm" href="~/ZnodeUpgrade/ScriptJobs/Edit">➕ New script job</a> }
+            </div>
+        </div>
+    </section>
+
+    <div id="uc-kpis" class="uc-kpis mb-3" aria-live="polite"></div>
+
+    <section class="card p-3 mb-3" aria-labelledby="uc-journey-h">
+        <div class="d-flex flex-wrap align-items-baseline gap-2 mb-1">
+            <h5 id="uc-journey-h" class="mb-0 me-auto">🛤️ The upgrade journey</h5>
+            <span class="small text-muted">each stage is coloured by its latest run · refreshes on its own</span>
+        </div>
+        <div id="uc-journey" class="va-diagram"><div class="text-muted small">Loading…</div></div>
+    </section>
+
+    <div class="row g-3 mb-3">
+        <div class="col-lg-4">
+            <section class="card p-3 h-100 uc-card @(z ? "" : "uc-off")" aria-labelledby="uc-z-h">
+                <div class="d-flex align-items-center gap-2 mb-1"><span class="uc-num">1</span><h5 id="uc-z-h" class="mb-0">⏫ ZnodeUpgrade from 9x to 10x</h5></div>
+                <p class="small text-muted mb-2">Checks the database's Znode version, runs the shared upgrade scripts in order, each as one transaction, and stops for a decision on an error. Live flow diagram per run.</p>
+                <div id="uc-z" class="small mb-2">@(z ? "Loading…" : "Your role cannot open ZnodeUpgrade. An administrator can grant \"ZnodeUpgrade\".")</div>
+                @if (z) { <div class="mt-auto d-flex flex-wrap gap-2"><a class="btn btn-sm btn-primary" href="~/ZnodeUpgrade/Upgrade">Open</a><a class="btn btn-sm btn-outline-secondary" href="~/ZnodeUpgrade/Upgrade/History">History</a></div> }
+            </section>
+        </div>
+        <div class="col-lg-4">
+            <section class="card p-3 h-100 uc-card @(p ? "" : "uc-off")" aria-labelledby="uc-p-h">
+                <div class="d-flex align-items-center gap-2 mb-1"><span class="uc-num">2</span><h5 id="uc-p-h" class="mb-0">🧩 Post Migration Scripts</h5></div>
+                <p class="small text-muted mb-2">Your own menus (User migration, Order migration…) with ordered scripts, run on a target database with an optional source.</p>
+                <div id="uc-p" class="small mb-2">@(p ? "Loading…" : "Your role cannot open Post 10x Migration. An administrator can grant \"Post 10x Migration\".")</div>
+                @if (p) { <div class="mt-auto d-flex flex-wrap gap-2"><a class="btn btn-sm btn-primary" href="~/ZnodeUpgrade/PostMigration">Open</a><a class="btn btn-sm btn-outline-secondary" href="~/ZnodeUpgrade/PostMigration/History">History</a></div> }
+            </section>
+        </div>
+        <div class="col-lg-4">
+            <section class="card p-3 h-100 uc-card @(s ? "" : "uc-off")" aria-labelledby="uc-s-h">
+                <div class="d-flex align-items-center gap-2 mb-1"><span class="uc-num">3</span><h5 id="uc-s-h" class="mb-0">⏱️ Scheduled script jobs</h5></div>
+                <p class="small text-muted mb-2">Sequential T-SQL steps on any instance (on-premises, Azure SQL, linked servers) on a schedule or on demand, after approval.</p>
+                <div id="uc-s" class="small mb-2">@(s ? "Loading…" : "Your role cannot open scheduled script jobs. An administrator can grant \"Scheduled script jobs\".")</div>
+                @if (s) { <div class="mt-auto d-flex flex-wrap gap-2"><a class="btn btn-sm btn-primary" href="~/ZnodeUpgrade/ScriptJobs">Open</a>@if (se) { <a class="btn btn-sm btn-outline-secondary" href="~/ZnodeUpgrade/ScriptJobs/Edit">New job</a> }</div> }
+            </section>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-xl-8">
+            <section class="card p-3 h-100" aria-labelledby="uc-act-h">
+                <h5 id="uc-act-h" class="mb-2">🕘 Recent activity</h5>
+                <div id="uc-activity"><div class="text-muted small">Loading…</div></div>
+            </section>
+        </div>
+        <div class="col-xl-4">
+            <section class="card p-3 h-100" aria-labelledby="uc-how-h">
+                <h5 id="uc-how-h" class="mb-2">💡 How it works</h5>
+                <ol class="small ps-3 mb-2 uc-how">
+                    <li><b>Upgrade.</b> Choose the instance and database, press <i>Check Version</i>, review the proposed scripts and start. Each script is all-or-nothing; on an error you fix it and <i>Retry</i>, or <i>Ignore</i> with a reason.</li>
+                    <li><b>Post-migration.</b> Open a menu (for example <i>User migration</i>), pick the target (and source) database, <i>Check</i>, type the database name and run.</li>
+                    <li><b>Keep in sync.</b> Build a script job: one step per database, on-premises or Azure, in order. An administrator approves it once; it then runs on its schedule. Steps that use a linked server run like SSMS (no wrapping transaction).</li>
+                </ol>
+                <div class="small text-muted">Every run is audited and keeps the exact script it ran. Nothing runs on a production database you did not choose.</div>
+            </section>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/va-flow.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/upgrade-center.css" asp-append-version="true" />
+    <script src="~/_content/Znode.UpgradeKit/js/va-flow.js" asp-append-version="true"></script>
+    <script src="~/_content/Znode.UpgradeKit/js/upgrade-center.js" asp-append-version="true"></script>
+}

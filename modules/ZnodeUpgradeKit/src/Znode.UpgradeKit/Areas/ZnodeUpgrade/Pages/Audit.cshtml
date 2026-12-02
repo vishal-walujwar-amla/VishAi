@@ -1,0 +1,18 @@
+@page
+@{
+    ViewData["Title"] = "Audit";
+    if (!ZukAccess.IsAdmin(User)) { Response.StatusCode = 403; }
+}
+@if (!ZukAccess.IsAdmin(User))
+{
+    <div class="alert alert-warning">Only administrators can read the audit trail.</div>
+    return;
+}
+<div id="za-root">
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <div><h3 class="mb-0">📜 Audit</h3><div class="text-muted small">Every upload, run, approval, restore and connection change. Rows are never deleted.</div></div>
+        <input id="za-q" class="form-control form-control-sm" style="max-width:20rem" placeholder="Search action, user, database, detail" aria-label="Search" />
+    </div>
+    <div class="card p-0"><div id="za-list" class="table-responsive"><div class="p-3 text-muted small">Loading…</div></div></div>
+</div>
+@section Scripts { <script src="~/_content/Znode.UpgradeKit/js/zuk-connections.js" asp-append-version="true"></script> }

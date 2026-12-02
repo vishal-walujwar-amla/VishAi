@@ -1,0 +1,66 @@
+/* Scheduled script jobs (Migration menu) */
+#sj-root { min-width: 0; }
+#sj-root .sj-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; }
+#sj-root .sj-kpi { border: 1px solid var(--bs-border-color); border-radius: 10px; padding: .6rem .8rem; background: var(--bs-body-bg); min-width: 0; }
+#sj-root .sj-kpi .v { font-size: 1.5rem; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+#sj-root .sj-kpi .l { font-size: .78rem; color: var(--bs-secondary-color); }
+#sj-root .sj-kpi.bad .v { color: var(--bs-danger-text-emphasis); }
+#sj-root .sj-kpi.run .v { color: var(--bs-primary-text-emphasis); }
+#sj-root .sj-kpi.warn .v { color: var(--bs-warning-text-emphasis); }
+
+#sj-root .sj-diagram { width: 100%; max-width: 100%; overflow-x: auto; }
+#sj-root .sj-diagram svg { display: block; font-family: var(--bs-body-font-family); }
+#sj-root svg text { fill: var(--bs-body-color); }
+#sj-root svg .muted { fill: var(--bs-secondary-color); }
+#sj-root svg .sj-edge { stroke: var(--bs-secondary-color); stroke-width: 1.6; fill: none; }
+#sj-root svg .sj-edge.done { stroke: var(--bs-success); }
+#sj-root svg .sj-node rect { fill: var(--bs-tertiary-bg); stroke: var(--bs-border-color); stroke-width: 1.5; }
+#sj-root svg .sj-node.disabled { opacity: .5; }
+#sj-root svg .sj-node.disabled rect { stroke-dasharray: 5 4; }
+#sj-root svg .sj-node.s-Succeeded rect { stroke: var(--bs-success); fill: var(--bs-success-bg-subtle); }
+#sj-root svg .sj-node.s-Failed rect { stroke: var(--bs-danger); fill: var(--bs-danger-bg-subtle); }
+#sj-root svg .sj-node.s-Running rect { stroke: var(--bs-primary); fill: var(--bs-primary-bg-subtle); stroke-width: 2.5; stroke-dasharray: 8 4; animation: sj-march 1s linear infinite; }
+#sj-root svg .sj-node.s-Cancelled rect, #sj-root svg .sj-node.s-Skipped rect { stroke: var(--bs-warning); fill: var(--bs-warning-bg-subtle); }
+#sj-root svg .sj-node.s-Pending rect { stroke: var(--bs-secondary-color); }
+#sj-root svg .sj-term circle { fill: var(--bs-secondary-bg); stroke: var(--bs-secondary-color); stroke-width: 1.5; }
+#sj-root svg .sj-term.s-Succeeded circle { stroke: var(--bs-success); fill: var(--bs-success-bg-subtle); }
+#sj-root svg .sj-term.s-Failed circle { stroke: var(--bs-danger); fill: var(--bs-danger-bg-subtle); }
+#sj-root svg .sj-term.s-Running circle { stroke: var(--bs-primary); }
+#sj-root svg .sj-fail { fill: var(--bs-danger-text-emphasis); font-size: 10px; }
+#sj-root svg .sj-cont { fill: var(--bs-warning-text-emphasis); font-size: 10px; }
+#sj-root svg .sj-plat { font-size: 10px; }
+@keyframes sj-march { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { #sj-root svg .sj-node.s-Running rect { animation: none; } }
+
+/* timeline */
+#sj-root svg .sj-lane { fill: var(--bs-tertiary-bg); }
+#sj-root svg .sj-grid { stroke: var(--bs-border-color); stroke-width: 1; }
+#sj-root svg .sj-now { stroke: var(--bs-primary); stroke-width: 2; }
+#sj-root svg .sj-bar { stroke-width: 0; }
+#sj-root svg .b-Succeeded { fill: var(--bs-success); }
+#sj-root svg .b-Failed { fill: var(--bs-danger); }
+#sj-root svg .b-CompletedWithErrors { fill: var(--bs-warning); }
+#sj-root svg .b-Stopped, #sj-root svg .b-Cancelled { fill: var(--bs-secondary); }
+#sj-root svg .b-Skipped { fill: none; stroke: var(--bs-warning); stroke-width: 1.5; }
+#sj-root svg .b-Running, #sj-root svg .b-Queued { fill: var(--bs-primary); }
+#sj-root svg .b-Pending { fill: var(--bs-secondary-bg); stroke: var(--bs-secondary-color); }
+#sj-root svg .sj-next { fill: var(--bs-body-bg); stroke: var(--bs-primary); stroke-width: 1.5; }
+#sj-root .sj-legend span { display: inline-flex; align-items: center; gap: .3rem; margin-right: .8rem; }
+#sj-root .sj-legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; }
+
+/* lists and editor */
+#sj-root .sj-chain { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; font-size: .78rem; }
+#sj-root .sj-chip { border: 1px solid var(--bs-border-color); border-radius: 999px; padding: 0 .45rem; white-space: nowrap; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+#sj-root .sj-chip.s-Succeeded { border-color: var(--bs-success); }
+#sj-root .sj-chip.s-Failed { border-color: var(--bs-danger); }
+#sj-root .sj-chip.s-Running { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+#sj-root .sj-step { border: 1px solid var(--bs-border-color); border-radius: 10px; padding: .75rem; margin-bottom: .75rem; }
+#sj-root .sj-step.off { opacity: .65; border-style: dashed; }
+#sj-root .sj-step .sj-num { display: inline-flex; width: 1.6rem; height: 1.6rem; border-radius: 50%; align-items: center; justify-content: center; background: var(--bs-primary); color: #fff; font-size: .85rem; margin-right: .35rem; flex: none; }
+#sj-root .sj-script { font-family: var(--bs-font-monospace); font-size: .8rem; min-height: 8rem; }
+#sj-root .sj-log { max-height: 26rem; overflow: auto; font-family: var(--bs-font-monospace); font-size: .78rem; white-space: pre-wrap; word-break: break-word; background: var(--bs-tertiary-bg); border-radius: 6px; padding: .5rem; }
+#sj-root .sj-log .error { color: var(--bs-danger-text-emphasis); }
+#sj-root .sj-log .warn { color: var(--bs-warning-text-emphasis); }
+#sj-root .sj-log .print { color: var(--bs-secondary-color); }
+#sj-root .sj-err { white-space: pre-wrap; word-break: break-word; font-size: .8rem; }
+@media (min-width: 1200px) { #sj-root .sj-sticky { position: sticky; top: 1rem; } }

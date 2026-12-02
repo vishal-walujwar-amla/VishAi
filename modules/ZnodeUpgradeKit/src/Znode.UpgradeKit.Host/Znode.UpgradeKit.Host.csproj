@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Standalone application around the kit: sign-in, users and roles, Hangfire dashboard. Another application can use the kit without this project. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Znode.UpgradeKit.Host</RootNamespace>
+    <UserSecretsId>znode-upgradekit-host-3b7d1c55</UserSecretsId>
+    <AspNetCoreHostingModel>InProcess</AspNetCoreHostingModel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Znode.UpgradeKit.Tests" />
+    <ProjectReference Include="..\Znode.UpgradeKit\Znode.UpgradeKit.csproj" />
+  </ItemGroup>
+
+</Project>

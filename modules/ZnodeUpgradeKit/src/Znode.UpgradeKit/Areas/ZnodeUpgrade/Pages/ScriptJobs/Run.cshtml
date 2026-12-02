@@ -1,0 +1,41 @@
+@page "{id:long}"
+@using Znode.UpgradeKit.ScriptJobs
+@{
+    var runId = RouteData.Values["id"] as string;
+    ViewData["Title"] = "Script job run";
+}
+
+<div id="sj-root" data-no-filter data-can-edit="@(SjRights.Has(User, SjRights.Edit) ? "1" : "0")" data-can-run="@(SjRights.Has(User, SjRights.Run) ? "1" : "0")" data-can-approve="@(SjRights.Has(User, SjRights.Approve) ? "1" : "0")" data-mode="run" data-run="@runId">
+    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <div class="me-auto">
+            <div class="small"><a href="~/ZnodeUpgrade">ZnodeUpgrade</a> › <a href="~/ZnodeUpgrade/ScriptJobs">Scheduled script jobs</a> › <span id="sj-run-job"></span></div>
+            <h3 class="mb-0" id="sj-run-title">Run #@runId</h3>
+            <div id="sj-run-sub" class="text-muted small"></div>
+        </div>
+        <div id="sj-run-actions" class="d-flex flex-wrap gap-2"></div>
+    </div>
+    <div id="sj-msg"></div>
+    <section class="card p-3 mb-3" aria-labelledby="sj-rflow-h">
+        <h5 id="sj-rflow-h" class="mb-2">🔀 Flow</h5>
+        <div id="sj-flow" class="va-diagram"><div class="text-muted small">Loading…</div></div>
+    </section>
+    <section class="card p-3 mb-3" aria-labelledby="sj-gantt-h">
+        <h5 id="sj-gantt-h" class="mb-2">⏳ Step timeline</h5>
+        <div id="sj-gantt" class="va-diagram"></div>
+    </section>
+    <section class="card p-3 mb-3" aria-labelledby="sj-rsteps-h">
+        <h5 id="sj-rsteps-h" class="mb-2">Steps</h5>
+        <div id="sj-run-steps"></div>
+    </section>
+    <section class="card p-3 mb-3" aria-labelledby="sj-log-h">
+        <h5 id="sj-log-h" class="mb-2">Log</h5>
+        <div id="sj-log" class="sj-log" tabindex="0" aria-label="Run log"></div>
+    </section>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/va-flow.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/script-jobs.css" asp-append-version="true" />
+    <script src="~/_content/Znode.UpgradeKit/js/va-flow.js" asp-append-version="true"></script>
+    <script src="~/_content/Znode.UpgradeKit/js/script-jobs.js" asp-append-version="true"></script>
+}

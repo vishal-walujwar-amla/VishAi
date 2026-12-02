@@ -1,0 +1,21 @@
+/* Upgrade Center (ZnodeUpgrade hub) */
+#uc-root { min-width: 0; }
+#uc-root .uc-hero { border-radius: 16px; padding: 1.25rem 1.4rem; color: #fff; background: linear-gradient(120deg, #312e81 0%, #4f46e5 45%, #0891b2 100%); box-shadow: 0 10px 30px rgba(79, 70, 229, .25); }
+#uc-root .uc-hero h3 { color: #fff; }
+#uc-root .uc-tag { color: rgba(255, 255, 255, .85); font-size: .95rem; }
+#uc-root .uc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; }
+#uc-root .uc-kpi { border: 1px solid var(--bs-border-color); border-radius: 12px; padding: .6rem .85rem; background: var(--bs-body-bg); min-width: 0; text-decoration: none; color: inherit; display: block; transition: transform .15s, box-shadow .15s; }
+#uc-root a.uc-kpi:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, .08); }
+#uc-root .uc-kpi .v { font-size: 1.5rem; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+#uc-root .uc-kpi .l { font-size: .78rem; color: var(--bs-secondary-color); }
+#uc-root .uc-kpi.run .v { color: var(--bs-primary-text-emphasis); }
+#uc-root .uc-kpi.bad .v { color: var(--bs-danger-text-emphasis); }
+#uc-root .uc-kpi.warn .v { color: var(--bs-warning-text-emphasis); }
+#uc-root .uc-card { display: flex; flex-direction: column; border-top: 3px solid var(--bs-primary); }
+#uc-root .uc-card.uc-off { opacity: .6; border-top-color: var(--bs-border-color); }
+#uc-root .uc-num { display: inline-flex; width: 1.7rem; height: 1.7rem; border-radius: 50%; align-items: center; justify-content: center; background: var(--bs-primary); color: #fff; font-weight: 600; flex: none; }
+#uc-root .uc-list { list-style: none; padding: 0; margin: 0; }
+#uc-root .uc-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .3rem 0; border-bottom: 1px dashed var(--bs-border-color); }
+#uc-root .uc-list li:last-child { border-bottom: 0; }
+#uc-root .uc-ico { width: 1.6rem; text-align: center; flex: none; }
+#uc-root .uc-how li { margin-bottom: .45rem; }

@@ -1,0 +1,11 @@
+@{
+    var path = (ViewContext.HttpContext.Request.Path.Value ?? "").TrimEnd('/');
+    var onHistory = path.EndsWith("/Upgrade/History", StringComparison.OrdinalIgnoreCase);
+}
+@* ZnodeUpgrade: two tabs, Upgrade and Upgrade history. *@
+<nav class="mb-3" aria-label="ZnodeUpgrade">
+    <ul class="nav nav-tabs">
+        <li class="nav-item"><a class="nav-link @(onHistory ? "" : "active")" href="~/ZnodeUpgrade/Upgrade" aria-current="@(onHistory ? null : "page")">⏫ Upgrade</a></li>
+        <li class="nav-item"><a class="nav-link @(onHistory ? "active" : "")" href="~/ZnodeUpgrade/Upgrade/History" aria-current="@(onHistory ? "page" : null)">🗂️ Upgrade history</a></li>
+    </ul>
+</nav>

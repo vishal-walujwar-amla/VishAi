@@ -1,0 +1,83 @@
+@page "{id:int?}"
+@using Znode.UpgradeKit.ScriptJobs
+@{
+    var jobId = RouteData.Values["id"] as string;
+    ViewData["Title"] = jobId is null ? "New script job" : "Script job";
+}
+
+<div id="sj-root" data-no-filter data-can-edit="@(SjRights.Has(User, SjRights.Edit) ? "1" : "0")" data-can-run="@(SjRights.Has(User, SjRights.Run) ? "1" : "0")" data-can-approve="@(SjRights.Has(User, SjRights.Approve) ? "1" : "0")" data-mode="edit" data-job="@jobId">
+    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <div class="me-auto">
+            <div class="small"><a href="~/ZnodeUpgrade">ZnodeUpgrade</a> › <a href="~/ZnodeUpgrade/ScriptJobs">Scheduled script jobs</a> ›</div>
+            <h3 class="mb-0" id="sj-title">⏱️ @(jobId is null ? "New script job" : "Script job")</h3>
+            <div class="text-muted small">Steps run one after another, each on its own instance and database. A step runs as one transaction (all or nothing) unless its script contains a statement SQL Server refuses inside one.</div>
+        </div>
+        <div id="sj-top-actions" class="d-flex flex-wrap gap-2"></div>
+    </div>
+
+    <div id="sj-msg"></div>
+    <div class="row g-3">
+        <div class="col-xl-7">
+            <section class="card p-3 mb-3" aria-labelledby="sj-def-h">
+                <h5 id="sj-def-h" class="mb-2">Job</h5>
+                <div class="row g-2">
+                    <div class="col-md-6"><label class="form-label small mb-0" for="sj-name">Name</label><input id="sj-name" class="form-control form-control-sm" maxlength="100" placeholder="Nightly order sync" /></div>
+                    <div class="col-md-6"><label class="form-label small mb-0" for="sj-desc">Description <span class="text-muted">(optional)</span></label><input id="sj-desc" class="form-control form-control-sm" maxlength="490" /></div>
+                </div>
+                <h6 class="mt-3 mb-1">Schedule</h6>
+                <div class="row g-2 align-items-end">
+                    <div class="col-sm-6 col-md-4"><label class="form-label small mb-0" for="sj-kind">Runs</label>
+                        <select id="sj-kind" class="form-select form-select-sm">
+                            <option value="none">On demand only</option><option value="minutes">Every N minutes</option><option value="hourly">Every hour</option>
+                            <option value="hours">Every N hours</option><option value="daily">Daily</option><option value="weekdays">Weekdays (Mon to Fri)</option>
+                            <option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="cron">Custom (cron)</option>
+                        </select></div>
+                    <div class="col-6 col-md-2 sj-k sj-k-minutes sj-k-hours"><label class="form-label small mb-0" for="sj-every">Every</label><input id="sj-every" type="number" min="1" max="59" value="15" class="form-control form-control-sm" /></div>
+                    <div class="col-6 col-md-2 sj-k sj-k-hourly sj-k-hours"><label class="form-label small mb-0" for="sj-minute">At minute</label><input id="sj-minute" type="number" min="0" max="59" value="0" class="form-control form-control-sm" /></div>
+                    <div class="col-6 col-md-2 sj-k sj-k-daily sj-k-weekdays sj-k-weekly sj-k-monthly"><label class="form-label small mb-0" for="sj-time">At</label><input id="sj-time" type="time" value="02:00" class="form-control form-control-sm" /></div>
+                    <div class="col-6 col-md-2 sj-k sj-k-monthly"><label class="form-label small mb-0" for="sj-dom">Day of month</label><input id="sj-dom" type="number" min="1" max="28" value="1" class="form-control form-control-sm" /></div>
+                    <div class="col-12 col-md-6 sj-k sj-k-cron"><label class="form-label small mb-0" for="sj-cron">Cron <span class="text-muted">(minute hour day month weekday)</span></label><input id="sj-cron" class="form-control form-control-sm font-monospace" placeholder="30 1 * * 1-5" /></div>
+                    <div class="col-12 sj-k sj-k-weekly"><span class="form-label small mb-0 d-block">Days</span><div id="sj-days" class="d-flex flex-wrap gap-2"></div></div>
+                    <div class="col-sm-6 col-md-4 sj-k sj-k-minutes sj-k-hourly sj-k-hours sj-k-daily sj-k-weekdays sj-k-weekly sj-k-monthly sj-k-cron"><label class="form-label small mb-0" for="sj-tz">Time zone</label><input id="sj-tz" class="form-control form-control-sm" list="sj-tz-list" /><datalist id="sj-tz-list"></datalist></div>
+                    <div class="col-12 col-md-auto"><div class="form-check"><input id="sj-enabled" type="checkbox" class="form-check-input" checked /><label class="form-check-label small" for="sj-enabled">Schedule on</label></div></div>
+                </div>
+                <div id="sj-sched-preview" class="small text-muted mt-1" aria-live="polite"></div>
+                <h6 class="mt-3 mb-1">E-mail</h6>
+                <div class="row g-2">
+                    <div class="col-sm-4"><label class="form-label small mb-0" for="sj-notify">Send an e-mail</label>
+                        <select id="sj-notify" class="form-select form-select-sm"><option value="failure">When a run fails</option><option value="always">After every run</option><option value="never">Never</option></select></div>
+                    <div class="col-sm-8"><label class="form-label small mb-0" for="sj-emails">To</label><input id="sj-emails" class="form-control form-control-sm" placeholder="dba@example.com; ops@example.com" /></div>
+                </div>
+            </section>
+
+            <section class="card p-3 mb-3" aria-labelledby="sj-steps-h">
+                <div class="d-flex align-items-center mb-2"><h5 id="sj-steps-h" class="mb-0 me-auto">Steps <span class="text-muted small">(run top to bottom)</span></h5>
+                    <button id="sj-add-step" type="button" class="btn btn-sm btn-outline-primary">➕ Add step</button></div>
+                <div id="sj-steps"></div>
+            </section>
+        </div>
+        <div class="col-xl-5">
+            <section class="card p-3 mb-3 sj-sticky" aria-labelledby="sj-flow-h">
+                <h5 id="sj-flow-h" class="mb-2">🔀 Flow</h5>
+                <div id="sj-flow" class="va-diagram"></div>
+                <div id="sj-issues" class="mt-2" aria-live="polite"></div>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button id="sj-save" type="button" class="btn btn-sm btn-primary">💾 Save</button>
+                    <span id="sj-dirty" class="small text-muted align-self-center"></span>
+                </div>
+                <div id="sj-approval" class="mt-3"></div>
+            </section>
+            <section id="sj-job-runs-card" class="card p-3 mb-3 d-none" aria-labelledby="sj-jr-h">
+                <h5 id="sj-jr-h" class="mb-2">Recent runs</h5>
+                <div id="sj-job-runs"></div>
+            </section>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/va-flow.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/script-jobs.css" asp-append-version="true" />
+    <script src="~/_content/Znode.UpgradeKit/js/va-flow.js" asp-append-version="true"></script>
+    <script src="~/_content/Znode.UpgradeKit/js/script-jobs.js" asp-append-version="true"></script>
+}

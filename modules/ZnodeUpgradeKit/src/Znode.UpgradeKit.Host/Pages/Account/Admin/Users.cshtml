@@ -1,0 +1,62 @@
+@page
+@model Znode.UpgradeKit.Host.Pages.Account.Admin.UsersModel
+@{ ViewData["Title"] = "Users"; }
+<div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+    <div><h3 class="mb-0">👥 Users</h3><div class="text-muted small">Administrators can do everything. A user only gets the permissions ticked here. Changes apply within 30 seconds, also to people already signed in.</div></div>
+</div>
+@if (Model.Message is not null) { <div class="alert alert-@(Model.Ok ? "success" : "danger") py-2 small">@Model.Message</div> }
+<div class="card p-0 mb-4">
+    <div class="table-responsive">
+        <table class="table table-sm mb-0 align-middle">
+            <thead><tr><th>User</th><th>Role, permissions, e-mail, status</th></tr></thead>
+            <tbody>
+            @foreach (var u in Model.List)
+            {
+                var perms = (u.Permissions ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+                <tr>
+                    <td class="fw-semibold">@u.UserName<div class="small text-muted fw-normal">last sign-in @(u.LastLoginUtc?.ToString("yyyy-MM-dd HH:mm") ?? "never")</div>
+                        @if (u.LockedUntilUtc > DateTime.UtcNow) { <span class="badge text-bg-warning">locked</span> }</td>
+                    <td>
+                        <form method="post" asp-page-handler="Update" class="row g-2 align-items-center">
+                            <input type="hidden" name="Id" value="@u.Id" />
+                            <div class="col-12 col-lg-6">
+                                <select name="Role" class="form-select form-select-sm mb-1" aria-label="Role"><option value="User" selected="@(u.Role != "Admin")">User</option><option value="Admin" selected="@(u.Role == "Admin")">Administrator</option></select>
+                                <div class="d-flex flex-wrap gap-2 small">
+                                @foreach (var g in HostUserService.Grantable)
+                                {
+                                    var id = $"p{u.Id}-{g.Key}";
+                                    <div class="form-check"><input class="form-check-input" type="checkbox" name="Perms" value="@g.Key" id="@id" checked="@perms.Contains(g.Key)" /><label class="form-check-label" for="@id">@g.Label</label></div>
+                                }
+                                </div>
+                            </div>
+                            <div class="col-12 col-lg-3"><input name="Email" value="@u.Email" class="form-control form-control-sm" placeholder="e-mail for notifications" aria-label="E-mail" /></div>
+                            <div class="col-6 col-lg-1"><div class="form-check"><input class="form-check-input" type="checkbox" name="Enabled" value="true" id="en@(u.Id)" checked="@u.Enabled" /><label class="form-check-label small" for="en@(u.Id)">enabled</label></div></div>
+                            <div class="col-6 col-lg-2 text-end"><button class="btn btn-sm btn-outline-primary" type="submit">Save</button></div>
+                        </form>
+                        <div class="d-flex flex-wrap gap-2 mt-1 justify-content-end">
+                            <form method="post" asp-page-handler="Password" class="d-flex gap-1"><input type="hidden" name="Name" value="@u.UserName" /><input name="NewPassword" type="password" class="form-control form-control-sm" placeholder="new password" autocomplete="new-password" aria-label="New password for @u.UserName" /><button class="btn btn-sm btn-outline-secondary text-nowrap" type="submit">Set password</button></form>
+                            <form method="post" asp-page-handler="Delete" class="zuk-confirm" data-confirm="Delete the user @u.UserName?"><input type="hidden" name="Id" value="@u.Id" /><button class="btn btn-sm btn-outline-danger" type="submit">Delete</button></form>
+                        </div>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+<div class="card p-3">
+    <h5>Add a user</h5>
+    <form method="post" asp-page-handler="Create" class="row g-2">
+        <div class="col-12 col-md-3"><label class="form-label small mb-0" for="nu">User name</label><input id="nu" name="Name" class="form-control form-control-sm" required maxlength="100" autocomplete="off" /></div>
+        <div class="col-12 col-md-3"><label class="form-label small mb-0" for="np">Password</label><input id="np" name="NewPassword" type="password" class="form-control form-control-sm" required autocomplete="new-password" /></div>
+        <div class="col-12 col-md-3"><label class="form-label small mb-0" for="ne">E-mail <span class="text-muted">(optional)</span></label><input id="ne" name="Email" class="form-control form-control-sm" /></div>
+        <div class="col-12 col-md-3"><label class="form-label small mb-0" for="nr">Role</label><select id="nr" name="Role" class="form-select form-select-sm"><option value="User">User</option><option value="Admin">Administrator</option></select></div>
+        <div class="col-12 d-flex flex-wrap gap-2 small">
+            @foreach (var g in HostUserService.Grantable) { <div class="form-check"><input class="form-check-input" type="checkbox" name="Perms" value="@g.Key" id="new-@g.Key" /><label class="form-check-label" for="new-@g.Key">@g.Label</label></div> }
+        </div>
+        <div class="col-12"><button class="btn btn-sm btn-primary" type="submit">Add user</button></div>
+    </form>
+</div>
+@section Scripts {
+    <script>document.querySelectorAll('form.zuk-confirm').forEach(function (f) { f.addEventListener('submit', function (e) { if (!confirm(f.getAttribute('data-confirm'))) e.preventDefault(); }); });</script>
+}

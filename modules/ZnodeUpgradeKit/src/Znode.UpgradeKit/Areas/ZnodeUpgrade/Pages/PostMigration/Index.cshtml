@@ -1,0 +1,140 @@
+@page "{id:int?}"
+@using Znode.UpgradeKit.PostMigration
+@{
+    var menuId = RouteData.Values["id"] as string;
+    ViewData["Title"] = "Post 10x Migration";
+    var canManage = PmRights.Has(User, PmRights.Manage);
+    var canRun = PmRights.Has(User, PmRights.Run);
+}
+
+<div id="pm-root" data-no-filter data-mode="@(menuId is null ? "overview" : "menu")" data-menu="@menuId" data-can-manage="@(canManage ? "1" : "0")" data-can-run="@(canRun ? "1" : "0")">
+@if (menuId is null)
+{
+    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <div class="me-auto">
+            <h3 class="mb-0">🧩 Post Migration Scripts</h3>
+            <div class="text-muted small">Work that follows the 10x upgrade, one menu per activity (User migration, Order migration...). Each menu has its own scripts, run in the order you set on the database you choose, with an optional source database.</div>
+        </div>
+        <a class="btn btn-sm btn-outline-secondary" href="~/ZnodeUpgrade/PostMigration/History">🗂️ Run history</a>
+    </div>
+
+    @if (canManage)
+    {
+        <section class="card p-3 mb-3" aria-labelledby="pm-add-h">
+            <h5 id="pm-add-h" class="mb-2">Add a menu</h5>
+            <div class="row g-2 align-items-end">
+                <div class="col-3 col-md-1"><label class="form-label small mb-0" for="pm-new-icon">Icon</label><input id="pm-new-icon" class="form-control form-control-sm text-center" maxlength="8" value="🧩" /></div>
+                <div class="col-9 col-md-4"><label class="form-label small mb-0" for="pm-new-name">Menu name</label><input id="pm-new-name" class="form-control form-control-sm" maxlength="60" placeholder="User migration" /></div>
+                <div class="col-12 col-md-5"><label class="form-label small mb-0" for="pm-new-desc">What it does <span class="text-muted">(optional)</span></label><input id="pm-new-desc" class="form-control form-control-sm" maxlength="490" placeholder="Moves 9x users, roles and addresses into 10x" /></div>
+                <div class="col-12 col-md-2"><button id="pm-add" type="button" class="btn btn-sm btn-primary w-100">➕ Add menu</button></div>
+            </div>
+            <div id="pm-add-msg" class="mt-2"></div>
+        </section>
+    }
+
+    <section class="card p-3 mb-3" aria-labelledby="pm-menus-h">
+        <div class="d-flex align-items-center mb-2"><h5 id="pm-menus-h" class="mb-0 me-auto">Menus</h5>@if (canManage){<span class="text-muted small">Drag ⠿ to change the order of the left menu.</span>}</div>
+        <div id="pm-menus" aria-live="polite"><div class="text-muted small">Loading…</div></div>
+    </section>
+}
+else
+{
+    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <div class="me-auto">
+            <div class="small"><a href="~/ZnodeUpgrade/PostMigration">Post 10x Migration</a> ›</div>
+            <h3 class="mb-0" id="pm-title">Loading…</h3>
+            <div class="text-muted small" id="pm-desc"></div>
+        </div>
+        @if (canManage)
+        {
+            <button id="pm-edit-menu" type="button" class="btn btn-sm btn-outline-secondary">✏️ Rename</button>
+            <button id="pm-del-menu" type="button" class="btn btn-sm btn-outline-danger">Remove menu</button>
+        }
+    </div>
+
+    <div id="pm-open" aria-live="polite"></div>
+
+    <section class="card p-3 mb-3" aria-labelledby="pm-h1">
+        <h5 id="pm-h1" class="mb-2"><span class="zu-num">1</span> Databases</h5>
+        <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-2 fw-semibold small">🎯 Target <span class="text-danger">*</span><div class="text-muted fw-normal">the 10x database</div></div>
+            <div class="col-12 col-md-5"><label class="form-label small mb-0" for="pm-t-inst">Instance</label><select id="pm-t-inst" class="form-select form-select-sm"><option value="">Loading…</option></select></div>
+            <div class="col-12 col-md-5"><label class="form-label small mb-0" for="pm-t-db">Database</label><select id="pm-t-db" class="form-select form-select-sm" disabled><option value="">Choose an instance first</option></select></div>
+        </div>
+        <div class="form-check mt-3">
+            <input class="form-check-input" type="checkbox" id="pm-use-src" />
+            <label class="form-check-label small" for="pm-use-src">Also connect a <b>source database</b> (for example the old 9x database) for scripts that run on it or read from it with <code>$(SourceDb)</code></label>
+        </div>
+        <div class="row g-2 align-items-end mt-1 d-none" id="pm-src-row">
+            <div class="col-12 col-md-2 fw-semibold small">📦 Source<div class="text-muted fw-normal">read or run there</div></div>
+            <div class="col-12 col-md-5"><label class="form-label small mb-0" for="pm-s-inst">Instance</label><select id="pm-s-inst" class="form-select form-select-sm"><option value="">Loading…</option></select></div>
+            <div class="col-12 col-md-5"><label class="form-label small mb-0" for="pm-s-db">Database</label><select id="pm-s-db" class="form-select form-select-sm" disabled><option value="">Choose an instance first</option></select></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+            <button id="pm-test" type="button" class="btn btn-sm btn-outline-primary" disabled>🔌 Test connections</button>
+            <span class="text-muted small">Instances come from registered servers, the Server Vault sheets you were granted and saved connections.</span>
+        </div>
+        <div id="pm-test-out" class="mt-2"></div>
+    </section>
+
+    <section class="card p-3 mb-3" aria-labelledby="pm-h2">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <h5 id="pm-h2" class="mb-0 me-auto"><span class="zu-num">2</span> Scripts</h5>
+            @if (canManage)
+            {
+                <label class="btn btn-sm btn-primary mb-0" for="pm-file">⬆️ Upload .sql scripts</label>
+                <input type="file" id="pm-file" class="d-none" accept=".sql" multiple />
+            }
+        </div>
+        <div id="pm-upload-msg"></div>
+        <div id="pm-scripts" aria-live="polite"><div class="text-muted small">Loading…</div></div>
+        <details class="mt-2 small">
+            <summary>How scripts run</summary>
+            <ul class="mb-0 mt-1">
+                <li>Scripts run one at a time in the order shown (drag ⠿ to change it). Tick the ones to run.</li>
+                <li><b>Runs on</b>: <i>Target</i> runs it in the target database, <i>Source</i> in the source database.</li>
+                <li>Each script is <b>all-or-nothing</b>: it runs in one transaction and is rolled back if any batch fails. Scripts with statements SQL Server refuses in a transaction (ALTER DATABASE, full-text, BACKUP...) run batch by batch; then continuing starts at the failed batch.</li>
+                <li><code>$(TargetDb)</code> and <code>$(SourceDb)</code> are replaced by the chosen database names, for example <code>INSERT INTO dbo.ZnodeUser (...) SELECT ... FROM [$(SourceDb)].dbo.ZNodeUser</code>. This needs both databases on the same SQL Server (not Azure SQL Database); copying data between servers comes with the data migration step.</li>
+                <li>GO, <code>GO n</code> and <code>:setvar</code> work as in SSMS/SQLCMD; <code>USE</code> of another database, <code>:r</code>, <code>:connect</code> and <code>!!</code> are refused.</li>
+            </ul>
+        </details>
+    </section>
+
+    @if (canRun)
+    {
+        <section class="card p-3 mb-3" aria-labelledby="pm-h3" id="pm-run-sec">
+            <h5 id="pm-h3" class="mb-2"><span class="zu-num">3</span> Run</h5>
+            <div id="pm-check-out"></div>
+            <div class="row g-2 align-items-end">
+                <div class="col-12 col-md-3"><button id="pm-validate" type="button" class="btn btn-sm btn-outline-primary w-100" disabled>🔎 Check before running</button></div>
+                <div class="col-12 col-md-5"><label class="form-label small mb-0" for="pm-confirm">Type the target database name to confirm</label><input id="pm-confirm" class="form-control form-control-sm" autocomplete="off" disabled /></div>
+                <div class="col-12 col-md-4"><button id="pm-start" type="button" class="btn btn-sm btn-success w-100" disabled>▶ Run selected scripts</button></div>
+            </div>
+        </section>
+    }
+
+    <section class="card p-3 mb-3 d-none" aria-labelledby="pm-h4" id="pm-run-card">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <h5 id="pm-h4" class="mb-0 me-auto">Run <span id="pm-run-no"></span></h5>
+            <div id="pm-run-actions" class="d-flex flex-wrap gap-2"></div>
+        </div>
+        <div id="pm-run-sum" class="small mb-2"></div>
+        <div id="pm-flow" class="va-diagram mb-1" aria-label="Run flow"></div>
+        <details class="mb-2"><summary class="small">⏳ Script timeline</summary><div id="pm-gantt" class="va-diagram mt-2"></div></details>
+        <div id="pm-run-steps"></div>
+        <details class="mt-2" id="pm-log-box"><summary class="small">Log</summary><div id="pm-log" class="pm-log small mt-1"></div></details>
+    </section>
+
+    <section class="card p-3 mb-3" aria-labelledby="pm-h5">
+        <h5 id="pm-h5" class="mb-2">Runs of this menu</h5>
+        <div id="pm-history"><div class="text-muted small">Loading…</div></div>
+    </section>
+}
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/va-flow.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/post-migration.css" asp-append-version="true" />
+    <script src="~/_content/Znode.UpgradeKit/js/va-flow.js" asp-append-version="true"></script>
+    <script src="~/_content/Znode.UpgradeKit/js/post-migration.js" asp-append-version="true"></script>
+}

@@ -3,6 +3,14 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-02: Znode UpgradeKit (ZnodeUpgrade as a separate application / embeddable kit)
+- New folder `modules/ZnodeUpgradeKit` with its own solution: `src/Znode.UpgradeKit` (Razor Class Library, net8.0 + net10.0: ZnodeUpgrade 9x to 10x, Post Migration Scripts, Scheduled script jobs, Upgrade Center, plus new Connections and Audit pages), `src/Znode.UpgradeKit.Host` (standalone app: sign-in, users and permissions, Hangfire dashboard, CLI), `samples/EmbedInMyApp` (net8.0 host with its own sign-in and layout), tests, docs (`README.md`, `INTEGRATION.md`, module guides), `Dockerfile`.
+- Integration points replace VishAi services: connection source, audit, mailer, user directory, progress, rights (`ZukAccess`). Schema configurable (`zup` default, `rpt` shares a VishAi database; same migration ids and same target-database upgrade lock name).
+- Tests: kit `dotnet test` 142/142 (unit + LocalDB); browser `qa_kit.py` 63/63 on a scratch LocalDB database (sign-in, menu, connections, upgrade with error + ignore, post-migration run, script job approve + run, audit, phone width, view-only user refused); the net8 sample was run and showed the kit inside its own layout with no errors; `dotnet pack` produces one package with net8.0 + net10.0 and the static assets. Release build 0 warnings.
+- VishAi itself is unchanged (it keeps its own copy of the modules).
+- Docker: `modules/ZnodeUpgradeKit/Dockerfile` builds (image 579 MB) and the app starts in the container (stopped at the database connection, no SQL Server reachable from it here).
+- Not verified: the container against a real database, a host already using Hangfire (`Hangfire: Host`), a real Znode database.
+
 ## Completed 2026-12-02: Blob insights
 - New page Azure Storage › **Blob insights** (`/Storage/Insights`): leased, legal-hold and immutable files, the 200 largest and 200 oldest files of every storage account, from the latest inventory scan; "Scan all accounts now"; KPIs (protected, leased, leased backups, legal hold, immutable, containers held as a whole); leased backups grouped by backup set with the usual cause (failed BACKUP TO URL); filters, order, pages and CSV; each file has "Open in Azure portal", "Container", "Browse here", "Copy path" and How to release (portal steps + az CLI). Nothing is released or deleted by the app.
 - Inventory scans now also read container legal hold / retention policy and store the insight rows (older inventories' rows are removed).
@@ -230,8 +238,8 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-02 14:52 build: Build succeeded. | 0 Error(s)
-- 2026-12-02 14:52 tests: Passed!  - Failed:     0, Passed:  1716, Skipped:     0, Total:  1716, Duration: 7 m 40 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-02 18:49 build: Build succeeded. | 0 Error(s)
+- 2026-12-02 18:49 tests: Passed!  - Failed:     0, Passed:  1716, Skipped:     0, Total:  1716, Duration: 7 m 40 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
   - tests\qa\qa_blob_insights.py (2026-12-02 14:34)
   - docs\NAVIGATION-MAP.md (2026-12-02 14:33)

@@ -1,0 +1,6 @@
+/* Znode UpgradeKit: frame of the kit's own layout. Module styles live in their own files and use Bootstrap variables only. */
+body { background: var(--bs-body-bg); }
+.zuk-top { background: var(--bs-tertiary-bg); }
+.zuk-nav .nav-link { padding: .3rem .7rem; font-size: .9rem; }
+main { min-width: 0; }
+.zuk-conn-form .form-label { margin-bottom: 0; font-size: .85rem; }

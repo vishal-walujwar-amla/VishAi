@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Sample: an existing .NET 8 application (its own sign-in and layout) that adds the kit with three lines. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Znode.UpgradeKit\Znode.UpgradeKit.csproj" />
+  </ItemGroup>
+
+</Project>

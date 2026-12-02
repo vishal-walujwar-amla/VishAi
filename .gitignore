@@ -39,3 +39,6 @@ node_modules/
 
 # local helper with a machine password (never commit)
 /Start-VishAI.ps1
+
+# the kit ships its VS Code launch/tasks so the folder opens and runs on its own
+!modules/ZnodeUpgradeKit/.vscode/
