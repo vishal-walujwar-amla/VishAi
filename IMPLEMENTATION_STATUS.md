@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-02: Blob insights
+- New page Azure Storage › **Blob insights** (`/Storage/Insights`): leased, legal-hold and immutable files, the 200 largest and 200 oldest files of every storage account, from the latest inventory scan; "Scan all accounts now"; KPIs (protected, leased, leased backups, legal hold, immutable, containers held as a whole); leased backups grouped by backup set with the usual cause (failed BACKUP TO URL); filters, order, pages and CSV; each file has "Open in Azure portal", "Container", "Browse here", "Copy path" and How to release (portal steps + az CLI). Nothing is released or deleted by the app.
+- Inventory scans now also read container legal hold / retention policy and store the insight rows (older inventories' rows are removed).
+- Tests: `AzureStorageInsightsTests.cs` (pure + LocalDB) pass; browser `qa_blob_insights.py` 27/27 on Azurite.
+- Not verified: the portal deep-link format against the live Azure portal (blade URLs are the portal's own format, not a documented API); the account link `/containersList` is the stable fallback.
+
 ## Completed 2026-12-02: Dry run scope, protected files, results paging
 - **Dry run scanned every blob**: a bulk dry run could only be narrowed by one common prefix, so each container was listed whole. Step 1 now has **Choose folders…** per container (browse and tick folders); the dry run lists only those prefixes on the Azure side. Dry run workers 3 → 6.
 - **Held / immutable files looked deletable** (bug): listings never asked Azure for legal hold and immutability. Fixed (ListTraits), plus container-level legal hold and retention policy are read before deciding.
@@ -224,19 +230,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-02 12:36 build: Build succeeded. | 0 Error(s)
-- 2026-12-02 12:36 tests: Passed!  - Failed:     0, Passed:  1706, Skipped:     0, Total:  1706, Duration: 7 m 22 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-02 14:52 build: Build succeeded. | 0 Error(s)
+- 2026-12-02 14:52 tests: Passed!  - Failed:     0, Passed:  1716, Skipped:     0, Total:  1716, Duration: 7 m 40 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\qa\qa_bulk_scope.py (2026-12-02 12:01)
-  - src\ReportScheduler\wwwroot\js\azs-cleanup.js (2026-12-02 11:57)
-  - tests\ReportScheduler.Tests\AzureStorageSdkTests.cs (2026-12-02 11:53)
-  - src\ReportScheduler\wwwroot\js\azs-jobs.js (2026-12-02 11:49)
-  - src\ReportScheduler\Services\AzureStorage\AzsApi.cs (2026-12-02 11:49)
-  - tests\ReportScheduler.Tests\AzureStorageScopeTests.cs (2026-12-02 11:47)
-  - tests\ReportScheduler.Tests\AzureStorageTests.cs (2026-12-02 11:40)
-  - src\ReportScheduler\Services\AzureStorage\AzsLogic.cs (2026-12-02 11:38)
-  - src\ReportScheduler\Services\AzureStorage\AzsGateway.cs (2026-12-02 11:37)
-  - src\ReportScheduler\Services\AzureStorage\AzsJobs.cs (2026-12-02 11:36)
-  - src\ReportScheduler\Program.cs (2026-12-02 11:36)
-  - docs\NAVIGATION-MAP.md (2026-12-02 11:29)
+  - tests\qa\qa_blob_insights.py (2026-12-02 14:34)
+  - docs\NAVIGATION-MAP.md (2026-12-02 14:33)
+  - tests\ReportScheduler.Tests\AzureStorageInsightsTests.cs (2026-12-02 14:32)
+  - src\ReportScheduler\wwwroot\css\azure-storage.css (2026-12-02 14:31)
+  - src\ReportScheduler\wwwroot\js\azs-insights.js (2026-12-02 14:30)
+  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-12-02 14:29)
+  - src\ReportScheduler\Pages\Storage\Insights.cshtml (2026-12-02 14:29)
+  - src\ReportScheduler\Services\AzureStorage\AzsApi.cs (2026-12-02 14:29)
+  - tests\ReportScheduler.Tests\AzureStorageTests.cs (2026-12-02 14:29)
+  - src\ReportScheduler\Program.cs (2026-12-02 14:29)
+  - src\ReportScheduler\Services\AzureStorage\AzsJobs.cs (2026-12-02 14:29)
+  - src\ReportScheduler\Services\AzureStorage\AzsInsights.cs (2026-12-02 14:29)
 <!-- HANDOFF:VERIFY:END -->

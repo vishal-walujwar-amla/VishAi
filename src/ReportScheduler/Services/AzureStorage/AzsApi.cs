@@ -336,6 +336,29 @@ public static class AzsApi
         api.MapPost("/batches/{batch}/stop", async (string batch, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(new { stopped = await jobs.StopBulkAsync(batch, user, ct) }));
         api.MapPost("/inventory", async (AzsPreviewBody b, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) => Results.Ok(RunDto(await jobs.InventoryAsync(b.AccountId, user, ct))));
 
+        // ---------------------------------------------------------------- blob insights (leased / held / immutable, largest, oldest; from the latest inventory)
+        api.MapGet("/insights", async (string? kind, int? account, string? q, string? protection, bool? backups, string? sort, int? page, int? size, AzsInsights ins, AzsJobService jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            await jobs.SweepAsync(ct);
+            return Results.Ok(await ins.QueryAsync(new AzsInsightQuery(kind, account, q, protection, backups ?? false, sort, page ?? 1, size ?? 50), user, ct));
+        });
+        api.MapGet("/insights.csv", async (string? kind, int? account, string? q, string? protection, bool? backups, string? sort, AzsInsights ins, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var res = JsonSerializer.SerializeToElement(await ins.QueryAsync(new AzsInsightQuery(kind, account, q, protection, backups ?? false, sort, 1, 50_000), user, ct, 50_000), AzsLogic.Json);
+            static string C(string? s) { s ??= ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+            var sb = new StringBuilder("Account,Storage account,Container,File,Size (bytes),Last modified (UTC),Backup type,Backup set,Protection,Why,How to release in the Azure portal,Azure CLI,Azure portal link\r\n");
+            foreach (var r in res.GetProperty("rows").EnumerateArray())
+                sb.Append(string.Join(",", new[] { "account", "storageAccount", "container", "blob", "size", "lastModifiedUtc", "category", "set", "kind", "reason", "portal", "cli", "portalBlob" }
+                    .Select(k => C(r.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : null)))).Append("\r\n");
+            var name = AzsInsights.Decision(kind).ToLowerInvariant();
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"blob-insights-{name}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
+        });
+        api.MapPost("/insights/scan", async (AzsInsights ins, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var (started, skipped) = await ins.ScanAllAsync(user, ct);
+            return Results.Ok(new { started = started.Select(r => new { r.Id, r.AccountId, r.AccountName }), skipped = skipped.Select(s => new { account = s.Account, why = s.Why }) });
+        });
+
         // ---------------------------------------------------------------- maintenance (administrators)
         api.MapGet("/maintenance", async (AzsMaintenance m, AzsJobService jobs, CancellationToken ct) => { await jobs.SweepAsync(ct); return Results.Ok(await m.StatusAsync(ct)); });
         api.MapPost("/maintenance/queue/reset", async (AzsQueueResetBody b, AzsMaintenance m, ClaimsPrincipal user, CancellationToken ct) =>

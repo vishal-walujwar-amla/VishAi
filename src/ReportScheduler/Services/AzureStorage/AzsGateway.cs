@@ -29,6 +29,8 @@ public sealed class AzureStorageOptions
     public int PreviewValidHours { get; set; } = 24;
     /// <summary>How many blob deletes of one run are sent to Azure at the same time (each is still ETag-checked and audited).</summary>
     public int DeleteParallelism { get; set; } = 32;
+    /// <summary>Protected (leased, held, immutable) files listed per inventory scan for Blob insights; all are counted.</summary>
+    public int MaxInsightItems { get; set; } = 20_000;
 }
 
 public sealed record AzsAccountInfo(string? SkuName, string? AccountKind, bool? Hns, bool? SoftDelete, int? SoftDeleteDays, int Containers, List<string> Notes);

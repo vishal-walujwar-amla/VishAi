@@ -106,3 +106,8 @@ tr:hover .azs-row-del, .azs-row-del:focus { opacity: 1; }
 .bc-c { display: flex; align-items: center; gap: .35rem; min-width: 0; font-size: .85rem; }
 .bc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: .6rem; }
 .bc-kpi { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .5rem .7rem; min-width: 0; }
+
+/* Blob insights */
+button.azs-kpi { width: 100%; font: inherit; }
+button.azs-kpi:hover { border-color: var(--bs-primary); }
+.azs-cli { display: block; white-space: pre-wrap; word-break: break-all; font-size: .78rem; background: var(--bs-tertiary-bg); padding: .25rem .4rem; border-radius: .3rem; }

@@ -25,6 +25,7 @@ make the entry visible to a custom role (any = every role).
 | Azure Storage | Containers & files | `/Storage/Explorer` | Admin | `view.azstorage`, `azstorage.files`, `azstorage.manage`, `azstorage.delete` |
 | Azure Storage | Backup center | `/Storage/Backups` | Admin | `view.azstorage`, `azstorage.files`, `azstorage.manage`, `azstorage.delete` |
 | Azure Storage | Bulk cleanup | `/Storage/Cleanup` | Admin | `view.azstorage`, `azstorage.files`, `azstorage.manage`, `azstorage.delete` |
+| Azure Storage | Blob insights | `/Storage/Insights` | Admin | `view.azstorage`, `azstorage.files`, `azstorage.manage`, `azstorage.delete` |
 | Azure Storage | Storage jobs | `/Storage/Jobs` | Admin | `view.azstorage`, `azstorage.files`, `azstorage.manage`, `azstorage.delete` |
 | Azure Storage | Storage audit | `/Storage/Audit` | Admin | `view.azstorage`, `azstorage.files`, `azstorage.manage`, `azstorage.delete` |
 | Reports | Reports | `/Reports` | Every signed-in role | any |

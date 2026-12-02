@@ -383,7 +383,7 @@ public sealed class AzsJobService
         }).ToList();
     }
 
-    private static DateTime? Until(string? reason) =>
+    public static DateTime? Until(string? reason) =>
         reason is not null && System.Text.RegularExpressions.Regex.Match(reason, @"until (\d{4}-\d{2}-\d{2} \d{2}:\d{2})") is { Success: true } m && DateTime.TryParse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : null;
 
     /// <summary>The storage account in the Azure portal, when its subscription id and resource group are known (else null: search for it in the portal).</summary>
@@ -754,14 +754,22 @@ public sealed class AzsRunner
     // ---------------------------------------------------------------- inventory
 
     private sealed record Top(string Container, string Name, long Size, DateTime? When);
+    private sealed record Hit(string Container, AzsItem Item, string? Category, string? SetKey);
+
+    /// <summary>Largest and oldest files stored per inventory for Blob insights (the overview summary keeps the first 25).</summary>
+    public const int InsightTop = 200;
 
     private async Task InventoryAsync(AzsRun run, IAzsStore store, CancellationToken ct)
     {
         var rules = await _db.AzsClassRules.AsNoTracking().ToListAsync(CancellationToken.None);
+        var now = Now();
         var containers = new List<(string Name, long Count, long Bytes, long BackupBytes, long BackupCount)>();
         var ext = new Dictionary<string, (long C, long B)>(); var tiers = new Dictionary<string, (long C, long B)>(); var cats = new Dictionary<string, (long C, long B)>();
-        var largest = new PriorityQueue<Top, long>(); var oldest = new PriorityQueue<Top, long>(); var newest = new PriorityQueue<Top, long>();
-        void Keep(PriorityQueue<Top, long> q, Top t, long prio) { q.Enqueue(t, prio); if (q.Count > 25) q.Dequeue(); }
+        var largest = new PriorityQueue<Hit, long>(); var oldest = new PriorityQueue<Hit, long>(); var newest = new PriorityQueue<Top, long>();
+        static void Keep<T>(PriorityQueue<T, long> q, T t, long prio, int max) { q.Enqueue(t, prio); if (q.Count > max) q.Dequeue(); }
+        // files Azure would refuse to delete (lease, legal hold, time-based immutability): all counted, listed up to MaxInsightItems
+        var prot = new List<Hit>(); long protCount = 0, protBytes = 0, leased = 0, held = 0, immutable = 0, leasedBackups = 0;
+        var heldContainers = new List<object>();
         var names = new List<string>(); string? next = null;
         do { var p = await store.ContainersAsync(null, next, 500, ct); names.AddRange(p.Items.Select(c => c.Name)); next = p.Next; } while (next is not null && names.Count < 5000);
         foreach (var c in names)
@@ -774,19 +782,34 @@ public sealed class AzsRunner
                 var e = AzsLogic.Extension(i.Name); e = e.Length == 0 ? "(none)" : e;
                 ext[e] = ext.TryGetValue(e, out var x) ? (x.C + 1, x.B + i.Size) : (1, i.Size);
                 var t = i.Tier ?? "(default)"; tiers[t] = tiers.TryGetValue(t, out var y) ? (y.C + 1, y.B + i.Size) : (1, i.Size);
-                var cat = AzsLogic.Classify(c, i.Name, rules, run.AccountId).Category;
+                var cls = AzsLogic.Classify(c, i.Name, rules, run.AccountId); var cat = cls.Category;
                 if (cat is not null) { bb += i.Size; bc++; cats[cat] = cats.TryGetValue(cat, out var z) ? (z.C + 1, z.B + i.Size) : (1, i.Size); }
-                var top = new Top(c, i.Name, i.Size, i.LastModifiedUtc);
-                Keep(largest, top, i.Size);
+                var hit = new Hit(c, i, cat, cat is null ? null : cls.SetKey);
+                Keep(largest, hit, i.Size, InsightTop);
                 var ticks = (i.LastModifiedUtc ?? DateTime.MinValue).Ticks;
-                Keep(oldest, top, -ticks); Keep(newest, top, ticks);
+                Keep(oldest, hit, -ticks, InsightTop); Keep(newest, new Top(c, i.Name, i.Size, i.LastModifiedUtc), ticks, 25);
+                if (i.Protection(now) is { } why)
+                {
+                    protCount++; protBytes += i.Size;
+                    switch (AzsLogic.ProtectionKind(why)) { case "leased": leased++; if (cat is not null) leasedBackups++; break; case "hold": held++; break; case "immutable": immutable++; break; }
+                    if (prot.Count < _opt.MaxInsightItems) prot.Add(hit);
+                }
                 if (run.Scanned % 5000 == 0) { run.HeartbeatUtc = DateTime.UtcNow; await _db.SaveChangesAsync(CancellationToken.None); }
             }
             containers.Add((c, n, bytes, bb, bc));
+            // a legal hold or retention policy on the container protects every file in it (listed once per container, not file by file)
+            AzsContainerProtection? cp = null;
+            try { cp = await store.ContainerProtectionAsync(c, ct); } catch (Exception) when (!ct.IsCancellationRequested) { /* a SAS without container rights: blob flags still apply */ }
+            if (cp is not null && (cp.LegalHold || cp.RetentionPolicy))
+                heldContainers.Add(new { name = c, legalHold = cp.LegalHold, retentionPolicy = cp.RetentionPolicy, versionLevelWorm = cp.VersionLevelWorm, files = n, bytes });
             if (run.Truncated) break;
         }
-        static List<Top> Drain(PriorityQueue<Top, long> q) { var l = new List<Top>(); while (q.Count > 0) l.Add(q.Dequeue()); return l; }
+        static List<T> Drain<T>(PriorityQueue<T, long> q) { var l = new List<T>(); while (q.Count > 0) l.Add(q.Dequeue()); return l; }
+        var big = Drain(largest).OrderByDescending(h => h.Item.Size).ToList();
+        var old = Drain(oldest).OrderBy(h => h.Item.LastModifiedUtc ?? DateTime.MinValue).ToList();
+        static Top T(Hit h) => new(h.Container, h.Item.Name, h.Item.Size, h.Item.LastModifiedUtc);
         var backupBytes = cats.Values.Sum(v => v.B);
+        run.Protected = protCount;
         run.SummaryJson = JsonSerializer.Serialize(new
         {
             source = "Listed from Azure by VishAi (sizes are blob content lengths; snapshots, versions and deleted blobs are not counted)",
@@ -795,9 +818,23 @@ public sealed class AzsRunner
             extensions = ext.OrderByDescending(k => k.Value.B).Take(30).Select(k => new { ext = k.Key, count = k.Value.C, bytes = k.Value.B }),
             tiers = tiers.Select(k => new { tier = k.Key, count = k.Value.C, bytes = k.Value.B }),
             categories = cats.Select(k => new { category = k.Key, count = k.Value.C, bytes = k.Value.B }),
-            largest = Drain(largest).OrderByDescending(t => t.Size), oldest = Drain(oldest).OrderBy(t => t.When), newest = Drain(newest).OrderByDescending(t => t.When)
+            largest = big.Take(25).Select(T), oldest = old.Take(25).Select(T), newest = Drain(newest).OrderByDescending(t => t.When),
+            insights = new { @protected = protCount, protectedBytes = protBytes, leased, legalHold = held, immutable, leasedBackups, listed = prot.Count, listLimit = _opt.MaxInsightItems, heldContainers }
         }, AzsLogic.Json);
         await _db.SaveChangesAsync(CancellationToken.None);
+
+        // Blob insights read these rows of the latest finished inventory; rows of older inventories of the account are removed (their summary stays for the trend)
+        var added = 0;
+        foreach (var (list, decision) in new[] { (prot, "Protected"), (big, "Largest"), (old, "Oldest") })
+            foreach (var h in list)
+            {
+                _db.AzsRunItems.Add(new AzsRunItem { RunId = run.Id, Container = h.Container, BlobName = AzsService.Clip(h.Item.Name, 1024)!, Size = h.Item.Size, LastModifiedUtc = h.Item.LastModifiedUtc,
+                    ETag = AzsService.Clip(h.Item.ETag, 100), Category = h.Category, SetKey = AzsService.Clip(h.SetKey, 400), Decision = decision, Reason = AzsService.Clip(h.Item.Protection(now), 500) });
+                if (++added % 500 == 0) await _db.SaveChangesAsync(CancellationToken.None);
+            }
+        await _db.SaveChangesAsync(CancellationToken.None);
+        var older = _db.AzsRuns.Where(r => r.AccountId == run.AccountId && r.Kind == "Inventory" && r.Id < run.Id).Select(r => r.Id);
+        await _db.AzsRunItems.Where(i => older.Contains(i.RunId)).ExecuteDeleteAsync(CancellationToken.None);
     }
 
     // ---------------------------------------------------------------- background + notify

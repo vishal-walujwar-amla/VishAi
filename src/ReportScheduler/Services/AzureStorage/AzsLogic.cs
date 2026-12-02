@@ -103,6 +103,31 @@ public static class AzsLogic
         return ("Protected", r, null);
     }
 
+    /// <summary>The ARM resource id of a storage account, when its subscription id (a GUID) and resource group are known; else null.</summary>
+    public static string? ResourceId(string? subscription, string? resourceGroup, string? accountName) =>
+        Guid.TryParse(subscription, out var sub) && !string.IsNullOrWhiteSpace(resourceGroup) && !string.IsNullOrWhiteSpace(accountName)
+            ? $"/subscriptions/{sub}/resourceGroups/{resourceGroup.Trim()}/providers/Microsoft.Storage/storageAccounts/{accountName.Trim()}" : null;
+
+    private const string Portal = "https://portal.azure.com/#view/Microsoft_Azure_Storage/";
+
+    /// <summary>
+    /// The file's own page in the Azure portal (properties, lease, legal hold, delete). The whole resource id and the container/blob path are each one
+    /// encoded segment, as the portal writes them itself.
+    /// </summary>
+    public static string? PortalBlobUrl(string? resourceId, string container, string blob) =>
+        resourceId is null ? null : Portal + "BlobPropertiesBladeV2/storageAccountId/" + Uri.EscapeDataString(resourceId) + "/path/" + Uri.EscapeDataString(container + "/" + blob) + "/isDeleted~/false/tabToload~/0";
+
+    /// <summary>The container in the Azure portal.</summary>
+    public static string? PortalContainerUrl(string? resourceId, string container) =>
+        resourceId is null ? null : Portal + "ContainerMenuBlade/~/overview/storageAccountId/" + Uri.EscapeDataString(resourceId) + "/path/" + Uri.EscapeDataString(container);
+
+    /// <summary>Protection kind of a stored reason: leased | hold | immutable | other.</summary>
+    public static string ProtectionKind(string? reason) =>
+        reason is null ? "other"
+        : reason.StartsWith("leased", StringComparison.OrdinalIgnoreCase) ? "leased"
+        : reason.Contains("legal hold", StringComparison.OrdinalIgnoreCase) ? "hold"
+        : reason.StartsWith("immutable", StringComparison.OrdinalIgnoreCase) ? "immutable" : "other";
+
     public static bool Like(string? pattern, string value)
     {
         if (string.IsNullOrWhiteSpace(pattern)) return true;

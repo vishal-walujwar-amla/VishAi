@@ -1,0 +1,8 @@
+@page
+@{ ViewData["Title"] = "Blob insights"; ViewData["AzsMode"] = "insights"; ViewData["AzsIcon"] = "🔎"; ViewData["AzsBlurb"] = "Leased, held and immutable files, the largest and the oldest files of every storage account, from the latest inventory scans. Each file opens in the Azure portal, where it can be released or deleted."; }
+<partial name="_AzsShell" />
+@section Scripts {
+    <link rel="stylesheet" href="~/css/azure-storage.css" asp-append-version="true" />
+    <script src="~/js/azs.js" asp-append-version="true"></script>
+    <script src="~/js/azs-insights.js" asp-append-version="true"></script>
+}

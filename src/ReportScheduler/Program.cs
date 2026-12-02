@@ -210,6 +210,7 @@ builder.Services.AddSingleton<ReportScheduler.Services.AzureStorage.IAzsStoreFac
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsService>();
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsJobService>();
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsMaintenance>();
+builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsInsights>();
 builder.Services.AddScoped<ReportScheduler.Services.Operations.JobMaintenance>();
 builder.Services.AddScoped<ReportScheduler.Services.AzureStorage.AzsRunner>();
 

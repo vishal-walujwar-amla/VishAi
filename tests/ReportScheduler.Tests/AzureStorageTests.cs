@@ -470,7 +470,7 @@ public sealed class AzsKit : IAsyncLifetime
         s.AddSingleton<IRecurringJobManager>(Recurring);
         s.AddSingleton<IAzsStoreFactory>(Stores);
         s.Configure<AzureStorageOptions>(o => { o.MaxStoredKeptItems = 100; });
-        s.AddScoped<EmailSender>(); s.AddScoped<AzsService>(); s.AddScoped<AzsJobService>(); s.AddScoped<AzsRunner>(); s.AddScoped<AzsMaintenance>(); s.AddScoped<ReportScheduler.Services.Monitoring.MonitorAuditor>();
+        s.AddScoped<EmailSender>(); s.AddScoped<AzsService>(); s.AddScoped<AzsJobService>(); s.AddScoped<AzsRunner>(); s.AddScoped<AzsMaintenance>(); s.AddScoped<AzsInsights>(); s.AddScoped<ReportScheduler.Services.Monitoring.MonitorAuditor>();
         Sp = s.BuildServiceProvider();
         using var scope = Sp.CreateScope();
         var svc = scope.ServiceProvider.GetRequiredService<AzsService>();

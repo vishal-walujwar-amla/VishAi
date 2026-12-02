@@ -13,6 +13,10 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Blob insights (built 2026-12-02)
+- Acceptance on a real account: Storage accounts › edit › fill Subscription (GUID) and Resource group; Blob insights › Scan all accounts now; when done, Leased & protected lists leased backups; "Open in Azure portal" opens the file's page (Break lease / Delete there). If the portal opens the wrong page, change `AzsLogic.PortalBlobUrl` / `PortalContainerUrl` and their test.
+- Possible next: e-mail a weekly "leased backups" digest; flag leases older than N days.
+
 ## Dry run scope + protected files (built 2026-12-02)
 - Acceptance on a real account: Bulk cleanup › tick containers › Folder scope › Choose folders… › tick the backup folders › dry run: "Scanned" counts only those folders. A container with leased or held files shows 🔒 with the release steps; give the CSV to whoever owns the lease/hold.
 - Not verified on real Azure: version-level immutability and container legal hold flags (Azurite does not emulate them); the SDK calls are the documented ones.
