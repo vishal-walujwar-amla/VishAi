@@ -14,7 +14,7 @@
     <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
     <StaticWebAssetBasePath>_content/Znode.UpgradeKit</StaticWebAssetBasePath>
     <PackageId>Znode.UpgradeKit</PackageId>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Description>ZnodeUpgrade 9x to 10x: upgrade script library and runs, post migration scripts, scheduled script jobs, Upgrade Center.</Description>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>

@@ -29,7 +29,9 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $kit = Split-Path -Parent $here
 
 if ($Update) {
-    if (-not (Test-Path (Join-Path $Out "app\Znode.UpgradeKit.Host.dll"))) { throw "$Out is not a setup folder (app\Znode.UpgradeKit.Host.dll not found)." }
+    # a setup folder: its application, its bundle or its saved settings (an update interrupted earlier may have left app\ incomplete; this one repairs it)
+    if (-not ((Test-Path (Join-Path $Out "app\Znode.UpgradeKit.Host.dll")) -or (Test-Path (Join-Path $Out "bundle\manifest.json")) -or (Test-Path (Join-Path $Out "app\App_Data")))) { throw "$Out is not a setup folder (no app\ or bundle\ found)." }
+    New-Item -ItemType Directory -Force (Join-Path $Out "app") | Out-Null
     if (Get-Process Znode.UpgradeKit.Host -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$((Resolve-Path $Out).Path)*" }) { throw "The application of $Out is running. Stop it first." }
 }
 else {
@@ -46,10 +48,14 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 Remove-Item (Join-Path $pub "appsettings.Development.json") -ErrorAction SilentlyContinue
 $app = Join-Path $Out "app"
 if ($Update) {
-    # replace everything except the saved settings (App_Data) and an appsettings.json changed on this installation
+    # Make app\ equal to the new build, except the saved settings (App_Data) and an appsettings.json changed on this installation.
+    # robocopy /MIR copies in one pass and retries a file another program holds for a moment (antivirus scanning a new DLL),
+    # where Copy-Item stopped half way and left app\ incomplete.
     $keepSettings = (Test-Path "$app\appsettings.json") -and ((Get-Content "$app\appsettings.json" -Raw) -replace '\s', '') -ne ((Get-Content "$pub\appsettings.json" -Raw) -replace '\s', '')
-    Get-ChildItem $app -Force | Where-Object { $_.Name -ne "App_Data" -and -not ($keepSettings -and $_.Name -eq "appsettings.json") } | Remove-Item -Recurse -Force
-    Get-ChildItem $pub -Force | Where-Object { $_.Name -ne "App_Data" -and -not ($keepSettings -and $_.Name -eq "appsettings.json") } | Copy-Item -Destination $app -Recurse -Force
+    $rc = @($pub, $app, "/MIR", "/XD", (Join-Path $app "App_Data"), "/R:10", "/W:2", "/NFL", "/NDL", "/NJH", "/NJS", "/NP")
+    if ($keepSettings) { $rc += @("/XF", "appsettings.json") }
+    & robocopy @rc | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Copying the new application into $app failed (robocopy exit $LASTEXITCODE). Run -Update again; App_Data was not touched." }
     if ($keepSettings) { Write-Host "  app\appsettings.json was changed on this installation: kept." }
 }
 else { Copy-Item $pub $app -Recurse }
@@ -104,9 +110,12 @@ if (-not $Update) {
 
 Copy-Item (Join-Path $here "setup.ps1"), (Join-Path $here "start.ps1"), (Join-Path $here "README.md") $Out -Force
 if ($Zip) {
-    $zip = "$Out.zip"
-    if (Test-Path $zip) { Remove-Item $zip }
-    Compress-Archive -Path (Join-Path $Out "*") -DestinationPath $zip
-    Write-Host "Zipped: $zip"
+    # not $zip: PowerShell names ignore case, so it would be the -Zip switch itself
+    $zipPath = "$((Resolve-Path $Out).Path.TrimEnd('\')).zip"
+    $tmpZip = "$zipPath.new.zip"
+    if (Test-Path $tmpZip) { Remove-Item $tmpZip }
+    Compress-Archive -Path (Join-Path $Out "*") -DestinationPath $tmpZip
+    Move-Item $tmpZip $zipPath -Force   # the previous zip is replaced only once the new one is complete
+    Write-Host "Zipped: $zipPath"
 }
 Write-Host "Setup folder ready: $Out (kit $ver)" -ForegroundColor Green
