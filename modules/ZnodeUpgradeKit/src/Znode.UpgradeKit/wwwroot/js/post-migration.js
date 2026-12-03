@@ -166,7 +166,7 @@
           '<td><span class="fw-semibold">' + esc(s.fileName) + '</span>' + (s.revision > 1 ? ' <span class="text-muted small">rev ' + s.revision + '</span>' : '') + (s.enabled ? '' : ' ' + badge('secondary', 'disabled')) +
           (probs.length ? '<ul class="small mb-0 ps-3 ' + (s.validation === 'Blocked' ? 'text-danger' : 'text-warning-emphasis') + '">' + probs.slice(0, 4).map(function (p) { return '<li>' + esc(p.text) + '</li>'; }).join('') + (probs.length > 4 ? '<li>…</li>' : '') + '</ul>' : '') + '</td>' +
           '<td style="min-width:7rem">' + runsOn + '</td><td>' + s.batches + '</td><td>' + check + '</td><td class="small">' + esc(when(s.uploadedUtc)) + '<div class="text-muted">' + esc(s.uploadedBy || '') + '</div></td>' +
-          '<td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-secondary" data-view="' + s.id + '" title="View">👁</button> <a class="btn btn-sm btn-outline-secondary" href="' + ZUK.base + ZUK.base + '/api/post-migration/scripts/' + s.id + '/download" title="Download">⬇</a>' +
+          '<td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-secondary" data-view="' + s.id + '" title="View">👁</button> <a class="btn btn-sm btn-outline-secondary" href="' + ZUK.base + '/api/post-migration/scripts/' + s.id + '/download" title="Download">⬇</a>' +
           (CAN_MANAGE ? ' <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle="' + s.id + '">' + (s.enabled ? 'Disable' : 'Enable') + '</button> <button type="button" class="btn btn-sm btn-outline-danger" data-delete="' + s.id + '" title="Remove">🗑</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div><div class="small text-muted mt-1" id="pm-sel-sum"></div>';
     selSummary();
@@ -346,7 +346,7 @@
         (s.skipReason ? '<div class="small text-warning-emphasis">Skipped by ' + esc(s.skippedBy || '') + ': ' + esc(s.skipReason) + '</div>' : '') + '</td>' +
         '<td>' + esc(s.runsOn) + '</td><td>' + stepBadge(s.status, s.failureKind) + (s.attempts > 1 ? ' <span class="text-muted small">' + s.attempts + ' attempts</span>' : '') + (!s.atomic && s.status !== 'Pending' ? '<div class="small text-muted">batch by batch</div>' : '') + '</td>' +
         '<td>' + s.batchesDone + ' / ' + s.batchesTotal + '</td><td>' + (s.rowsAffected || 0) + '</td><td class="small">' + esc(s.totalMs ? exact(s.totalMs) : '') + '</td>' +
-        '<td><a class="btn btn-sm btn-outline-secondary" href="' + ZUK.base + ZUK.base + '/api/post-migration/runs/steps/' + s.id + '/script" title="The exact text this run used">⬇</a></td></tr>';
+        '<td><a class="btn btn-sm btn-outline-secondary" href="' + ZUK.base + '/api/post-migration/runs/steps/' + s.id + '/script" title="The exact text this run used">⬇</a></td></tr>';
     }).join('') + '</tbody></table></div>';
 
     var log = $('pm-log');

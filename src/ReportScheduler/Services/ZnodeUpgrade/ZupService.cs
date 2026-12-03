@@ -123,6 +123,42 @@ public sealed class ZupService
         }).ToList();
     }
 
+    /// <summary>
+    /// The shared library as a zip to hand to someone else: each current script under its own file name, prefixed with its step
+    /// ("001_", "002_"...) so the run order survives, plus a README listing order, versions, revision and SHA-256.
+    /// <paramref name="ids"/> limits it to some scripts; null or empty means the whole library (disabled scripts included and marked).
+    /// </summary>
+    public async Task<(byte[] Zip, int Count)> LibraryZipAsync(IReadOnlyCollection<int>? ids, string? user, CancellationToken ct)
+    {
+        var lib = await LibraryAsync(ct);
+        var picked = lib.Select((s, i) => (S: s, Step: i + 1)).Where(x => ids is null || ids.Count == 0 || ids.Contains(x.S.Id)).ToList();
+        if (picked.Count == 0) throw new ZupException(lib.Count == 0 ? "The library has no scripts yet." : "None of the chosen scripts is in the library.");
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
+        {
+            async Task Add(string name, string text) { await using var w = new StreamWriter(zip.CreateEntry(name).Open(), new UTF8Encoding(true)); await w.WriteAsync(text); }
+            var readme = new StringBuilder()
+                .AppendLine("ZnodeUpgrade 9x -> 10x: upgrade scripts")
+                .AppendLine($"Exported {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC by {user ?? "?"}. {picked.Count} of {lib.Count} library script(s).")
+                .AppendLine("Run them in the step order below (the number in front of each file name). To load them into another VishAi,")
+                .AppendLine("upload the files under ZnodeUpgrade > Manage Upgrade Scripts, then check the order there.")
+                .AppendLine()
+                .AppendLine("Step  File  |  From -> To  |  Enabled  |  Revision  |  SHA-256");
+            var width = Math.Max(3, lib.Count.ToString().Length);
+            foreach (var (s, step) in picked)
+            {
+                // one script at a time: the library can hold many large files
+                var r = await _db.ZupRevisions.AsNoTracking().Where(x => x.Id == s.CurrentRevisionId).Select(x => new { x.RevisionNo, x.Sha256, x.Content }).FirstOrDefaultAsync(ct);
+                if (r is null) continue;
+                await Add($"{step.ToString().PadLeft(width, '0')}_{s.FileName}", r.Content);
+                readme.AppendLine($"{step,4}  {s.FileName}  |  {s.FromVersion ?? "?"} -> {s.ToVersion ?? "?"}  |  {(s.Enabled ? "yes" : "NO (disabled)")}  |  r{r.RevisionNo}  |  {r.Sha256}");
+            }
+            await Add("README.txt", readme.ToString());
+        }
+        await _audit.WriteAsync(user, null, null, "ZnodeUpgradeScripts", null, true, 0, $"Downloaded {picked.Count} upgrade script(s) from the shared library as a zip");
+        return (ms.ToArray(), picked.Count);
+    }
+
     /// <summary>One revision with its batches and what each does (objects, temporary tables, version writes), for View/Edit and exclusions.</summary>
     public async Task<object?> RevisionDtoAsync(int revisionId, CancellationToken ct)
     {

@@ -128,6 +128,22 @@ public static class ZupApi
             return Results.File(Bom(r.Content), "application/sql", $"{Path.GetFileNameWithoutExtension(name)}_r{r.RevisionNo}.sql");
         });
 
+        // the current text of a library script under its own file name, ready to share (uploading it elsewhere keeps the name)
+        api.MapGet("/scripts/{id:int}/download", async (int id, ZukDbContext db, CancellationToken ct) =>
+        {
+            var s = await db.ZupScripts.AsNoTracking().Where(x => x.Id == id && !x.IsArchived).Select(x => new { x.FileName, x.CurrentRevisionId }).FirstOrDefaultAsync(ct);
+            var text = s is null ? null : await db.ZupRevisions.AsNoTracking().Where(r => r.Id == s.CurrentRevisionId).Select(r => r.Content).FirstOrDefaultAsync(ct);
+            return s is null || text is null ? Results.NotFound(new { error = "Script not found." }) : Results.File(Bom(text), "application/sql", s.FileName);
+        });
+
+        // the whole library (or ?ids=1,2,3) as a zip, numbered in run order, with a README
+        api.MapGet("/scripts/download.zip", async (string? ids, ZupService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var pick = (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => int.TryParse(x, out var n) ? n : 0).Where(n => n > 0).ToHashSet();
+            var (zip, _) = await svc.LibraryZipAsync(pick, http.User.Identity?.Name, ct);
+            return Results.File(zip, "application/zip", $"ZnodeUpgradeScripts_{DateTime.UtcNow:yyyyMMdd_HHmm}.zip");
+        });
+
         api.MapPost("/scripts/upload", async (ZupUpload[] files, ZupService svc, HttpContext http, CancellationToken ct) =>
         {
             if (files is null || files.Length == 0) return Results.BadRequest(new { error = "Choose one or more .sql files." });

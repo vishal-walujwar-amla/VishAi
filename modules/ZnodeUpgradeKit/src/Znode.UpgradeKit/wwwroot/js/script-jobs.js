@@ -402,7 +402,7 @@
           '<td class="small">' + esc(platText(s.platform)) + '<div>' + esc(s.targetInstance) + ' / ' + esc(s.targetDb) + (s.server ? ' <span class="text-muted">(' + esc(s.server) + ')</span>' : '') + '</div></td>' +
           '<td>' + stepBadge(s.status) + (s.error ? '<div class="sj-err text-danger-emphasis mt-1">' + esc(s.error) + '</div>' : '') + (s.note ? '<div class="small text-muted">' + esc(s.note) + '</div>' : '') + '</td>' +
           '<td>' + (s.attempts || '') + (s.retryCount ? ' <span class="small text-muted">/ ' + (s.retryCount + 1) + '</span>' : '') + '</td><td class="small">' + (s.batchesTotal ? s.batchesDone + ' / ' + s.batchesTotal : '') + '</td><td>' + (s.rowsAffected || '') + '</td>' +
-          '<td class="small">' + esc(s.durationMs ? exact(s.durationMs) : '') + '</td><td><a class="small" href="' + ZUK.base + ZUK.base + '/api/script-jobs/runs/steps/' + s.id + '/script">script</a></td></tr>';
+          '<td class="small">' + esc(s.durationMs ? exact(s.durationMs) : '') + '</td><td><a class="small" href="' + ZUK.base + '/api/script-jobs/runs/steps/' + s.id + '/script">script</a></td></tr>';
       }).join('') + '</tbody></table></div>';
       if (d.logs && d.logs.length) {
         var log = $('sj-log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;

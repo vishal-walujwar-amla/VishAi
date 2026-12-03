@@ -164,6 +164,21 @@ try:
     ids = {s["fileName"]: s["id"] for s in lib if s["fileName"] in FILES}
     others = [s["id"] for s in lib if s["fileName"] not in FILES]
     check(api("POST", "/api/znode-upgrade/scripts/order", {"ids": others + [ids[S1], ids[S2]]})["status"] == 200, "execution order saved")
+    # download to share: one script under its own name, a zip numbered in step order with a README, and the same from the page
+    import io, zipfile
+    r = p.request.get(BASE + f"/api/znode-upgrade/scripts/{ids[S1]}/download")
+    check(r.status == 200 and S1 in (r.headers.get("content-disposition") or "") and r.body().decode("utf-8-sig").replace("\r\n", "\n") == FILES[S1], "one script downloads under its own name with the same text")
+    r = p.request.get(BASE + f"/api/znode-upgrade/scripts/download.zip?ids={ids[S1]},{ids[S2]}")
+    z = zipfile.ZipFile(io.BytesIO(r.body())) if r.status == 200 else None
+    names = sorted(z.namelist()) if z else []
+    check(z and [x.split("_", 1)[1] for x in names if x != "README.txt"] == [S1, S2] and "README.txt" in names and S2 in z.read("README.txt").decode("utf-8-sig"), "zip of the chosen scripts, numbered in step order, with a README: %s" % names)
+    visit("/ZnodeUpgrade/Upgrade")
+    p.evaluate("document.getElementById('zu-lib-box').open = true")
+    p.wait_for_selector(f".zu-share[data-id='{ids[S1]}']", timeout=20000)
+    check(p.locator(f"#zu-lib a[href$='/api/znode-upgrade/scripts/{ids[S1]}/download']").count() == 1 and p.locator("#zu-lib-zip-sel").is_disabled(), "each row has a download button; Download selected waits for a tick")
+    p.check(f".zu-share[data-id='{ids[S2]}']")
+    with p.expect_download() as d: p.click("#zu-lib-zip-sel")
+    check([x.split("_", 1)[1] for x in zipfile.ZipFile(d.value.path()).namelist() if x != "README.txt"] == [S2], "Download selected gives exactly the ticked script")
     visit("/ZnodeUpgrade/Upgrade")
     p.wait_for_function("document.querySelectorAll('#zu-inst option').length > 1", timeout=20000)
     p.select_option("#zu-inst", REF); p.wait_for_function("document.querySelectorAll('#zu-db option').length > 1", timeout=20000)

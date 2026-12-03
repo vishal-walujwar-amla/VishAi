@@ -6,7 +6,7 @@ table, uploads three upgrade files to the shared library, runs them, ignores one
 It removes the files it uploaded at the end.
 """
 import os, subprocess, tempfile, time
-from qa_common import Qa
+from qa_common import Qa, BASE
 
 DB = os.environ.get("QA_ZUP_DB", "ZupQaTgt")
 LOCALDB = r"(localdb)\MSSQLLocalDB"
@@ -91,6 +91,29 @@ others = [s["id"] for s in api("GET", "/scripts")["json"] if s["fileName"] not i
 qa.check(api("POST", "/scripts/order", {"ids": others + [ids[S1], ids[S2], ids[S3]]})["status"] == 200, "execution order set (not by file name)")
 lib = {s["fileName"]: s for s in api("GET", "/scripts")["json"]}
 qa.check(lib[S1]["fromVersion"] == "9.1" and lib[S1]["toVersion"] == "9.2", "versions detected from the file's own checks")
+
+# download to share: one script under its own name, and a zip of chosen scripts numbered in step order with a README
+import io, zipfile
+r = p.request.get(BASE + f"/api/znode-upgrade/scripts/{ids[S2]}/download")
+qa.check(r.status == 200 and S2 in (r.headers.get("content-disposition") or "") and r.body().decode("utf-8-sig").replace("\r\n", "\n") == FILES[S2], "one script downloads under its own name with the same text")
+r = p.request.get(BASE + "/api/znode-upgrade/scripts/download.zip?ids=" + ",".join(str(ids[n]) for n in (S1, S2, S3)))
+z = zipfile.ZipFile(io.BytesIO(r.body())) if r.status == 200 else None
+names = sorted(z.namelist()) if z else []
+steps = {s["fileName"]: s["order"] for s in api("GET", "/scripts")["json"]}
+qa.check(z and len(names) == 4 and "README.txt" in names and all(any(x.endswith("_" + n) for x in names) for n in FILES), "zip of the chosen scripts plus README: %s" % names)
+qa.check(z and [x.split("_", 1)[1] for x in names if x != "README.txt"] == [S1, S2, S3] and all(int(x.split("_")[0]) == steps[x.split("_", 1)[1]] for x in names if x != "README.txt"), "files in the zip are numbered by their step")
+qa.check(z and S3 in z.read("README.txt").decode("utf-8-sig") and "9.1 -> 9.2" in z.read("README.txt").decode("utf-8-sig"), "README lists files and versions")
+qa.check(p.request.get(BASE + "/api/znode-upgrade/scripts/download.zip?ids=999999999").status == 400, "zip of unknown scripts refused")
+qa.visit("/ZnodeUpgrade")
+p.evaluate("document.getElementById('zu-lib-box').open = true")
+p.wait_for_selector(f".zu-share[data-id='{ids[S1]}']", timeout=20000)
+qa.check(p.locator("#zu-lib-zip").is_visible() and p.locator("#zu-lib-zip-sel").is_disabled(), "Download all shown, Download selected waits for a tick")
+qa.check(p.locator(f"#zu-lib a[href='/api/znode-upgrade/scripts/{ids[S1]}/download']").count() == 1, "each row has its own download button")
+p.check(f".zu-share[data-id='{ids[S1]}']"); p.check(f".zu-share[data-id='{ids[S3]}']")
+qa.check(p.inner_text("#zu-lib-sel-n") == "2" and p.locator("#zu-lib-zip-sel").is_enabled(), "ticking scripts enables Download selected (2)")
+with p.expect_download() as d: p.click("#zu-lib-zip-sel")
+dz = zipfile.ZipFile(d.value.path())
+qa.check(sorted(x.split("_", 1)[1] for x in dz.namelist() if x != "README.txt") == sorted([S1, S3]), "Download selected gives exactly the ticked scripts")
 
 # database and version
 qa.visit("/ZnodeUpgrade")

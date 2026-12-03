@@ -889,19 +889,28 @@
   }
   function renderLib() {
     if (!S.lib.length) { $('zu-lib').innerHTML = '<div class="text-muted small">' + (CAN_MANAGE ? 'No scripts yet. Upload the upgrade .sql files once; they are saved and every project uses them.' : 'No scripts yet. An administrator uploads them once.') + '</div>'; return; }
-    $('zu-lib').innerHTML = '<div class="small text-muted mb-1">' + S.lib.length + ' script(s) saved in the library.' + (CAN_MANAGE ? ' Drag a row to change the order.' : '') + '</div><table class="table table-sm align-middle zu-tbl zu-lib-tbl" data-no-sort><thead><tr><th>Step</th><th>File</th><th>From → To</th><th>Check</th><th>Enabled</th><th></th></tr></thead><tbody>' +
+    $('zu-lib').innerHTML = '<div class="d-flex flex-wrap gap-2 align-items-center mb-1"><span class="small text-muted">' + S.lib.length + ' script(s) saved in the library.' + (CAN_MANAGE ? ' Drag a row to change the order.' : '') + '</span>' +
+      '<span class="ms-auto d-flex gap-2"><a class="btn btn-sm btn-outline-secondary no-busy" id="zu-lib-zip" href="/api/znode-upgrade/scripts/download.zip" title="Every script, numbered in step order, with a README, to share with someone">⬇ Download all (.zip)</a>' +
+      '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" id="zu-lib-zip-sel" disabled title="Tick scripts in the Share column first">⬇ Download selected (<span id="zu-lib-sel-n">0</span>)</button></span></div>' +
+      '<table class="table table-sm align-middle zu-tbl zu-lib-tbl" data-no-sort><thead><tr><th><input type="checkbox" class="form-check-input" id="zu-share-all" aria-label="Select every script to download"> Share</th><th>Step</th><th>File</th><th>From → To</th><th>Check</th><th>Enabled</th><th></th></tr></thead><tbody>' +
       S.lib.map(function (s, i) {
         var v = s.validation === 'Ok' ? badge('success', 'OK') : s.validation === 'Warning' ? badge('warning', 'Warning') : badge('danger', 'Blocked');
         var move = CAN_MANAGE ? ' <button type="button" class="btn btn-sm btn-link p-0 zu-up" data-i="' + i + '" aria-label="Move ' + esc(s.fileName) + ' up"' + (i ? '' : ' disabled') + '>▲</button><button type="button" class="btn btn-sm btn-link p-0 zu-down" data-i="' + i + '" aria-label="Move ' + esc(s.fileName) + ' down"' + (i < S.lib.length - 1 ? '' : ' disabled') + '>▼</button>' : '';
-        return '<tr data-i="' + i + '" class="' + (s.enabled ? '' : 'zu-off') + (CAN_MANAGE ? ' zu-drag' : '') + '"' + (CAN_MANAGE ? ' draggable="true" title="Drag to change the order"' : '') + '><td class="text-nowrap">' + (CAN_MANAGE ? '<span class="zu-grip" aria-hidden="true">⠿</span>' : '') + 'Step ' + (i + 1) + move + '</td>' +
+        return '<tr data-i="' + i + '" class="' + (s.enabled ? '' : 'zu-off') + (CAN_MANAGE ? ' zu-drag' : '') + '"' + (CAN_MANAGE ? ' draggable="true" title="Drag to change the order"' : '') + '><td><input type="checkbox" class="form-check-input zu-share" data-id="' + s.id + '" aria-label="Select ' + esc(s.fileName) + ' to download"></td><td class="text-nowrap">' + (CAN_MANAGE ? '<span class="zu-grip" aria-hidden="true">⠿</span>' : '') + 'Step ' + (i + 1) + move + '</td>' +
           '<td>' + esc(s.fileName) + (s.notes ? '<div class="small text-muted">' + esc(s.notes) + '</div>' : '') + '</td>' +
           '<td class="small">' + esc(s.fromVersion || '?') + ' → ' + esc(s.toVersion || '?') + (s.versionsManual ? ' <span class="text-muted">(set by hand)</span>' : s.fromVersion || s.toVersion ? ' <span class="text-muted">(detected)</span>' : '') + '</td>' +
           '<td>' + v + '</td>' +
           '<td>' + (CAN_MANAGE ? '<input type="checkbox" class="form-check-input zu-en" data-id="' + s.id + '" aria-label="Enabled"' + (s.enabled ? ' checked' : '') + '>' : (s.enabled ? 'Yes' : 'No')) + '</td>' +
           '<td class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-secondary zu-edit" data-id="' + s.id + '">' + (CAN_MANAGE ? 'View/Edit' : 'View') + '</button>' +
+          ' <a class="btn btn-sm btn-outline-secondary no-busy" href="/api/znode-upgrade/scripts/' + s.id + '/download" title="Download ' + esc(s.fileName) + '" aria-label="Download ' + esc(s.fileName) + '">⬇</a>' +
           (CAN_MANAGE ? ' <button type="button" class="btn btn-sm btn-outline-danger zu-del" data-id="' + s.id + '" aria-label="Remove">✕</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
     var el = $('zu-lib');
+    var picks = function () { return Array.prototype.slice.call(el.querySelectorAll('.zu-share:checked')).map(function (b) { return b.getAttribute('data-id'); }); };
+    var syncPicks = function () { var n = picks().length; $('zu-lib-sel-n').textContent = n; $('zu-lib-zip-sel').disabled = !n; $('zu-share-all').checked = n === S.lib.length; $('zu-share-all').indeterminate = n > 0 && n < S.lib.length; };
+    el.querySelectorAll('.zu-share').forEach(function (b) { b.onchange = syncPicks; b.addEventListener('mousedown', function (e) { e.stopPropagation(); }); });
+    $('zu-share-all').onchange = function () { var on = this.checked; el.querySelectorAll('.zu-share').forEach(function (b) { b.checked = on; }); syncPicks(); };
+    $('zu-lib-zip-sel').onclick = function () { var ids = picks(); if (ids.length) location.href = '/api/znode-upgrade/scripts/download.zip?ids=' + ids.join(','); };
     el.querySelectorAll('.zu-up,.zu-down').forEach(function (b) { b.onclick = function () { var i = +b.getAttribute('data-i'); moveLib(i, b.classList.contains('zu-up') ? i - 1 : i + 1); }; });
     el.querySelectorAll('.zu-en').forEach(function (b) { b.onchange = function () { api('PUT', '/scripts/' + b.getAttribute('data-id'), { enabled: b.checked }).then(function () { loadLib(); refreshCheck(true); }).catch(function (e) { alert(e.message); }); }; });
     el.querySelectorAll('.zu-edit').forEach(function (b) { b.onclick = function () { openFile({ scriptId: +b.getAttribute('data-id') }); }; });
