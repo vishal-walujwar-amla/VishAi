@@ -5,6 +5,12 @@
 }
 <script>window.ZUK = { base: @Json.Serialize(pathBase), ui: @Json.Serialize(pathBase + "/ZnodeUpgrade") };</script>
 <script src="~/_content/Znode.UpgradeKit/js/zuk-common.js" asp-append-version="true"></script>
+@if (ZupRights.Has(User, ZupRights.View))
+{
+    @* "Znode is upgrading" pop-up on every kit page; a host can add the same two tags to its own layout to show it on all its pages *@
+    <link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/upgrade-notifier.css" asp-append-version="true" />
+    <script src="~/_content/Znode.UpgradeKit/js/upgrade-notifier.js" asp-append-version="true" data-api="@(pathBase)/api/znode-upgrade" data-open="@(pathBase)/ZnodeUpgrade/Upgrade?run={id}"></script>
+}
 <div class="zuk-app">
     <partial name="/Areas/ZnodeUpgrade/Pages/Shared/_ZukNav.cshtml" />
     @RenderBody()

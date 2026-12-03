@@ -227,9 +227,12 @@ public static class ZupApi
                 .OrderByDescending(r => r.Id).Take(20).ToListAsync(ct);
             var resumable = new List<(ZupRun Run, ResumeCheck Check)>();
             foreach (var r in stopped) { var c = await svc.ResumeInfoAsync(r, ct); if (c.Can) resumable.Add((r, c)); }
+            // the client project of each run, for the app-wide "Znode is upgrading" notifier
+            var pids = runs.Concat(resumable.Select(x => x.Run)).Where(r => r.ProjectId != null).Select(r => r.ProjectId!.Value).Distinct().ToList();
+            var projects = await ctx.ZupProjects.AsNoTracking().Where(p => pids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.ClientName, ct);
             return Results.Ok(runs.Select(r => (r, (ResumeCheck?)null)).Concat(resumable.Select(x => (x.Run, (ResumeCheck?)x.Check))).Select(x => new
             {
-                x.Item1.Id, x.Item1.ConnRef, x.Item1.InstanceName, x.Item1.DatabaseName, x.Item1.Status, x.Item1.ProjectId, x.Item1.Stage, x.Item1.TotalSteps, x.Item1.CompletedSteps,
+                x.Item1.Id, x.Item1.ConnRef, x.Item1.InstanceName, x.Item1.DatabaseName, x.Item1.Status, x.Item1.ProjectId, projectName = x.Item1.ProjectId is int pid ? projects.GetValueOrDefault(pid) : null, x.Item1.Stage, x.Item1.TotalSteps, x.Item1.CompletedSteps,
                 x.Item1.ActiveFile, x.Item1.CreatedBy, x.Item1.CreatedUtc, x.Item1.StartedUtc, x.Item1.FinishedUtc,
                 progress = x.Item1.Status == "Running" && x.Item1.ActiveSeq is int a ? ZupNotify.Progress(a, x.Item1.TotalSteps, x.Item1.ActiveFile ?? "")
                     : x.Item2 is { } rc ? $"Stopped at Step {rc.NextSeq} of {x.Item1.TotalSteps}: can be resumed" : null,

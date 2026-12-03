@@ -136,6 +136,19 @@ qa.check(wait_text("#zu-run", "Stopped on error", 90), "run stops at the first e
 qa.check("OmsSavedCart" in p.inner_text("#zu-run") and "Step 3" in p.inner_text("#zu-run"), "failed script and SQL error shown")
 qa.check(wait_text("#zu-context", "ALTER TABLE dbo.OmsSavedCart", 10), "SQL around the failure shown")
 
+# "Znode is upgrading" pop-up on another page (second tab): the waiting run, its database, a link to it, minimise and back
+p2 = qa.ctx.new_page(); p2.goto(BASE + "/Dashboard"); p2.wait_for_load_state("load")
+card = p2.locator(".zun-card.zun-paused")
+try: card.wait_for(timeout=25000); shown = True
+except Exception: shown = False
+qa.check(shown and DB in card.inner_text() and "waiting" in card.inner_text().lower(), "pop-up on another page shows the waiting upgrade and its database")
+if shown and os.environ.get("QA_SHOT"): p2.wait_for_timeout(600); p2.screenshot(path=os.environ["QA_SHOT"])
+qa.check(shown and "run=" in (card.locator("a.zun-open").get_attribute("href") or ""), "pop-up links to the run")
+qa.check(p2.locator(".zun-gear").count() >= 1 and p2.evaluate("getComputedStyle(document.querySelector('.zun-gear')).animationName") == "zun-spin", "pop-up has the animated gear")
+if shown:
+    p2.click("[data-zun=min]"); qa.check(p2.locator(".zun-pill").is_visible() and DB in p2.inner_text(".zun-pill"), "minimise leaves a small pill with the database")
+    p2.click(".zun-pill"); qa.check(p2.locator(".zun-card.zun-paused").is_visible(), "the pill opens the pop-up again")
+
 # ignore this change with a reason
 p.click("#zu-act-ignore"); p.wait_for_selector("#zu-ignore.show")
 qa.check(wait_text("#zu-ignore-body", "Skip only the failed batch", 10), "ignore dialog shows exactly what will be skipped")
@@ -144,6 +157,10 @@ qa.check(wait_text("#zu-ignore-msg", "", 2), "confirmation required")
 p.fill("#zu-ireason", "OmsSavedCart is not used in this 10x project"); p.check("#zu-iconfirm"); p.click("#zu-ignore-go")
 p.wait_for_selector("#zu-ignore.show", state="hidden")
 qa.check(wait_text("#zu-result", "with exclusions", 90), "result says the database reached the version with exclusions")
+try: p2.locator(".zun-card.zun-done").wait_for(timeout=30000); fin = p2.inner_text(".zun-card.zun-done")
+except Exception: fin = ""
+qa.check("finished" in fin.lower() and DB in fin, "when the run ends the pop-up says it finished: %r" % fin[:80])
+p2.close()
 real = sqlcmd("SELECT TOP 1 VersionName FROM ZnodeMultifront ORDER BY 1 DESC", DB)
 qa.check(real == "9.3" and "9.3" in p.inner_text("#zu-current"), "current version re-read with the same query: %s" % real)
 qa.check("Changes Not Applied (1)" in p.inner_text("#zu-result") and "not used in this 10x project" in p.inner_text("#zu-result"), "changes not applied listed with the reason")

@@ -114,6 +114,19 @@ A Content-Security-Policy must allow:
 - inline scripts and styles;
 - `https://cdn.jsdelivr.net`, only when the kit's own layout is used.
 
+### "Znode is upgrading" pop-up
+
+While an upgrade is queued, running or waiting for a decision, every kit page shows a pop-up at the top right. It has the client project, the database, the step, a progress bar and the time so far. When the run ends, it says how it ended for a few seconds. Only users who may open ZnodeUpgrade (`view.znode`) see it.
+
+To show it on **all pages of the host**, not only the kit's, add these two tags to the host's layout for those users. Change the paths if the application runs under a path base.
+
+```html
+<link rel="stylesheet" href="~/_content/Znode.UpgradeKit/css/upgrade-notifier.css" />
+<script src="~/_content/Znode.UpgradeKit/js/upgrade-notifier.js" data-api="/api/znode-upgrade" data-open="/ZnodeUpgrade/Upgrade?run={id}"></script>
+```
+
+The script loads only once per page, so the kit pages don't show it twice.
+
 ## Hangfire
 
 - **`Hangfire: Own`** (default): the kit configures Hangfire storage in `HangfireSchema` and starts a server. Use this only if the host does **not** use Hangfire, because Hangfire's configuration is global per process.

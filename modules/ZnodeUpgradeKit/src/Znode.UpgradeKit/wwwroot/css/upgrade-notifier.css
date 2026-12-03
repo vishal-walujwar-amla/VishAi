@@ -1,0 +1,62 @@
+/* "Znode is upgrading" pop-up (upgrade-notifier.js). Shared by VishAi and Znode UpgradeKit: keep the two copies identical. */
+.zun-host { position: fixed; top: 70px; right: 16px; z-index: 1065; width: min(360px, calc(100vw - 32px)); pointer-events: none; }
+.zun-host > * { pointer-events: auto; }
+.zun-panel { display: flex; flex-direction: column; gap: 8px; animation: zun-in .35s cubic-bezier(.2, .9, .3, 1.2) both; }
+.zun-bar-top { display: flex; align-items: center; justify-content: space-between; padding: .2rem .35rem .2rem .7rem; border-radius: 999px; background: rgba(15, 23, 42, .82); color: #fff; font-size: .75rem; font-weight: 600; letter-spacing: .02em; box-shadow: 0 6px 18px rgba(15, 23, 42, .25); }
+.zun-x { border: 0; background: transparent; color: inherit; width: 26px; height: 26px; border-radius: 50%; font-size: 1.05rem; line-height: 1; cursor: pointer; opacity: .8; }
+.zun-x:hover, .zun-x:focus-visible { opacity: 1; background: rgba(127, 127, 127, .2); }
+
+.zun-card { --zc: #4f46e5; --zc2: #06b6d4; position: relative; overflow: hidden; background: var(--bs-body-bg, #fff); color: var(--bs-body-color, #212529);
+  border: 1px solid var(--bs-border-color, #dee2e6); border-radius: 14px; padding: .7rem .8rem .6rem; box-shadow: 0 14px 38px rgba(15, 23, 42, .28); font-size: .86rem; animation: zun-in .4s cubic-bezier(.2, .9, .3, 1.2) both; }
+.zun-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, var(--zc), var(--zc2), var(--zc)); background-size: 200% 100%; animation: zun-flow 2.2s linear infinite; }
+.zun-card.zun-paused { --zc: #d97706; --zc2: #f59e0b; }
+.zun-card.zun-queued { --zc: #64748b; --zc2: #94a3b8; }
+.zun-card.zun-ok { --zc: #16a34a; --zc2: #22c55e; }
+.zun-card.zun-warn { --zc: #ca8a04; --zc2: #eab308; }
+.zun-card.zun-bad { --zc: #dc2626; --zc2: #f87171; }
+.zun-done::before { animation: none; }
+
+.zun-top { display: flex; gap: .65rem; align-items: flex-start; }
+.zun-icon { position: relative; flex: 0 0 40px; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--zc), var(--zc2)); box-shadow: 0 6px 16px color-mix(in srgb, var(--zc) 45%, transparent); }
+.zun-gear { width: 24px; height: 24px; animation: zun-spin 2.4s linear infinite; }
+.zun-paused .zun-gear, .zun-queued .zun-gear { animation-duration: 6s; }
+.zun-pulse { position: absolute; inset: -4px; border-radius: 15px; border: 2px solid var(--zc); opacity: 0; animation: zun-ring 1.8s ease-out infinite; }
+.zun-check { font-size: 1.3rem; font-weight: 700; animation: zun-pop .45s cubic-bezier(.2, .9, .3, 1.5) both; }
+.zun-head { min-width: 0; flex: 1; }
+.zun-kicker { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--zc); display: flex; align-items: center; gap: .35rem; }
+.zun-dots { display: inline-flex; gap: 3px; }
+.zun-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: zun-dot 1.2s ease-in-out infinite; }
+.zun-dots i:nth-child(2) { animation-delay: .15s; } .zun-dots i:nth-child(3) { animation-delay: .3s; }
+.zun-paused .zun-dots, .zun-queued .zun-dots { display: none; }
+.zun-title { font-size: 1.02rem; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zun-sub { font-size: .76rem; color: var(--bs-secondary-color, #6c757d); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.zun-bar { position: relative; height: 7px; margin: .6rem 0 .35rem; border-radius: 99px; background: var(--bs-tertiary-bg, #eef1f5); overflow: hidden; }
+.zun-bar > span { position: relative; display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--zc), var(--zc2)); transition: width .6s ease; overflow: hidden; }
+.zun-bar > span::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, .55) 50%, transparent 80%); background-size: 200% 100%; animation: zun-shine 1.6s linear infinite; }
+.zun-paused .zun-bar > span::after, .zun-queued .zun-bar > span::after { animation: none; }
+.zun-line { font-size: .8rem; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.zun-foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .4rem; font-size: .74rem; color: var(--bs-secondary-color, #6c757d); }
+.zun-open { font-weight: 600; color: var(--zc); text-decoration: none; white-space: nowrap; }
+.zun-open:hover, .zun-open:focus-visible { text-decoration: underline; }
+
+.zun-pill { display: inline-flex; align-items: center; gap: .45rem; float: right; max-width: 100%; border: 0; border-radius: 999px; padding: .4rem .85rem .4rem .5rem; color: #fff; cursor: pointer; font-size: .8rem; font-weight: 600;
+  background: linear-gradient(135deg, #4f46e5, #06b6d4); box-shadow: 0 8px 22px rgba(79, 70, 229, .4); animation: zun-in .3s ease both; }
+.zun-pill.zun-paused { background: linear-gradient(135deg, #d97706, #f59e0b); }
+.zun-pill .zun-gear { width: 20px; height: 20px; }
+.zun-pill span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@keyframes zun-in { from { opacity: 0; transform: translateY(-12px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes zun-spin { to { transform: rotate(360deg); } }
+@keyframes zun-ring { 0% { opacity: .7; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.25); } }
+@keyframes zun-flow { to { background-position: -200% 0; } }
+@keyframes zun-shine { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes zun-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@keyframes zun-pop { from { transform: scale(.3); opacity: 0; } to { transform: none; opacity: 1; } }
+
+@media (max-width: 576px) { .zun-host { top: auto; bottom: 84px; right: 12px; left: 12px; width: auto; } }
+@media (prefers-reduced-motion: reduce) {
+  .zun-panel, .zun-card, .zun-pill, .zun-check { animation: none; }
+  .zun-gear, .zun-pulse, .zun-dots i, .zun-card::before, .zun-bar > span::after { animation: none; }
+}
+@media print { .zun-host { display: none; } }

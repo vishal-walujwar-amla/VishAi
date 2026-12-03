@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="~/css/migration.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/dock.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/progress.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/upgrade-notifier.css" asp-append-version="true" />
 </head>
 @{
     var path = Context.Request.Path.Value ?? "";
@@ -194,6 +195,10 @@ else
     <script src="~/js/toolkit-fab.js" asp-append-version="true"></script>
     <script src="~/js/dock.js" asp-append-version="true"></script>
     <script src="~/js/progress.js" asp-append-version="true"></script>
+    @if (ReportScheduler.Services.ZnodeUpgrade.ZupRights.Has(User, ReportScheduler.Services.ZnodeUpgrade.ZupRights.View))
+    {
+        <script src="~/js/upgrade-notifier.js" asp-append-version="true"></script>
+    }
 }
 @await RenderSectionAsync("Scripts", required: false)
 </body>

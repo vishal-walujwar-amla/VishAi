@@ -189,10 +189,20 @@ try:
     p.click("#zu-start")
     check(wait_text("#zu-run", "Stopped on error", 90), "the run stops at the failing script")
     check("OmsSavedCart" in p.inner_text("#zu-run"), "the SQL error is shown")
+    # "Znode is upgrading" pop-up on another kit page (second tab)
+    p2 = ctx.new_page(); p2.goto(BASE + "/ZnodeUpgrade/Audit"); p2.wait_for_load_state("load")
+    card = p2.locator(".zun-card.zun-paused")
+    try: card.wait_for(timeout=25000); shown = True
+    except Exception: shown = False
+    check(shown and UPG in card.inner_text() and "/ZnodeUpgrade/Upgrade?run=" in (card.locator("a.zun-open").get_attribute("href") or ""), "pop-up on another kit page shows the waiting upgrade with a link to it")
     p.click("#zu-act-ignore"); p.wait_for_selector("#zu-ignore.show")
     p.fill("#zu-ireason", "OmsSavedCart is not used in this project"); p.check("#zu-iconfirm"); p.click("#zu-ignore-go")
     p.wait_for_selector("#zu-ignore.show", state="hidden")
     check(wait_text("#zu-result", "with exclusions", 90), "result: reached the version with exclusions")
+    try: p2.locator(".zun-card.zun-done").wait_for(timeout=30000); fin = p2.inner_text(".zun-card.zun-done")
+    except Exception: fin = ""
+    check("finished" in fin.lower(), "when the run ends the pop-up says it finished: %r" % fin[:80])
+    p2.close()
     check(sqlcmd("SELECT TOP 1 VersionName FROM ZnodeMultifront ORDER BY ZnodeMultifrontId DESC", UPG) == "9.3", "the database is at 9.3")
     check(sqlcmd("SELECT COUNT(*) FROM sys.tables WHERE name = 'QaUpg3'", UPG) == "1", "batches after the ignored one ran")
     href = p.get_attribute("#zu-result a[href*='report.csv']", "href") or ""

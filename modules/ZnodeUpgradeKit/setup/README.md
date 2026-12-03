@@ -13,6 +13,7 @@ This folder sets up Znode UpgradeKit on a new machine with everything already in
 | `bundle\script-jobs\*.json` | Scheduled script jobs, for reference only (see "After setup"). |
 | `start.ps1` | Starts the application and opens it in the browser. The first start shows the Setup page (database, administrator, scripts). |
 | `setup.ps1` | Optional: the same setup without the browser (unattended installs). |
+| `integration\` | To add the kit to **another application** instead of running it on its own: the NuGet package, `INTEGRATION.md` and a sample (see "Add the kit to another application"). |
 
 > The bundle contains Znode upgrade scripts and client scripts. Keep it on internal shares only. Never put it in a public repository.
 
@@ -64,6 +65,41 @@ $env:ConnectionStrings__ZnodeUpgradeKit = "..."
 4. Browse to the site and finish **Setup**. From another machine, enter the setup token from `App_Data\setup-token.txt`.
    - **Windows sign-in to SQL Server** uses the app pool identity.
    - **After a Configuration change** IIS starts the application again on the next request.
+
+## Add the kit to another application
+
+Use this to show the ZnodeUpgrade pages inside an existing ASP.NET Core application (.NET 8 or 10), with that application's sign-in and layout, instead of running `app\`.
+
+| Item | What it is |
+|---|---|
+| `integration\packages\Znode.UpgradeKit.<version>.nupkg` | The kit as a NuGet package: pages, scripts, styles, APIs and jobs. |
+| `integration\INTEGRATION.md` | The developer guide: registration, rights, settings, layout, path base, Hangfire. |
+| `integration\KIT-README.md` | The kit's reference: every setting of the `ZnodeUpgradeKit` section, pages, permissions. |
+| `integration\sample\EmbedInMyApp\` | A small .NET 8 application that adds the kit with three lines. It uses the package above through its `nuget.config`. |
+
+1. Copy `integration\packages\*.nupkg` to your NuGet feed, or to a folder named in the application's `nuget.config`.
+2. `dotnet add package Znode.UpgradeKit --version <version>`
+3. In `Program.cs`:
+   ```csharp
+   builder.Services.AddZnodeUpgradeKit(builder.Configuration, o => o.AdminRole = "Administrator");
+   // ... after UseAuthentication / UseAuthorization:
+   app.MapRazorPages();
+   app.MapZnodeUpgradeKit();
+   ```
+4. Set `ConnectionStrings:ZnodeUpgradeKit` (user-secrets, environment or key vault). The kit creates its `zup` schema on first start. Its pages are under `/ZnodeUpgrade`.
+
+To load the scripts of `bundle\` into that application's kit database, run the import once against the same database:
+`$env:ConnectionStrings__ZnodeUpgradeKit = "..."; dotnet app\Znode.UpgradeKit.Host.dll setup import --folder bundle`
+
+Try the sample: `cd integration\sample\EmbedInMyApp`, set the connection string with `dotnet user-secrets set ConnectionStrings:ZnodeUpgradeKit "..."`, then `dotnet run`. It needs the .NET 8 SDK.
+
+## Updating a setup folder
+
+From the code repository, bring `app\`, `integration\` and the scripts of an existing folder up to date. `bundle\` and the settings in `app\App_Data` are kept, and no database is needed. Stop the application first.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File modules\ZnodeUpgradeKit\setup\make-setup.ps1 -Out E:\ZnodeUpgradeKit-setup -Update
+```
 
 ## Making a new setup folder (from the code repository)
 

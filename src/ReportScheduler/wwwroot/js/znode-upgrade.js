@@ -527,7 +527,7 @@
     if ($('zu-start')) $('zu-start').onclick = function () {
       if (sr && !confirm('Run #' + sr.id + ' on this database stopped at Step ' + sr.nextSeq + ' and can be resumed.\n\nStart a NEW run instead? Its steps are chosen again from the current version and numbered from Step 1; run #' + sr.id + ' can then no longer be resumed.')) return;
       this.disabled = true; $('zu-start-msg').textContent = 'Starting…';
-      api('POST', '/runs', runBody()).then(function (r) { $('zu-start-msg').textContent = ''; S.prevStatus = 'Queued'; loadRun(r.id); refreshCheck(true); })
+      api('POST', '/runs', runBody()).then(function (r) { $('zu-start-msg').textContent = ''; S.prevStatus = 'Queued'; loadRun(r.id); refreshCheck(true); try { document.dispatchEvent(new CustomEvent('zup:run-started', { detail: { id: r.id } })); } catch (x) { } })
         .catch(function (e) { $('zu-start-msg').innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>' + (e.data && e.data.errors ? list(e.data.errors.slice(1)) : ''); $('zu-start').disabled = false; });
     };
   }
