@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using ReportScheduler.Data;
 using ReportScheduler.Services;
+using ReportScheduler.Services.Performance;
 using ReportScheduler.Services.Monitoring;
 using ReportScheduler.Services.Monitoring.Ai;
 using ReportScheduler.Services.Monitoring.Audit;
@@ -94,6 +95,7 @@ builder.Services.AddScoped<BackupJob>();
 builder.Services.AddScoped<ScheduleManager>();
 builder.Services.AddSingleton<LoginThrottle>();
 builder.Services.AddMemoryCache();
+builder.Services.AddVishAiPerformance();   // compression, static-file caching, slow-request log (Services/Performance)
 // Every account, admin included, is a row in rpt.AppUsers; there is no configuration sign-in path (see AdminProvisioner / AdminCli).
 builder.Services.AddScoped<UserService>();
 builder.Services.AddScoped<AccountLinks>();
@@ -321,6 +323,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 if (behindProxy) app.UseForwardedHeaders();
+app.UseVishAiTiming();
 
 if (!app.Environment.IsDevelopment())
 {
@@ -378,7 +381,8 @@ app.MapPost("/_local/unlock-login", (HttpContext ctx, LoginThrottle throttle) =>
 }).AllowAnonymous();
 
 app.UseHttpsRedirection();
-app.UseStaticFiles();
+app.UseVishAiCompression();
+app.UseStaticFiles(Performance.StaticFiles());
 app.UseRouting();
 app.UseAuthentication();
 // Viewers are read-only: the rules live in ViewerAccess (unit-tested). Checked for every request before any page or endpoint runs.
@@ -429,6 +433,14 @@ ReportScheduler.Services.AzureStorage.AzsApi.MapAzureStorageApi(app);
 app.MapGet("/Migration/Jobs/{**rest}", (string? rest) => Results.Redirect("/ScriptJobs" + (string.IsNullOrEmpty(rest) ? "" : "/" + Uri.EscapeDataString(rest).Replace("%2F", "/")))).RequireAuthorization();
 ReportScheduler.Services.Etl.EtlApi.MapEtlApi(app);
 ReportScheduler.Services.Operations.OperationsApi.MapOperationsApi(app);
+// slow requests (over 800 ms) since the last start, for administrators: what to tune next
+var perf = app.MapGroup("/api/admin/slow-requests").RequireAuthorization("Admin");
+perf.MapGet("", (SlowRequestLog log) => Results.Ok(new { thresholdMs = SlowRequestLog.ThresholdMs, summary = log.Summary(), recent = log.Recent().Take(100) }));
+perf.MapDelete("", (HttpContext http, SlowRequestLog log) =>
+{
+    if (!http.Request.Headers.ContainsKey(MonitorApi.CsrfHeader)) return Results.BadRequest(new { error = "Missing request header." });
+    log.Clear(); return Results.Ok(new { ok = true });
+});
 app.MapHangfireDashboard("/hangfire", new DashboardOptions
 {
     DashboardTitle = "Report Scheduler · Jobs",

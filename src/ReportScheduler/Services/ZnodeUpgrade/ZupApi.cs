@@ -227,12 +227,13 @@ public static class ZupApi
         });
 
         // every run that still holds its database (queued, running or waiting for a decision): the page reopens them after any navigation
-        api.MapGet("/runs/open", async (AppDbContext ctx, ZupService svc, CancellationToken ct) =>
+        api.MapGet("/runs/open", async (bool? light, AppDbContext ctx, ZupService svc, CancellationToken ct) =>
         {
             await svc.SweepAsync(ct);
             var runs = await ctx.ZupRuns.AsNoTracking().Where(r => r.HoldsLock).OrderByDescending(r => r.Id).Take(50).ToListAsync(ct);
             var since = DateTime.UtcNow.AddDays(-14);
-            var stopped = await ctx.ZupRuns.AsNoTracking()
+            // light: only the runs that hold a database (the app-wide pop-up asks on every page); the resumable stopped runs cost a check each
+            var stopped = light == true ? new List<ZupRun>() : await ctx.ZupRuns.AsNoTracking()
                 .Where(r => r.Status == "Stopped" && r.FinishedUtc > since && !ctx.ZupRuns.Any(n => n.TargetKey == r.TargetKey && n.Id > r.Id))
                 .OrderByDescending(r => r.Id).Take(20).ToListAsync(ct);
             var resumable = new List<(ZupRun Run, ResumeCheck Check)>();

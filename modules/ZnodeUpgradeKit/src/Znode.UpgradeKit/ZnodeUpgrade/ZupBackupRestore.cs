@@ -456,6 +456,7 @@ public sealed class ZupDbOpJob
 
     private async Task FinishAsync(ZupDbOp op, string status, string? error, long? ms)
     {
+        ZupService.ForgetDatabaseLists();   // a restored or new database shows in the lists at once
         op.Status = status; op.FinishedUtc = DateTime.UtcNow; op.DurationMs = ms ?? op.DurationMs; op.SecretProtected = null;   // the SAS token is not kept
         if (status == "Completed") op.Percent = 100;
         op.Error = error is null ? null : ZupText.Sanitize(error, 3900);

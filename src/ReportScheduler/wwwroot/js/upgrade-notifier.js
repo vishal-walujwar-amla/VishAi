@@ -96,7 +96,7 @@
   function poll() {
     clearTimeout(timer);
     if (stopped) return;
-    get('/runs/open').then(function (all) {
+    get('/runs/open?light=true').then(function (all) {
       var now = (all || []).filter(function (r) { return r.status === 'Queued' || r.status === 'Running' || r.status === 'Paused'; });
       var ids = {};
       now.forEach(function (r) { ids[r.id] = true; if (!seen[r.id]) { seen[r.id] = r; if (minimized) { minimized = false; try { sessionStorage.setItem(KEY, '0'); } catch (x) { } } } else seen[r.id] = r; });

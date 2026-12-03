@@ -74,9 +74,23 @@ public sealed class ZupService
 
     public async Task<string> InstanceNameAsync(string connRef, CancellationToken ct) => (await _resolver.ResolveAsync(connRef, null, ct))?.Name ?? connRef;
 
+    // The database list of an instance, kept 30 s: every ZnodeUpgrade, Post Migration and Script Jobs page asks for it, and listing with
+    // HAS_DBACCESS wakes every database (auto-closed ones too), which takes seconds on a large or idle server. A finished restore clears it.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, List<string> List)> DbListCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan DbListFor = TimeSpan.FromSeconds(30);
+    public static void ForgetDatabaseLists() => DbListCache.Clear();
+
     public async Task<List<string>> DatabasesAsync(string? connRef, CancellationToken ct)
     {
         if (!IsValidRef(connRef)) throw new ZupException("Choose one of the added database instances.");
+        if (DbListCache.TryGetValue(connRef!, out var hit) && DateTime.UtcNow - hit.At < DbListFor) return hit.List.ToList();
+        var fresh = await ReadDatabasesAsync(connRef!, ct);
+        DbListCache[connRef!] = (DateTime.UtcNow, fresh);
+        return fresh.ToList();
+    }
+
+    private async Task<List<string>> ReadDatabasesAsync(string connRef, CancellationToken ct)
+    {
         var e = await _resolver.ResolveAsync(connRef, null, ct) ?? throw new ZupException("That instance is not available any more.");
         var b = new SqlConnectionStringBuilder(e.Connection.ConnectionString) { ApplicationName = ZupText.AppName };
         await using var c = new SqlConnection(b.ConnectionString); await c.OpenAsync(ct);

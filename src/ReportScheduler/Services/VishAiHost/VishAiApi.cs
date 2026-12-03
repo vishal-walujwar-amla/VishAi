@@ -23,6 +23,14 @@ public static class VishAiApi
     public static void MapVishAiApi(this WebApplication app)
     {
         var api = app.MapGroup("/api/vishai").RequireAuthorization();
+        // a change to the knowledge or memory shows in /status at once (its counts are cached a minute)
+        api.AddEndpointFilter(async (ctx, next) =>
+        {
+            var result = await next(ctx);
+            if (!HttpMethods.IsGet(ctx.HttpContext.Request.Method) && !ctx.HttpContext.Request.Path.StartsWithSegments("/api/vishai/chat"))
+                ctx.HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>().Remove("vishai:status-counts");
+            return result;
+        });
         api.AddEndpointFilter(async (ctx, next) =>
         {
             var req = ctx.HttpContext.Request;
@@ -30,14 +38,20 @@ public static class VishAiApi
             return await next(ctx);
         });
 
-        api.MapGet("/status", async (HttpContext http, VishAiService svc, AiConfig ai, AppDbContext db, CancellationToken ct) =>
+        api.MapGet("/status", async (HttpContext http, VishAiService svc, AiConfig ai, AppDbContext db, Microsoft.Extensions.Caching.Memory.IMemoryCache cache, CancellationToken ct) =>
         {
             var s = await svc.GetSettingsAsync(ct);
             var key = (await ai.GetAsync(ct)).ApiKey;
+            // every page asks for this (the assistant widget): the three counts are kept a minute instead of counting the tables each time
+            var counts = await Microsoft.Extensions.Caching.Memory.CacheExtensions.GetOrCreateAsync(cache, "vishai:status-counts", async e =>
+            {
+                e.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);
+                return (Docs: await db.VishAiDocuments.CountAsync(ct), Mems: await db.VishAiMemories.CountAsync(ct), Chunks: await db.VishAiChunks.CountAsync(ct));
+            });
             return Results.Ok(new
             {
                 s.Enabled, s.Name, s.Organisation, s.WebSearch, configured = !string.IsNullOrWhiteSpace(key), canTeach = CanTeach(http),
-                documents = await db.VishAiDocuments.CountAsync(ct), memories = await db.VishAiMemories.CountAsync(ct), chunks = await db.VishAiChunks.CountAsync(ct)
+                documents = counts.Docs, memories = counts.Mems, chunks = counts.Chunks
             });
         });
 

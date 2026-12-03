@@ -74,6 +74,10 @@ internal static class HostWeb
     {
         builder.Services.AddAntiforgery(o => { o.Cookie.Name = "zuk.af"; o.Cookie.SameSite = SameSiteMode.Strict; o.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always; });
         builder.Services.AddHsts(o => { o.MaxAge = TimeSpan.FromDays(365); o.IncludeSubDomains = true; });
+        // scripts, styles and API JSON are compressed; pages are not (they carry the anti-forgery token: BREACH)
+        builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>(); o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>(); });
+        builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+        builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
         // setup uploads a setup zip (the scripts are about 40 MB compressed)
         builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 300L * 1024 * 1024);
         if (builder.Configuration.GetValue<bool>("Hosting:BehindProxy"))
@@ -138,7 +142,9 @@ internal static class HostWeb
             h["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
             await next();
         });
-        app.UseStaticFiles();
+        app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/_content") || ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/hangfire/js") || ctx.Request.Path.StartsWithSegments("/hangfire/css"), b => b.UseResponseCompression());
+        // a URL with ?v= (asp-append-version) changes with the file: kept a year; anything else is revalidated
+        app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = c.Context.Request.Query.ContainsKey("v") ? "public, max-age=31536000, immutable" : "no-cache" });
         app.UseRouting();
         app.MapGet("/healthz", () => Results.Text("ok")).AllowAnonymous();
     }

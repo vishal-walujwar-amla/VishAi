@@ -2,8 +2,9 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /s
 COPY src/ src/
-RUN dotnet restore src/Znode.UpgradeKit.Host/Znode.UpgradeKit.Host.csproj
-RUN dotnet publish src/Znode.UpgradeKit.Host/Znode.UpgradeKit.Host.csproj -c Release -o /app --no-restore -p:TargetFramework=net10.0
+RUN dotnet restore src/Znode.UpgradeKit.Host/Znode.UpgradeKit.Host.csproj -r linux-x64 -p:PublishReadyToRun=true
+# ReadyToRun: precompiled, so the first requests after a start do not wait for the JIT
+RUN dotnet publish src/Znode.UpgradeKit.Host/Znode.UpgradeKit.Host.csproj -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true -o /app --no-restore -p:TargetFramework=net10.0
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 # ICU for culture-aware text, tzdata for the time zones of scheduled script jobs

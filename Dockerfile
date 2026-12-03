@@ -7,9 +7,10 @@ WORKDIR /src
 # Copy all source projects, including VishAi.Brain
 COPY src/ src/
 # Restore all referenced project dependencies
-RUN dotnet restore src/ReportScheduler/ReportScheduler.csproj
+RUN dotnet restore src/ReportScheduler/ReportScheduler.csproj -r linux-x64 -p:PublishReadyToRun=true
 # Publish the application
-RUN dotnet publish src/ReportScheduler/ReportScheduler.csproj -c Release -o /app --no-restore
+# ReadyToRun: precompiled, so the first requests after a start (every deployment) do not wait for the JIT
+RUN dotnet publish src/ReportScheduler/ReportScheduler.csproj -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true -o /app --no-restore
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 # ICU + tzdata: the app uses culture formatting and Windows/IANA time-zone ids (the base image ships neither).
