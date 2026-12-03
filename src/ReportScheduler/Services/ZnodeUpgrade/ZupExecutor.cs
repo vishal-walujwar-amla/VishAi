@@ -92,7 +92,7 @@ public sealed class ZupExecutor
         else if (!atomic) await LogAsync(run.Id, step.Seq, "warn", $"Cannot run as one transaction because SQL Server refuses these statements inside one ({string.Join("; ", blockers.Take(5))}). It runs batch by batch: if it fails, the batches before the failure stay applied.");
 
         // the prerequisite version, read with the same query, before a script that starts from a known version
-        if (step.FromVersion is not null && step.StartBatch <= 1)
+        if (ZupVersion.Known(step.FromVersion) is not null && step.StartBatch <= 1)
         {
             ZupVersionInfo? now = null; string? why = null;
             try { await using var vc = await _open(ct); now = await ZupVersion.ReadAsync(vc, ct); } catch (ZupException ex) { why = ex.Message; }

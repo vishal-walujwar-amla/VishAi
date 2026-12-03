@@ -107,7 +107,7 @@ public sealed class ZupService
         return ids.Count == 0 ? new() : await _db.ZupRevisions.AsNoTracking().Where(r => ids.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.Content, ct);
     }
 
-    internal static LibItem Item(ZupScript s, RevMeta? r) => new(s.Id, s.FileName, s.Seq, s.Enabled, s.FromVersion, s.ToVersion, r?.Validation ?? "Blocked");
+    internal static LibItem Item(ZupScript s, RevMeta? r) => new(s.Id, s.FileName, s.Seq, s.Enabled, ZupVersion.Known(s.FromVersion), ZupVersion.Known(s.ToVersion), r?.Validation ?? "Blocked");
 
     public async Task<List<object>> ScriptListAsync(CancellationToken ct)
     {
@@ -243,7 +243,7 @@ public sealed class ZupService
         _db.ZupRevisions.RemoveRange(others.Where(r => !used.Contains(r.Id)));
         await _db.SaveChangesAsync(ct);
         s.RevisionCount = await _db.ZupRevisions.CountAsync(r => r.ScriptId == s.Id, ct);
-        if (!s.VersionsManual) { s.FromVersion = rev.DetectedFrom; s.ToVersion = rev.DetectedTo; }
+        if (!s.VersionsManual) { s.FromVersion = ZupVersion.Known(rev.DetectedFrom); s.ToVersion = ZupVersion.Known(rev.DetectedTo); }
         s.ModifiedBy = user; s.ModifiedUtc = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
         await _audit.WriteAsync(user, null, null, "ZnodeUpgradeScripts", null, true, 0, $"Replaced upgrade script {s.FileName} by upload (sha {rev.Sha256[..12]})");
@@ -256,7 +256,7 @@ public sealed class ZupService
         var rev = NewRevision(s.Id, no, content, size, comment, user);
         _db.ZupRevisions.Add(rev); await _db.SaveChangesAsync(ct);
         s.CurrentRevisionId = rev.Id; s.RevisionCount = no;
-        if (!s.VersionsManual) { s.FromVersion = rev.DetectedFrom; s.ToVersion = rev.DetectedTo; }
+        if (!s.VersionsManual) { s.FromVersion = ZupVersion.Known(rev.DetectedFrom); s.ToVersion = ZupVersion.Known(rev.DetectedTo); }
         if (no > 1) { s.ModifiedBy = user; s.ModifiedUtc = DateTime.UtcNow; }
         await _db.SaveChangesAsync(ct);
         return rev;
@@ -283,7 +283,7 @@ public sealed class ZupService
         if (b.UseDetected == true)
         {
             var r = await _db.ZupRevisions.AsNoTracking().FirstAsync(x => x.Id == s.CurrentRevisionId, ct);
-            s.VersionsManual = false; s.FromVersion = r.DetectedFrom; s.ToVersion = r.DetectedTo;
+            s.VersionsManual = false; s.FromVersion = ZupVersion.Known(r.DetectedFrom); s.ToVersion = ZupVersion.Known(r.DetectedTo);
         }
         else if (b.FromVersion is not null || b.ToVersion is not null)
         {
@@ -514,7 +514,7 @@ public sealed class ZupService
             var r = p.Revs[s.Id];
             var st = new ZupRunStep
             {
-                RunId = run.Id, Seq = ++seq, ScriptId = s.Id, RevisionId = r.Id, RevisionNo = r.RevisionNo, FileName = s.FileName, Sha256 = r.Sha256, FromVersion = s.FromVersion, ToVersion = s.ToVersion,
+                RunId = run.Id, Seq = ++seq, ScriptId = s.Id, RevisionId = r.Id, RevisionNo = r.RevisionNo, FileName = s.FileName, Sha256 = r.Sha256, FromVersion = ZupVersion.Known(s.FromVersion), ToVersion = ZupVersion.Known(s.ToVersion),
                 Status = skipped.ContainsKey(s.Id) ? "Skipped" : "Pending", Note = skipped.GetValueOrDefault(s.Id)   // BatchesTotal is set when the step runs
             };
             if (excl.TryGetValue(s.Id, out var ex)) { st.ExcludedBatches = string.Join(",", ex.Batches!.Distinct().OrderBy(x => x)); st.ExclusionReason = ex.Reason!.Trim(); }
@@ -609,7 +609,7 @@ public sealed class ZupService
             else
             {
                 text = $"Step {st.Seq} ({st.FileName}) now uses the latest revision {r.RevisionNo} (was {st.RevisionNo}): the file was replaced or edited after the run was created.";
-                st.RevisionId = r.Id; st.RevisionNo = r.RevisionNo; st.Sha256 = r.Sha256; st.FromVersion = s.FromVersion; st.ToVersion = s.ToVersion; st.BatchesTotal = 0;
+                st.RevisionId = r.Id; st.RevisionNo = r.RevisionNo; st.Sha256 = r.Sha256; st.FromVersion = ZupVersion.Known(s.FromVersion); st.ToVersion = ZupVersion.Known(s.ToVersion); st.BatchesTotal = 0;
             }
             _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = st.Seq, Level = "warn", Text = text });
         }
@@ -653,7 +653,7 @@ public sealed class ZupService
         if (b.NoTransaction != step.NoTransaction) note += b.NoTransaction ? " Runs without the protecting transaction." : " Runs as one transaction again.";
         step.NoTransaction = b.NoTransaction;
         // a re-check only: the batches already ran, only the checkpoint after them is repeated
-        if (start == plan.MaxStart && step.FailureKind == "check" && step.FromVersion is not null) note += " (The prerequisite check is skipped because batches already ran.)";
+        if (start == plan.MaxStart && step.FailureKind == "check" && ZupVersion.Known(step.FromVersion) is not null) note += " (The prerequisite check is skipped because batches already ran.)";
         _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = note });
         foreach (var w in warnings) _db.ZupRunLogs.Add(new ZupRunLog { RunId = runId, Seq = step.Seq, Level = "warn", Text = "Accepted: " + w });
         await RefreshPendingStepsAsync(runId, step.Id, ct);

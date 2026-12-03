@@ -82,6 +82,9 @@ public static class ZupVersion
     private static string? Text(object v) => v is DBNull ? null : Convert.ToString(v, CultureInfo.InvariantCulture)?.Trim();
 
     /// <summary>Two VersionName values name the same version (trimmed, case-insensitive). An empty value never matches.</summary>
+    /// <summary>A version a script records, or null when there is none: an empty or blank value never becomes a checkpoint.</summary>
+    public static string? Known(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+
     public static bool Same(string? a, string? b) =>
         !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 

@@ -83,6 +83,19 @@ public class ZnodeUpgradeTests
         Assert.Contains("OtherDb", usesOther.Batch(1)!.UseTargets);
     }
 
+    [Fact]
+    public void An_empty_version_literal_is_never_a_start_version()
+    {
+        // the 9.9.2 -> 10x compatible-changes script guards a missing record with VersionName = '' and writes no version of its own
+        var f = ZupFacts.Of(BatchSplitter.Split("IF NOT EXISTS (SELECT 1 FROM ZnodeMultifront WHERE VersionName = '') PRINT 'ok';\nGO\nALTER TABLE dbo.ZnodeUser ADD X int;"));
+        Assert.Null(f.From); Assert.Null(f.To); Assert.DoesNotContain("", f.Compared);
+        var g = ZupFacts.Of(BatchSplitter.Split("IF EXISTS (SELECT 1 FROM ZnodeMultifront WHERE VersionName = '9.6') AND NOT EXISTS (SELECT 1 FROM ZnodeMultifront WHERE VersionName = '')\n  INSERT INTO ZnodeMultifront (VersionName) VALUES ('9.7');"));
+        Assert.Equal("9.6", g.From); Assert.Equal("9.7", g.To);
+        var dyn = ZupFacts.Of(BatchSplitter.Split("DECLARE @s nvarchar(max) = 'SELECT CASE WHEN EXISTS (SELECT 1 FROM ZnodeMultifront WHERE VersionName LIKE ''Znode_Multifront_9_9%'') THEN 1 ELSE 0 END'; EXEC (@s);"));
+        Assert.Null(dyn.From); Assert.DoesNotContain("", dyn.Compared);   // the real 9.9.2 -> 10x script: a check inside dynamic SQL is not a start version
+        Assert.Null(ZupVersion.Known("")); Assert.Null(ZupVersion.Known("  ")); Assert.Null(ZupVersion.Known(null)); Assert.Equal("9.9.2", ZupVersion.Known(" 9.9.2 "));
+    }
+
     // ------------------------------------------------------------------ which scripts apply
     private static readonly List<LibItem> Lib = new()
     {

@@ -61,6 +61,8 @@ public static class ZupFacts
                 if (at < values.Count && Regex.Match(values[at].Trim(), @"^N?'((?:[^']|'')*)'$") is { Success: true } lit) written.Add(Lit(lit.Groups[1].Value));
             }
         }
+        // an empty literal (VersionName = '' as a guard for a missing record) is not a version
+        compared.RemoveAll(string.IsNullOrWhiteSpace); written.RemoveAll(string.IsNullOrWhiteSpace);
         var to = written.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         f.To = to.Count == 1 ? to[0] : null;
         f.Compared = compared.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
