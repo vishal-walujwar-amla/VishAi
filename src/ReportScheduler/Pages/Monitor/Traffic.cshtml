@@ -39,10 +39,10 @@
     <div class="trf-filters card card-body py-2 mb-3">
         <div class="d-flex flex-wrap gap-3 align-items-center">
             <div class="btn-group btn-group-sm" role="group" aria-label="Time range" id="trf-range"></div>
-            <label class="d-flex align-items-center gap-1 small mb-0">Server
-                <select id="trf-target" class="form-select form-select-sm w-auto va-sel-fit"><option value="">All servers</option></select></label>
-            <label class="d-flex align-items-center gap-1 small mb-0">Database
-                <select id="trf-db" class="form-select form-select-sm w-auto va-sel-fit"><option value="">All databases</option></select></label>
+            <details class="trf-pick" id="trf-pick">
+                <summary class="btn btn-sm btn-outline-secondary" id="trf-pick-btn">Servers &amp; databases: All</summary>
+                <div class="trf-pick-panel" id="trf-pick-panel" role="group" aria-label="Servers and databases to show"></div>
+            </details>
             <label class="d-flex align-items-center gap-1 small mb-0">Measure
                 <select id="trf-metric" class="form-select form-select-sm w-auto"></select></label>
             <div class="form-check form-switch small mb-0">

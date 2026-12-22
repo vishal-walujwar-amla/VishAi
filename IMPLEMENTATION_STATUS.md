@@ -3,7 +3,13 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
-## Completed 2026-12-22 (later): DBA Intelligence on Azure SQL Database; Database traffic speed and clarity (not committed)
+## Completed 2026-12-22 (last): Database traffic servers & databases checklist (deployed `vishai:2026-12-22-traffic-filter`)
+- Asked: checkboxes per server to filter traffic out, and database-level requests shown when an instance has many databases, in a simpler way.
+- One "Servers & databases" checklist replaced the Server and Database drop-downs: a box per server and per database with requests ↑ / responses ↓, Only / Show all / Untick all; the API takes `hide=<id>` / `hide=<id>:<db>` (`TrafficHide`, `TrafficReport.Without`) and returns `allDatabases` for the checklist. The Databases tab shows requests and responses per database.
+- Tests: `TrafficSpeedTests` +3 (hide parsing, key, per-database totals); all 116 traffic tests pass; browser `qa_traffic.py` 59/59 on scratch LocalDB `VishAiTrafficQa`.
+- Git: the earlier work of the day is commit 87ac2da (pushed to `feature/znode-upgrade` and `main`); this checklist is committed after it.
+
+## Completed 2026-12-22 (later): DBA Intelligence on Azure SQL Database; Database traffic speed and clarity (commit 87ac2da)
 - Asked: DBA assistance showed "Unsupported" for Azure SQL Database; the traffic page was slow for all databases and then failed with "Could not load the traffic: HTTP 500"; country-level points could be zoomed to street level; flows showed "<1/h" or "No traffic with a place" with the measure "Connections opened"; make it simpler.
 - Azure SQL Database: every DBA collector applies (backups from `sys.dm_database_backups` judged on recency, database space against its maximum size, perf/waits/file IO/log, blocking, deadlocks from master telemetry or database XE, queries, indexes, configuration); a logical server (master) reads each database. Details: `docs/dba/IMPLEMENTATION-STATUS.md`.
 - Traffic HTTP 500 = SQL timeout (Error -2) of the report query on the overloaded application database (THREADPOOL waits; a 24 h view took 16-64 s). Fix: hourly roll-up `rpt.TrafficHourly` (migration `traf-003-hourly-rollup`, `TrafficRollup`), single-threaded queries, one shared calculation per view per minute (`SharedResultCache`), 503 with a plain message instead of 500, parallel DNS in `/config` (was 23 s).
@@ -298,19 +304,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-22 12:12 build: Build succeeded. | 0 Error(s)
-- 2026-12-22 12:12 tests: not run
+- 2026-12-22 15:24 build: Build succeeded. | 0 Error(s)
+- 2026-12-22 15:24 tests: Passed!  - Failed:     0, Passed:  1903, Skipped:     0, Total:  1903, Duration: 18 m 17 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - docs\traffic\README.md (2026-12-22 11:44)
-  - tests\qa\qa_traffic.py (2026-12-22 11:42)
-  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-22 11:41)
-  - src\ReportScheduler\wwwroot\js\traffic-globe.js (2026-12-22 11:40)
-  - tests\ReportScheduler.Tests\TrafficTests.cs (2026-12-22 11:32)
-  - src\ReportScheduler\wwwroot\css\traffic.css (2026-12-22 11:31)
-  - src\ReportScheduler\Pages\Monitor\Traffic.cshtml (2026-12-22 11:31)
-  - src\ReportScheduler\Services\Performance\Performance.cs (2026-12-22 11:25)
-  - src\ReportScheduler\Program.cs (2026-12-22 11:24)
-  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficMap.cs (2026-12-22 11:24)
-  - src\ReportScheduler\wwwroot\data\globe\3\7\7.jpg (2026-12-22 11:24)
-  - src\ReportScheduler\wwwroot\data\globe\3\7\6.jpg (2026-12-22 11:24)
+  - docs\traffic\README.md (2026-12-22 14:53)
+  - tests\qa\qa_traffic.py (2026-12-22 14:51)
+  - tests\ReportScheduler.Tests\TrafficSpeedTests.cs (2026-12-22 14:50)
+  - src\ReportScheduler\wwwroot\css\traffic.css (2026-12-22 14:49)
+  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-22 14:49)
+  - src\ReportScheduler\Pages\Monitor\Traffic.cshtml (2026-12-22 14:48)
+  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficReport.cs (2026-12-22 14:48)
+  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficApi.cs (2026-12-22 14:47)
+  - docs\dba\RULE-CATALOG.md (2026-12-22 12:59)
+  - docs\dba\IMPLEMENTATION-STATUS.md (2026-12-22 12:39)
+  - src\ReportScheduler\Services\Dba\DbaCollection.cs (2026-12-22 12:39)
+  - src\ReportScheduler\Services\Dba\DbaAzure.cs (2026-12-22 12:39)
 <!-- HANDOFF:VERIFY:END -->

@@ -45,6 +45,43 @@ public sealed record SourceDto(string Key, string Kind, string Label, string? Is
 public sealed record FlowDto(string Source, int TargetId, string Database, TrafficTotals Totals);
 public sealed record GroupDto(string Key, TrafficTotals Totals);
 public sealed record ServerDbDto(int TargetId, string Database, TrafficTotals Totals);
+
+/// <summary>Servers and databases the person unticked: "3" leaves out server 3, "3:Sales" one database of it.</summary>
+public sealed class TrafficHide
+{
+    public const int MaxItems = 500;
+    private readonly HashSet<int> _servers = new();
+    private readonly HashSet<(int, string)> _dbs = new();
+    public List<string> Items { get; } = new();
+    public bool IsEmpty => Items.Count == 0;
+
+    public static TrafficHide Parse(IEnumerable<string>? items)
+    {
+        var h = new TrafficHide();
+        foreach (var raw in (items ?? Array.Empty<string>()).Take(MaxItems))
+        {
+            var s = (raw ?? "").Trim(); if (s.Length == 0) continue;
+            var colon = s.IndexOf(':');
+            var idText = colon < 0 ? s : s[..colon];
+            if (!int.TryParse(idText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id)) continue;
+            if (colon < 0) { if (h._servers.Add(id)) h.Items.Add(id.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+            else
+            {
+                var db = s[(colon + 1)..];
+                if (db.Length > 128) continue;
+                if (h._dbs.Add((id, db.ToUpperInvariant()))) h.Items.Add(id.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + db);
+            }
+        }
+        h.Items.Sort(StringComparer.OrdinalIgnoreCase);
+        return h;
+    }
+
+    public bool HidesServer(int targetId) => _servers.Contains(targetId);
+    public bool Hides(int targetId, string? database) => _servers.Contains(targetId) || _dbs.Contains((targetId, (database ?? "").ToUpperInvariant()));
+    /// <summary>Stable text for the shared-calculation key.</summary>
+    public string Key => string.Join("\u001f", Items).ToUpperInvariant();
+}
+
 public sealed record TimePointDto(DateTime T, string K, long Req, long Resp, long BytesIn, long BytesOut, long CpuMs, long Reads, long Writes, long Connects);
 public sealed record ClientDto(int TargetId, string Addr, string Host, string Program, string Login, string Database, string Source, string Kind, string? Iso, TrafficTotals Totals);
 
@@ -62,6 +99,10 @@ public sealed class TrafficReportDto
     public List<FlowDto> Flows { get; set; } = new();
     public List<GroupDto> Servers { get; set; } = new();
     public List<ServerDbDto> Databases { get; set; } = new();
+    /// <summary>Every database of the period with its totals, before the servers and databases the person unticked were left out (the checklist).</summary>
+    public List<ServerDbDto> AllDatabases { get; set; } = new();
+    /// <summary>What was left out, as sent ("3" = a whole server, "3:Sales" = one database).</summary>
+    public List<string> Hidden { get; set; } = new();
     public List<GroupDto> Apps { get; set; } = new();
     public List<GroupDto> Logins { get; set; } = new();
     public List<TimePointDto> Timeline { get; set; } = new();
@@ -88,15 +129,6 @@ public static class TrafficReport
         var places = rows.Select(r => r.ClientAddr).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(a => a, placeOf, StringComparer.OrdinalIgnoreCase);
         var list = externalOnly ? rows.Where(r => places[r.ClientAddr].Kind is not (PlaceKind.Local or PlaceKind.Private)).ToList() : rows.ToList();
 
-        TrafficTotals Sum(IEnumerable<TrafficRow> g)
-        {
-            var t = new TrafficTotals();
-            var bySessions = new Dictionary<DateTime, int>();
-            foreach (var r in g) { t.Add(r); bySessions[r.T] = bySessions.GetValueOrDefault(r.T) + r.Sessions; }
-            t.Sessions = bySessions.Count == 0 ? 0 : bySessions.Values.Max();
-            return t;
-        }
-
         dto.Totals = Sum(list);
         var clientKey = (TrafficRow r) => (r.ClientAddr.ToLowerInvariant(), r.Host.ToLowerInvariant(), r.Program, r.Login.ToLowerInvariant());
         dto.Clients = list.Select(clientKey).Distinct().Count();
@@ -111,7 +143,7 @@ public static class TrafficReport
         dto.Flows = list.GroupBy(r => (places[r.ClientAddr].Key, r.TargetId, r.Database)).Select(g => new FlowDto(g.Key.Key, g.Key.TargetId, g.Key.Database, Sum(g)))
             .OrderByDescending(f => f.Totals.Req).ToList();
         dto.Servers = list.GroupBy(r => r.TargetId).Select(g => new GroupDto(g.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), Sum(g))).OrderByDescending(g => g.Totals.Req).ToList();
-        dto.Databases = list.GroupBy(r => (r.TargetId, r.Database)).Select(g => new ServerDbDto(g.Key.TargetId, g.Key.Database, Sum(g))).OrderByDescending(g => g.Totals.Req).ToList();
+        dto.Databases = DatabasesOf(list);
         dto.Apps = list.GroupBy(r => r.Program.Length == 0 ? "(no application name)" : r.Program).Select(g => new GroupDto(g.Key, Sum(g))).OrderByDescending(g => g.Totals.Req).Take(50).ToList();
         dto.Logins = list.GroupBy(r => r.Login.Length == 0 ? "(unknown)" : r.Login, StringComparer.OrdinalIgnoreCase).Select(g => new GroupDto(g.Key, Sum(g))).OrderByDescending(g => g.Totals.Req).Take(50).ToList();
 
@@ -132,6 +164,24 @@ public static class TrafficReport
     }
 
     /// <summary>Reads the stored buckets of a period, summed per client key and time step, plus the buckets still open in memory.</summary>
+    /// <summary>Adds rows up; sessions are the busiest step's sum, not a total.</summary>
+    internal static TrafficTotals Sum(IEnumerable<TrafficRow> g)
+    {
+        var t = new TrafficTotals();
+        var bySessions = new Dictionary<DateTime, int>();
+        foreach (var r in g) { t.Add(r); bySessions[r.T] = bySessions.GetValueOrDefault(r.T) + r.Sessions; }
+        t.Sessions = bySessions.Count == 0 ? 0 : bySessions.Values.Max();
+        return t;
+    }
+
+    /// <summary>The rows minus unticked servers and databases.</summary>
+    public static List<TrafficRow> Without(List<TrafficRow> rows, TrafficHide hidden) =>
+        hidden.IsEmpty ? rows : rows.Where(r => !hidden.Hides(r.TargetId, r.Database)).ToList();
+
+    /// <summary>Totals per server and database, busiest first.</summary>
+    public static List<ServerDbDto> DatabasesOf(IEnumerable<TrafficRow> rows) =>
+        rows.GroupBy(r => (r.TargetId, r.Database)).Select(g => new ServerDbDto(g.Key.TargetId, g.Key.Database, Sum(g))).OrderByDescending(g => g.Totals.Req).ToList();
+
     public static async Task<List<TrafficRow>> ReadAsync(AppDbContext db, IEnumerable<TrafficBucket> open, DateTime fromUtc, int stepMinutes, int? targetId, string? database, CancellationToken ct)
     {
         var rows = new List<TrafficRow>();

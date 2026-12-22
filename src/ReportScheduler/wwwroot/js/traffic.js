@@ -21,9 +21,12 @@
   ];
   var SERIES = ['var(--trf-s1)', 'var(--trf-s2)', 'var(--trf-s3)', 'var(--trf-s4)', 'var(--trf-s5)'];
 
-  var KEEP = ['range', 'target', 'db', 'metric', 'external', 'region', 'mapMode', 'side', 'detail', 'base', 'proj', 'motion'];
-  var S = { range: '24h', target: '', db: '', metric: 'req', external: false, region: 'c', mapMode: 'all', side: 'dbs', detail: 'time', tlTable: false, base: 'day', proj: 'globe', motion: true, flow: null, cfg: null, data: null, world: null, view: null, autoFit: true, timer: null, seq: 0 };
+  var KEEP = ['range', 'hide', 'metric', 'external', 'region', 'mapMode', 'side', 'detail', 'base', 'proj', 'motion'];
+  var S = { range: '24h', target: '', db: '', hide: [], metric: 'req', external: false, region: 'c', mapMode: 'all', side: 'dbs', detail: 'time', tlTable: false, base: 'day', proj: 'globe', motion: true, flow: null, cfg: null, data: null, world: null, view: null, autoFit: true, timer: null, seq: 0 };
   try { var saved = JSON.parse(localStorage.getItem(STORE) || '{}'); KEEP.forEach(function (k) { if (saved[k] !== undefined) S[k] = saved[k]; }); } catch (e) { /* ignore */ }
+  // One filter only: the servers and databases the person unticked ("3" = server 3, "3:Sales" = one database).
+  if (!Array.isArray(S.hide)) S.hide = [];
+  S.target = ''; S.db = '';
   function save() { try { var o = {}; KEEP.forEach(function (k) { o[k] = S[k]; }); localStorage.setItem(STORE, JSON.stringify(o)); } catch (e) { /* ignore */ } }
 
   // ------------------------------------------------------------------ helpers
@@ -149,8 +152,30 @@
   });
   $('trf-metric').addEventListener('change', function () { S.metric = this.value; save(); render(); });
   $('trf-external').addEventListener('change', function () { S.external = this.checked; S.autoFit = true; save(); load(); });
-  $('trf-target').addEventListener('change', function () { S.target = this.value; S.db = ''; S.autoFit = true; save(); load(); });
-  $('trf-db').addEventListener('change', function () { S.db = this.value; S.autoFit = true; save(); load(); });
+  // Ticking a box waits a moment, so several boxes can be changed before the numbers are added up again.
+  $('trf-pick-panel').addEventListener('change', function (e) {
+    var cb = e.target.closest('input[data-hide-key]'); if (!cb) return;
+    var key = cb.getAttribute('data-hide-key'), set = {};
+    S.hide.forEach(function (k) { set[k] = 1; });
+    if (cb.checked) delete set[key]; else set[key] = 1;
+    // Ticking a server again shows its databases again too.
+    if (cb.checked && key.indexOf(':') < 0) Object.keys(set).forEach(function (k) { if (k.indexOf(key + ':') === 0) delete set[k]; });
+    setHide(Object.keys(set), true);
+  });
+  $('trf-pick-panel').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pick]'); if (!b) return;
+    var a = b.getAttribute('data-pick');
+    if (a === 'all') setHide([], false);
+    else if (a === 'none') setHide((S.cfg ? S.cfg.servers : []).map(function (s) { return String(s.id); }), false);
+    else if (a === 'only') { $('trf-pick').open = false; focusDatabase(+b.getAttribute('data-t'), b.getAttribute('data-db')); }
+    else if (a === 'only-server') { $('trf-pick').open = false; focusServer(+b.getAttribute('data-t')); }
+  });
+  document.addEventListener('click', function (e) { var d = $('trf-pick'); if (d.open && !d.contains(e.target)) d.open = false; });
+  function setHide(list, later) {
+    S.hide = list.slice(0, 500); S.autoFit = true; save(); renderPick();
+    clearTimeout(S.pickTimer);
+    if (later) S.pickTimer = setTimeout(load, 700); else load();
+  }
   $('trf-refresh').addEventListener('click', function () { loadConfig().then(function () { return load(true); }); });
   $('trf-map-mode').addEventListener('click', function (e) {
     var b = e.target.closest('[data-mode]'); if (!b) return;
@@ -186,8 +211,7 @@
 
   function query() {
     var q = 'range=' + encodeURIComponent(S.range);
-    if (S.target !== '') q += '&targetId=' + encodeURIComponent(S.target);
-    if (S.db) q += '&database=' + encodeURIComponent(S.db);
+    S.hide.forEach(function (k) { q += '&hide=' + encodeURIComponent(k); });
     if (S.external) q += '&external=true';
     return q;
   }
@@ -200,14 +224,40 @@
       $('trf-poll').textContent = c.pollSeconds;
       $('trf-settings-btn').classList.toggle('d-none', !c.canEdit);
       $('trf-auto-btn').classList.toggle('d-none', !c.canEdit);
-      fillServers();
-      if (S.target !== '' && !c.servers.some(function (s) { return String(s.id) === String(S.target); })) { S.target = ''; S.db = ''; save(); fillServers(); }
+      renderPick();
       renderStatus(); renderAttribution();
     });
   }
-  function fillServers() {
-    var c = S.cfg; if (!c) return;
-    $('trf-target').innerHTML = '<option value="">All servers</option>' + c.servers.map(function (s) { return '<option value="' + s.id + '"' + (String(s.id) === String(S.target) ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('');
+  function hidesServer(id) { return S.hide.indexOf(String(id)) >= 0; }
+  function hidesDb(id, db) { return hidesServer(id) || S.hide.indexOf(id + ':' + (db || '')) >= 0; }
+  /** The "Servers & databases" checklist: every server, and under it every database with its requests and responses of the period. */
+  function renderPick() {
+    var c = S.cfg, panel = $('trf-pick-panel'), btn = $('trf-pick-btn'); if (!c) return;
+    var all = (S.data && S.data.allDatabases) || [], byServer = {};
+    all.forEach(function (x) { (byServer[x.targetId] = byServer[x.targetId] || []).push(x); });
+    var shownSrv = c.servers.filter(function (s) { return !hidesServer(s.id); }).length;
+    var dbCount = all.length, shownDb = all.filter(function (x) { return !hidesDb(x.targetId, x.database); }).length;
+    btn.textContent = !S.hide.length ? 'Servers & databases: All' :
+      'Showing ' + shownSrv + ' of ' + c.servers.length + ' servers' + (dbCount ? ', ' + shownDb + ' of ' + dbCount + ' databases' : '');
+    btn.classList.toggle('btn-outline-secondary', !S.hide.length);
+    btn.classList.toggle('btn-warning', !!S.hide.length);
+    function io(t) { return '<span class="trf-pick-n" title="Requests to the server / responses back in ' + esc(rangeWords()) + '"><b class="rq">&#8593; ' + esc(fmtNum(t.req)) + '</b> <b class="rs">&#8595; ' + esc(fmtNum(t.resp)) + '</b></span>'; }
+    panel.innerHTML = '<div class="trf-pick-head"><span class="small text-muted">Untick what you do not want to see. Every panel follows.</span>' +
+      '<button type="button" class="btn btn-sm btn-link p-0" data-pick="all">Show all</button><button type="button" class="btn btn-sm btn-link p-0" data-pick="none">Untick all</button></div>' +
+      (c.servers.length ? c.servers.map(function (s) {
+        var dbs = (byServer[s.id] || []).slice().sort(function (a, b) { return b.totals.req - a.totals.req; });
+        var sum = { req: 0, resp: 0 }; dbs.forEach(function (x) { sum.req += x.totals.req; sum.resp += x.totals.resp; });
+        var off = hidesServer(s.id), id = 'trf-pk-' + s.id;
+        return '<div class="trf-pick-srv' + (off ? ' off' : '') + '"><div class="trf-pick-row srv"><input class="form-check-input" type="checkbox" id="' + id + '" data-hide-key="' + s.id + '"' + (off ? '' : ' checked') + '>' +
+          '<label for="' + id + '"><strong>' + esc(s.name) + '</strong> <small class="text-muted">' + dbs.length + ' database' + (dbs.length === 1 ? '' : 's') + '</small></label>' + io(sum) +
+          '<button type="button" class="btn btn-sm btn-link p-0" data-pick="only-server" data-t="' + s.id + '">Only</button></div>' +
+          (dbs.length ? dbs.map(function (x, i) {
+            var did = id + '-' + i, k = s.id + ':' + (x.database || ''), hid = hidesDb(s.id, x.database);
+            return '<div class="trf-pick-row db"><input class="form-check-input" type="checkbox" id="' + did + '" data-hide-key="' + esc(k) + '"' + (hid ? '' : ' checked') + (off ? ' disabled' : '') + '>' +
+              '<label for="' + did + '">' + esc(x.database || '(no database)') + '</label>' + io(x.totals) +
+              '<button type="button" class="btn btn-sm btn-link p-0" data-pick="only" data-t="' + s.id + '" data-db="' + esc(x.database || '') + '">Only</button></div>';
+          }).join('') : '<div class="trf-pick-row db text-muted small">No traffic in ' + esc(rangeWords()) + '.</div>') + '</div>';
+      }).join('') : '<div class="small text-muted">No servers are monitored yet.</div>');
   }
   function load(fresh) {
     var seq = ++S.seq;
@@ -219,7 +269,7 @@
       // The server shares one calculation per view for a minute: the time shown is when the numbers were added up.
       var body = res[1] || {}; S.data = body.report || body; S.loadedAt = Date.now();
       $('trf-notices').querySelectorAll('.trf-load-error').forEach(function (n) { n.remove(); });
-      fillDatabases();
+      renderPick();
       render();
       var at = body.generatedUtc ? new Date(body.generatedUtc) : new Date();
       $('trf-updated').textContent = 'Updated ' + at.toLocaleTimeString();
@@ -235,16 +285,15 @@
     // Short ranges move: refresh every minute while the page is visible.
     if (S.range === '1h' || S.range === '6h' || S.range === '24h') S.timer = setTimeout(function () { if (!document.hidden) load(); else schedule(); }, 60000);
   }
-  function fillDatabases() {
-    var sel = $('trf-db'), d = S.data, names = {};
-    (d.databases || []).forEach(function (x) { if (x.database) names[x.database] = 1; });
-    if (S.db) names[S.db] = 1;
-    sel.innerHTML = '<option value="">All databases</option>' + Object.keys(names).sort().map(function (n) { return '<option' + (n === S.db ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('');
-  }
-  /** Shows one database (or everything again) on the whole page: the map, the panels and the findings follow. */
+  /** Shows one database (or everything again, with null) on the whole page by unticking everything else. */
   function focusDatabase(targetId, db) {
-    S.target = targetId === null || targetId === undefined ? '' : String(targetId); S.db = db || ''; S.autoFit = true; save();
-    fillServers(); load();
+    if (targetId === null || targetId === undefined) { setHide([], false); return; }
+    var list = (S.cfg ? S.cfg.servers : []).filter(function (s) { return s.id !== targetId; }).map(function (s) { return String(s.id); });
+    ((S.data && S.data.allDatabases) || []).forEach(function (x) { if (x.targetId === targetId && (x.database || '') !== (db || '')) list.push(targetId + ':' + (x.database || '')); });
+    setHide(list, false);
+  }
+  function focusServer(targetId) {
+    setHide((S.cfg ? S.cfg.servers : []).filter(function (s) { return s.id !== targetId; }).map(function (s) { return String(s.id); }), false);
   }
 
   function serverById(id) { return S.cfg ? S.cfg.servers.find(function (s) { return s.id === id; }) : null; }
@@ -306,7 +355,7 @@
     var d = S.data, t = d.totals || {}, dbs = (d.databases || []).filter(function (x) { return any(x.totals); });
     var srvIds = {}; dbs.forEach(function (x) { srvIds[x.targetId] = 1; });
     var places = (d.sources || []).filter(function (x) { return (x.kind === 'geo' || x.kind === 'network') && any(x.totals); });
-    if (!any(t)) { el.innerHTML = '<span>📭 No traffic recorded in ' + esc(rangeWords()) + (S.target || S.db ? ' for this filter' : '') + ' yet.</span>'; return; }
+    if (!any(t)) { el.innerHTML = '<span>📭 No traffic recorded in ' + esc(rangeWords()) + (S.hide.length ? ' for the servers and databases you ticked' : '') + ' yet.</span>'; return; }
     var busy = Object.keys(G.routes || {}).map(function (k) { return G.routes[k]; }).sort(function (p, q) { return q.a.totals.req - p.a.totals.req; })[0];
     var busySrv = busy && serverById(busy.a.t);
     var sec = d.security || {}, bad = (sec.critical || 0) + (sec.high || 0);
@@ -440,7 +489,7 @@
     // Destinations (only the chosen server when one is chosen).
     var servers = {}, serverIds = [];
     (S.cfg ? S.cfg.servers : []).forEach(function (s) {
-      if (S.target !== '' && String(s.id) !== String(S.target)) return;
+      if (hidesServer(s.id)) return;
       var p = serverPoint(s); if (p) { servers[s.id] = { s: s, base: p, p: p }; serverIds.push(s.id); }
     });
     var srvTotals = {}; d.servers.forEach(function (x) { srvTotals[x.key] = x.totals; });
@@ -897,19 +946,19 @@
     var d = S.data, el = $('trf-side-dbs'), TH = threats();
     var list = (d.databases || []).filter(function (x) { return val(x.totals) > 0; }).sort(function (a, b) { return val(b.totals) - val(a.totals); });
     var head = '';
-    if (S.db || S.target !== '') head = '<div class="trf-focus mb-2"><span>Showing <strong>' + esc(S.db || 'all databases') + '</strong>' + (S.target !== '' ? ' on <strong>' + esc(serverName(+S.target)) + '</strong>' : '') + '</span><button type="button" class="btn btn-sm btn-link p-0 ms-auto" data-act="focus-all">Show all</button></div>';
+    if (S.hide.length) head = '<div class="trf-focus mb-2"><span>' + esc($('trf-pick-btn').textContent) + '</span><button type="button" class="btn btn-sm btn-link p-0 ms-auto" data-act="focus-all">Show all</button></div>';
     if (!list.length) { el.innerHTML = head + '<div class="trf-empty">No database traffic in this period.</div>'; return; }
     var max = val(list[0].totals), total = val(d.totals);
-    el.innerHTML = head + '<div class="small text-muted mb-1">Click a database to show only its traffic on the map and in every panel.</div><div class="trf-dblist">' + list.slice(0, 60).map(function (x) {
+    el.innerHTML = head + '<div class="small text-muted mb-1">Requests &#8593; and responses &#8595; per database. Click one to show only its traffic; tick and untick them under Servers &amp; databases.</div><div class="trf-dblist">' + list.slice(0, 60).map(function (x) {
       var n = TH.filter(function (t) { return t.targetId === x.targetId && (!t.database || t.database === x.database) && t.rank >= 2; });
       var worst = n.reduce(function (a, t) { return !a || t.rank > a.rank ? t : a; }, null);
       var ti = addTip('<div class="h">' + esc(x.database || '(no database)') + '</div><div class="text-muted mb-1">' + esc(serverName(x.targetId)) + ' · ' + pct(val(x.totals), total) + '%</div>' + tipRows(x.totals) +
         (n.length ? '<div class="mt-1">' + n.slice(0, 3).map(function (t) { return sevBadge(t.severity) + ' ' + esc(t.title); }).join('<br>') + '</div>' : ''));
-      var on = S.db === x.database && String(S.target) === String(x.targetId);
+      var on = S.hide.length > 0 && list.length === 1;
       return '<button type="button" class="trf-dbrow' + (on ? ' on' : '') + '" data-focus-target="' + x.targetId + '" data-focus-db="' + esc(x.database) + '" data-tip="' + ti + '">' +
         '<span class="n"><strong>' + esc(x.database || '(no database)') + '</strong><small>' + esc(serverName(x.targetId)) + '</small></span>' +
         '<span class="b"><i style="width:' + Math.max(1, val(x.totals) * 100 / max).toFixed(1) + '%"></i></span>' +
-        '<span class="v">' + esc(metric().fmt(val(x.totals))) + (worst ? ' ' + sevBadge(worst.severity) : '') + '</span></button>';
+        '<span class="v">' + esc(metric().fmt(val(x.totals))) + (worst ? ' ' + sevBadge(worst.severity) : '') + '<small class="trf-io"><b class="rq">&#8593; ' + esc(fmtNum(x.totals.req)) + '</b> <b class="rs">&#8595; ' + esc(fmtNum(x.totals.resp)) + '</b></small></span></button>';
     }).join('') + '</div>' + (list.length > 60 ? '<div class="small text-muted mt-2">' + (list.length - 60) + ' more in Breakdown.</div>' : '');
   }
 

@@ -45,15 +45,16 @@ public static class TrafficApi
             return await next(ctx);
         });
 
-        api.MapGet("", async (string? range, int? targetId, string? database, bool? external, bool? fresh, IServiceScopeFactory scopes, CancellationToken ct) =>
+        api.MapGet("", async (string? range, int? targetId, string? database, bool? external, bool? fresh, string[]? hide, IServiceScopeFactory scopes, CancellationToken ct) =>
         {
             var r = TrafficRange.Of(range);
-            var key = $"{r.Key}|{targetId}|{NullIfEmpty(database)}|{external == true}";
+            var hidden = TrafficHide.Parse(hide);
+            var key = $"{r.Key}|{targetId}|{NullIfEmpty(database)}|{external == true}|{hidden.Key}";
             try
             {
                 // One calculation per view, shared by every viewer and kept for a minute: the page refreshes itself, and several people
                 // (or several tabs) asking for the same view used to start the same heavy query side by side until the server ran out of workers.
-                var (report, at) = await ReportCache.GetAsync(key, fresh == true, () => BuildReportAsync(scopes, r, targetId, NullIfEmpty(database), external == true), ct);
+                var (report, at) = await ReportCache.GetAsync(key, fresh == true, () => BuildReportAsync(scopes, r, targetId, NullIfEmpty(database), external == true, hidden), ct);
                 return Results.Ok(new { report, generatedUtc = at });
             }
             catch (Exception ex) when (ex is TimeoutException || (ex is Microsoft.Data.SqlClient.SqlException se && se.Number == -2))
@@ -62,13 +63,13 @@ public static class TrafficApi
             }
         });
 
-        api.MapGet("/threats.csv", async (string? range, int? targetId, string? database, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, IOptions<TrafficOptions> opt, CancellationToken ct) =>
+        api.MapGet("/threats.csv", async (string? range, int? targetId, string? database, string[]? hide, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, IOptions<TrafficOptions> opt, CancellationToken ct) =>
         {
             var r = TrafficRange.Of(range);
             var (from, _) = Window(r);
-            var rows = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, NullIfEmpty(database), ct);
+            var rows = TrafficReport.Without(await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, NullIfEmpty(database), ct), TrafficHide.Parse(hide));
             var (table, nets, _) = await geo.GetAsync(ct);
-            var (threats, _) = await SecurityAsync(db, rows, a => PlaceResolver.Resolve(a, nets, table), from, r, targetId, opt.Value, ct);
+            var (threats, _) = await SecurityAsync(db, rows, a => PlaceResolver.Resolve(a, nets, table), from, r, targetId, TrafficHide.Parse(hide), opt.Value, ct);
             var names = (await targets.ListMonitoredAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
             var sb = new StringBuilder("Id,Severity,Technique,Technique name,Tactic,Finding,Detail,What to do,Address,Country,Server,Database,Login,Application,First (UTC),Last (UTC),Count,Evidence\r\n");
             foreach (var t in threats)
@@ -78,11 +79,11 @@ public static class TrafficApi
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"database-traffic-threats-{r.Key}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
         });
 
-        api.MapGet("/clients.csv", async (string? range, int? targetId, string? database, bool? external, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, CancellationToken ct) =>
+        api.MapGet("/clients.csv", async (string? range, int? targetId, string? database, bool? external, string[]? hide, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, CancellationToken ct) =>
         {
             var r = TrafficRange.Of(range);
             var (from, to) = Window(r);
-            var rows = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, NullIfEmpty(database), ct);
+            var rows = TrafficReport.Without(await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, NullIfEmpty(database), ct), TrafficHide.Parse(hide));
             var (table, nets, _) = await geo.GetAsync(ct);
             var report = TrafficReport.Build(rows, a => PlaceResolver.Resolve(a, nets, table), r, from, to, external == true);
             var names = (await targets.ListMonitoredAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
@@ -344,7 +345,7 @@ public static class TrafficApi
     internal static readonly SharedResultCache<object> ReportCache = new(TimeSpan.FromSeconds(60));
 
     /// <summary>Builds one report on its own scope, so it finishes (and is shared) even when the browser that asked first goes away.</summary>
-    private static async Task<object> BuildReportAsync(IServiceScopeFactory scopes, TrafficRange r, int? targetId, string? database, bool external)
+    private static async Task<object> BuildReportAsync(IServiceScopeFactory scopes, TrafficRange r, int? targetId, string? database, bool external, TrafficHide hidden)
     {
         using var scope = scopes.CreateScope();
         var sp = scope.ServiceProvider;
@@ -352,18 +353,23 @@ public static class TrafficApi
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         var ct = cts.Token;
         var (from, to) = Window(r);
-        var rows = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, database, ct);
+        var all = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, database, ct);
+        // Unticked servers and databases are left out after reading, so the checklist still sees every database of the period.
+        var rows = TrafficReport.Without(all, hidden);
         var (table, nets, _) = await geo.GetAsync(ct);
         GeoPlace Place(string a) => PlaceResolver.Resolve(a, nets, table);
         var report = TrafficReport.Build(rows, Place, r, from, to, external);
-        (report.Threats, report.Security) = await SecurityAsync(db, rows, Place, from, r, targetId, opt.Value, ct);
+        report.AllDatabases = TrafficReport.DatabasesOf(all);
+        report.Hidden = hidden.Items;
+        (report.Threats, report.Security) = await SecurityAsync(db, rows, Place, from, r, targetId, hidden, opt.Value, ct);
         return report;
     }
 
     /// <summary>Threats of the period for the chosen server (all its databases' failed sign-ins, the rows as filtered).</summary>
-    private static async Task<(List<ThreatDto>, SecuritySummaryDto)> SecurityAsync(AppDbContext db, List<TrafficRow> rows, Func<string, GeoPlace> place, DateTime from, TrafficRange r, int? targetId, TrafficOptions opt, CancellationToken ct)
+    private static async Task<(List<ThreatDto>, SecuritySummaryDto)> SecurityAsync(AppDbContext db, List<TrafficRow> rows, Func<string, GeoPlace> place, DateTime from, TrafficRange r, int? targetId, TrafficHide hidden, TrafficOptions opt, CancellationToken ct)
     {
-        var failures = await TrafficReport.ReadFailuresAsync(db, from, targetId, ct);
+        // Failed sign-ins belong to a server, not a database: only a whole unticked server leaves them out.
+        var failures = (await TrafficReport.ReadFailuresAsync(db, from, targetId, ct)).Where(f => !hidden.HidesServer(f.TargetId)).ToList();
         // The addresses known before the period change slowly: read them at most every 10 minutes per server and hour.
         var key = (targetId, new DateTime(from.Year, from.Month, from.Day, from.Hour, 0, 0, DateTimeKind.Utc));
         HashSet<string>? known;

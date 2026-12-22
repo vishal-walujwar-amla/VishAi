@@ -94,6 +94,40 @@ public class TrafficSpeedTests
         Assert.Equal("done", (await second).Value);
         Assert.Equal(1, runs);
     }
+
+    private static TrafficRow Row(int target, string db, long req, long resp) =>
+        new(target, new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc), "10.0.0.5", "app1", "App", "app", db, req, resp, 0, 0, 0, 0, 0, 0, 1, 0);
+
+    [Fact]
+    public void Unticked_servers_and_databases_are_left_out()
+    {
+        var rows = new List<TrafficRow> { Row(1, "Sales", 10, 20), Row(1, "HR", 5, 6), Row(2, "Sales", 7, 8), Row(3, "Ops", 1, 1) };
+        var hide = TrafficHide.Parse(new[] { "2", "1:hr", "  ", "x", "4:" });
+        var kept = TrafficReport.Without(rows, hide);
+        Assert.Equal(new[] { (1, "Sales"), (3, "Ops") }, kept.Select(r => (r.TargetId, r.Database)));
+        Assert.True(hide.HidesServer(2));
+        Assert.False(hide.HidesServer(1));
+        Assert.True(hide.Hides(4, ""));
+        Assert.Same(rows, TrafficReport.Without(rows, TrafficHide.Parse(null)));
+    }
+
+    [Fact]
+    public void The_hide_key_does_not_depend_on_order_or_case()
+    {
+        Assert.Equal(TrafficHide.Parse(new[] { "1:Sales", "2" }).Key, TrafficHide.Parse(new[] { "2", "1:SALES", "1:sales" }).Key);
+        Assert.NotEqual(TrafficHide.Parse(new[] { "1:Sales" }).Key, TrafficHide.Parse(new[] { "1" }).Key);
+        Assert.Equal(TrafficHide.MaxItems, TrafficHide.Parse(Enumerable.Range(1, 2000).Select(i => i.ToString())).Items.Count);
+    }
+
+    [Fact]
+    public void Database_totals_carry_requests_and_responses_per_database()
+    {
+        var dbs = TrafficReport.DatabasesOf(new[] { Row(1, "Sales", 10, 20), Row(1, "Sales", 3, 4), Row(1, "HR", 50, 1) });
+        Assert.Equal("HR", dbs[0].Database);
+        var sales = dbs.Single(d => d.Database == "Sales");
+        Assert.Equal(13, sales.Totals.Req);
+        Assert.Equal(24, sales.Totals.Resp);
+    }
 }
 
 [Collection("LocalDb")]

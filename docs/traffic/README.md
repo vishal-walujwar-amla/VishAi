@@ -92,3 +92,7 @@ The page reads hourly sums (`rpt.TrafficHourly`) for the 24 h, 7 day and 30 day 
 
 - No live Azure SQL Database or Managed Instance was available. The DMV query uses only columns those platforms document, and the Azure `master` loop is untested against a real logical server.
 - Routes, the country shading and the Sankey were checked by eye with synthetic rows in a scratch database. On LocalDB, real traffic is all "same machine".
+
+## Choosing servers and databases
+
+The **Servers & databases** button in the filter bar opens a checklist: every monitored server, and under it every database that had traffic in the period with its requests (↑, to the server) and responses (↓, back to the clients). Untick what you do not want to see; every panel, the map, the security findings and the CSV downloads follow after a moment. **Only** keeps one server or one database, **Show all** ticks everything again. The choice is remembered in this browser. Failed sign-ins belong to a server, so they disappear only when the whole server is unticked.
