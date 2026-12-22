@@ -15,7 +15,8 @@ public sealed record KillBody(int TargetId, int SessionId, string? Database = nu
 public sealed record AnalyzeBody(int? TargetId, string? Database, bool All);
 public sealed record ApplyBody(long RunId, string? RecId, bool Confirm);
 public sealed record DeleteRunBody(long RunId);
-public sealed record InvestigateBody(int TargetId, string? Database, DateTime From, DateTime To, string[]? Keywords, bool IncludeDataAudit);
+/// <summary>ScanData (default on) also samples text columns for stored attack text; counts only.</summary>
+public sealed record InvestigateBody(int TargetId, string? Database, DateTime From, DateTime To, string[]? Keywords, bool IncludeDataAudit, bool? ScanData = null);
 public sealed record ChangeRunBody(int TargetId, string? Database, DateTime From, DateTime To, string? TableLike, string? UserLike, bool IncludeInserts, bool IncludeUpdates,
     bool DecodeValues, bool SchemaChanges, bool Statements, bool RowActivity, string? AuditFilePath);
 
@@ -239,7 +240,7 @@ public static class MonitorApi
             try
             {
                 SecurityInvestigator.Validate(body.From, body.To, keywords);
-                var report = await investigator.RunAsync(t, database, body.From, body.To, keywords, ct, (i, n, msg) => op.Report(step: i, total: n, message: msg));
+                var report = await investigator.RunAsync(t, database, body.From, body.To, keywords, ct, (i, n, msg) => op.Report(step: i, total: n, message: msg), body.ScanData ?? true);
                 if (body.IncludeDataAudit)
                 {
                     var run = await runner.CreateAsync(http.User.Identity?.Name, t, database, new AuditOptions { From = body.From, To = body.To, IncludeInserts = true, IncludeUpdates = true, DecodeValues = true, SchemaChanges = false, Statements = false }, ct);

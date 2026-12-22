@@ -53,7 +53,7 @@ public sealed record RuleInfo(
 public static class DbaRuleCatalog
 {
     private const string Ms = "https://learn.microsoft.com/sql/";
-    private const string HostedOrMi = "SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).";
+    private const string HostedOrMi = "SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).";
     private const string AzureScope = "Azure SQL Database (single, pooled, Hyperscale) and Azure SQL Managed Instance.";
     private const string OnPremOnly = "SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance.";
     private static readonly string[] NoRisk = { "None: this is a read-only check." };
@@ -108,7 +108,7 @@ public static class DbaRuleCatalog
             new[] { "If the database should not need point-in-time recovery, switch it to SIMPLE recovery deliberately and record that in the policy." }, "Point-in-time recovery restored, and the log can be reused.",
             new[] { "A long gap can mean a large first log backup." }, new[] { "FULL or BULK_LOGGED recovery model." }, "Read access to msdb backup history.",
             "The next log backup completes and the occurrence shows as Completed.", "Not applicable.", Ms + "relational-databases/backup-restore/transaction-log-backups-sql-server"),
-        new(RuleIds.BackupFreshness, "Latest backup older than policy", "Backup", "Critical", OnPremOnly,
+        new(RuleIds.BackupFreshness, "Latest backup older than policy", "Backup", "Critical", OnPremOnly + " Azure SQL Database: the newest automated backup Azure lists (log older than 1 h, full older than 8 days).",
             "Independent of the schedule's anchor times: the most recent usable backup of this type is older than the interval plus the grace period.",
             "The recovery point is older than the policy promises. This check also catches a schedule that does not match the policy's anchors.",
             "Check whether the backup job runs at all, and whether the policy's schedule matches the real one.", new[] { "Adjust the policy to the real schedule." }, "A recovery point within policy.", NoRisk,
@@ -141,7 +141,7 @@ public static class DbaRuleCatalog
             "Point-in-time restore across the break is not possible until a new full or differential backup restarts the chain.", "Take a full or differential backup to restart the chain, and find out what removed or skipped a log backup.",
             new[] { "If a restore or point-in-time recovery caused the fork, this is expected: take a new full backup." }, "An unbroken restore path.", new[] { "None for the check." }, new[] { "Backup history readable." },
             "Read access to msdb backup history.", "A full or differential backup completes after the break and the next log backup follows it.", "Not applicable.", Ms + "relational-databases/backup-restore/restore-and-recovery-overview-sql-server"),
-        new(RuleIds.BackupHistoryIncomplete, "Backup status cannot be determined", "Backup", "Info", OnPremOnly,
+        new(RuleIds.BackupHistoryIncomplete, "Backup status cannot be determined", "Backup", "Info", OnPremOnly + " Azure SQL Database: no automated backup is listed for the database.",
             "Backup history does not reach back far enough (msdb may have been cleaned up), could not be read completely, or the database is in an availability group and this replica is not the preferred backup replica.",
             "No conclusion is drawn: this is Unknown, not a failure and not healthy.", "For availability groups, check the preferred backup replica and monitor the replica where backups run. For purged history, keep msdb history for at least as long as the look-back window.",
             new[] { "Monitor the primary or preferred replica as well." }, "A definite answer.", NoRisk, new[] { "Monitor the replica that takes the backups." }, "Read access to msdb.", "The status becomes definite on the next evaluation.", "Not applicable.",
@@ -155,7 +155,7 @@ public static class DbaRuleCatalog
             "The recovery points inside the gap are not available.", "Find out why the backups were missed and confirm the schedule is healthy now.", new[] { "Acknowledge the incident once the cause is known." }, "A complete history of recovery points.", NoRisk,
             new[] { "Backup history readable." }, "Read access to msdb backup history.", "The gap leaves the last-24-hour window.", "Not applicable.", Ms + "relational-databases/backup-restore/back-up-and-restore-of-sql-server-databases"),
 
-        new(RuleIds.DiskUtilization, "Volume usage high", "Disk", "Warning", OnPremOnly,
+        new(RuleIds.DiskUtilization, "Volume usage high", "Disk", "Warning", OnPremOnly + " Azure SQL Database: data space against the database's maximum size (percentages only).",
             "The used percentage of a volume that holds database files is above a threshold (Warning above 70%, Critical above 85%, Emergency above 95% by default).",
             "A full volume stops database growth and can stop log backups, taking databases offline for writes.",
             "Find what is using the space (data, log, tempdb, backups) and free or add space. Do not shrink data files as a routine fix.", new[] { "Move files to another volume.", "Archive or purge data." },
@@ -165,7 +165,7 @@ public static class DbaRuleCatalog
             "The absolute free space on a volume is below a threshold. A percentage can hide how little is left on a large volume.",
             "Same as for high usage: writes fail when the volume is full.", "Free or add space.", new[] { "Move files.", "Archive data." }, "Headroom.", new[] { "As for high usage." }, new[] { "Capacity plan." },
             "VIEW SERVER STATE.", "Free space rises above the threshold.", "Not applicable.", Ms + "relational-databases/system-dynamic-management-views/sys-dm-os-volume-stats-transact-sql"),
-        new(RuleIds.DiskForecast, "Volume forecast to fill soon", "Disk", "Warning", OnPremOnly,
+        new(RuleIds.DiskForecast, "Volume forecast to fill soon", "Disk", "Warning", OnPremOnly + " Azure SQL Database: growth of data space towards the maximum size.",
             "A linear trend over the collected history predicts the volume will fill within the configured number of days. This is a trend estimate, not a guarantee.",
             "If growth continues, the volume fills and database writes fail.", "Plan capacity or reduce growth before the predicted date.", new[] { "Check whether recent growth was one-off (a load, index rebuild) and not a trend." },
             "Time to act before space runs out.", NoRisk, new[] { "At least the configured hours of history." }, "VIEW SERVER STATE.", "The trend flattens or space is added.", "Not applicable.", Ms + "relational-databases/databases/add-data-or-log-files-to-a-database"),

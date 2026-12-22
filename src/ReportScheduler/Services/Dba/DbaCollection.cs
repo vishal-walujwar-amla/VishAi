@@ -35,8 +35,11 @@ public static class DbaCapabilityMatrix
     public static bool Applies(string collector, string platformClass) => collector switch
     {
         Collectors.Availability or Collectors.Inventory => true,
-        Collectors.BackupHistory or Collectors.Disk => PlatformClass.IsInstanceHosted(platformClass),
-        Collectors.Perf or Collectors.Blocking or Collectors.Deadlocks or Collectors.Queries or Collectors.Indexes or Collectors.Config => PlatformClass.IsInstanceHosted(platformClass) || platformClass == PlatformClass.ManagedInstance,
+        // Azure SQL Database: backups are the service's automated ones (sys.dm_database_backups), "disk" is database space against the maximum size.
+        Collectors.BackupHistory or Collectors.Disk => PlatformClass.IsInstanceHosted(platformClass) || PlatformClass.IsAzureSqlDatabaseFamily(platformClass),
+        // Azure SQL Database: the same checks from the database-scoped views (dm_db_resource_stats, dm_db_wait_stats, database-scoped XE, ...), per database.
+        Collectors.Perf or Collectors.Blocking or Collectors.Deadlocks or Collectors.Queries or Collectors.Indexes or Collectors.Config =>
+            PlatformClass.IsInstanceHosted(platformClass) || platformClass == PlatformClass.ManagedInstance || PlatformClass.IsAzureSqlDatabaseFamily(platformClass),
         Collectors.AzureResources => PlatformClass.IsAzureSqlDatabaseFamily(platformClass) || platformClass == PlatformClass.ManagedInstance,
         Collectors.Baseline => platformClass != PlatformClass.Unknown,
         _ => false
@@ -46,14 +49,10 @@ public static class DbaCapabilityMatrix
     {
         Collectors.BackupHistory when platformClass == PlatformClass.ManagedInstance =>
             "Managed Instance backups are automated and managed by the service (point-in-time restore); the conventional full/differential/log schedule does not apply. Use the Azure retention checks (Phase 3).",
-        Collectors.BackupHistory when PlatformClass.IsAzureSqlDatabaseFamily(platformClass) =>
-            "Azure SQL Database backups are automated and managed by the service; there is no msdb backup history and no differential schedule to check (this includes Hyperscale, which uses storage snapshots).",
-        Collectors.Disk when PlatformClass.IsAzurePaaS(platformClass) =>
-            "There is no host disk to monitor on Azure SQL; storage is measured as allocated and used database space (Phase 3).",
+        Collectors.Disk when platformClass == PlatformClass.ManagedInstance =>
+            "There is no host disk to monitor on Managed Instance; instance storage (used against reserved) is checked by the Azure resources collector.",
         Collectors.AzureResources => "Azure resource statistics apply to Azure SQL Database, elastic pools, Hyperscale and Managed Instance. SQL Server on a host uses the performance collector instead.",
         Collectors.Baseline => "Baselines need a recognised platform.",
-        Collectors.Perf or Collectors.Blocking or Collectors.Deadlocks or Collectors.Queries or Collectors.Indexes or Collectors.Config when PlatformClass.IsAzureSqlDatabaseFamily(platformClass) =>
-            "Azure SQL Database performance data is database-scoped and uses different views (resource stats, Query Store); it arrives with the Azure monitoring in a later phase.",
         _ => "Not supported on this platform."
     };
 
@@ -128,8 +127,8 @@ public sealed partial class DbaCollectionService
         }
         return collector switch
         {
-            Collectors.BackupHistory => await BackupAsync(ctx, ct),
-            Collectors.Disk => await DiskAsync(ctx, ct),
+            Collectors.BackupHistory => IsAzureDb(ctx) ? await AzureBackupsAsync(ctx, ct) : await BackupAsync(ctx, ct),
+            Collectors.Disk => IsAzureDb(ctx) ? await AzureSpaceAsync(ctx, ct) : await DiskAsync(ctx, ct),
             Collectors.Perf => await PerfAsync(ctx, ct),
             Collectors.Blocking => await BlockingAsync(ctx, ct),
             Collectors.Deadlocks => await DeadlocksAsync(ctx, ct),
@@ -297,8 +296,13 @@ public sealed partial class DbaCollectionService
         else if (cls != PlatformClass.Unknown) await Probe(Cap.ServerState, "SELECT CAST(ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'),0) AS bigint)", "Can read server performance DMVs.", "GRANT VIEW SERVER STATE TO [monitor_login];  -- SQL Server 2022: VIEW SERVER PERFORMANCE STATE", true);
         else results.Add((Cap.ServerState, CapStatus.Unsupported, "Platform is not supported by this module.", null));
 
-        // Backup history + agent jobs (msdb): instance-hosted SQL Server only for backups
-        if (hosted) await Probe(Cap.BackupHistory, "SELECT COUNT_BIG(*) FROM (SELECT TOP 1 backup_set_id FROM msdb.dbo.backupset) x", "Can read msdb backup history.",
+        // On a logical server (connected to master) the database-scoped views are read in each database at collection time, so only the connection is checked here.
+        var logicalServer = azureDb && string.Equals(info.ConnectedDatabase, "master", StringComparison.OrdinalIgnoreCase);
+
+        // Backup history + agent jobs (msdb): instance-hosted SQL Server; Azure SQL Database lists its automated backups in sys.dm_database_backups
+        if (azureDb && logicalServer) results.Add((Cap.BackupHistory, CapStatus.Supported, "Azure's automated backups are read from sys.dm_database_backups in each database at collection time.", null));
+        else if (azureDb) await Probe(Cap.BackupHistory, AzureSql.BackupsProbe, "Can read the automated backups Azure keeps for this database (sys.dm_database_backups).", "GRANT VIEW DATABASE STATE TO [monitor_user];");
+        else if (hosted) await Probe(Cap.BackupHistory, "SELECT COUNT_BIG(*) FROM (SELECT TOP 1 backup_set_id FROM msdb.dbo.backupset) x", "Can read msdb backup history.",
             "USE msdb; CREATE USER [monitor_user] FOR LOGIN [monitor_login]; GRANT SELECT ON dbo.backupset, dbo.backupmediafamily, dbo.restorehistory TO [monitor_user];");
         else results.Add((Cap.BackupHistory, CapStatus.Unsupported, DbaCapabilityMatrix.NotApplicableReason(Collectors.BackupHistory, cls) ?? "Not supported.", null));
 
@@ -306,7 +310,8 @@ public sealed partial class DbaCollectionService
             "USE msdb; GRANT SELECT ON dbo.sysjobs, dbo.sysjobhistory TO [monitor_user];   -- or add the user to SQLAgentReaderRole");
         else results.Add((Cap.AgentJobs, CapStatus.Unsupported, "Azure SQL Database has no SQL Server Agent (use elastic jobs or automation).", null));
 
-        if (hosted) await Probe(Cap.VolumeStats, "SELECT COUNT_BIG(*) FROM (SELECT TOP 1 vs.volume_mount_point FROM sys.master_files f CROSS APPLY sys.dm_os_volume_stats(f.database_id, f.file_id) vs) x", "Can read disk volume statistics.",
+        if (azureDb) results.Add((Cap.VolumeStats, CapStatus.Supported, "Azure SQL Database has no host disk: database space (used and allocated) is measured against the database's maximum size.", null));
+        else if (hosted) await Probe(Cap.VolumeStats, "SELECT COUNT_BIG(*) FROM (SELECT TOP 1 vs.volume_mount_point FROM sys.master_files f CROSS APPLY sys.dm_os_volume_stats(f.database_id, f.file_id) vs) x", "Can read disk volume statistics.",
             "GRANT VIEW SERVER STATE TO [monitor_login];  -- SQL Server 2022: VIEW SERVER PERFORMANCE STATE");
         else results.Add((Cap.VolumeStats, CapStatus.Unsupported, DbaCapabilityMatrix.NotApplicableReason(Collectors.Disk, cls) ?? "Not supported.", null));
 
@@ -334,10 +339,22 @@ public sealed partial class DbaCollectionService
             catch (SqlException ex) when (MonitorService.IsPermissionError(ex)) { results.Add((Cap.PerfCounters, CapStatus.PermissionMissing, "Permission denied.", "GRANT VIEW SERVER STATE TO [monitor_login];")); }
             catch (SqlException ex) { results.Add((Cap.PerfCounters, CapStatus.Unsupported, MonitorService.FriendlyError(ex), null)); }
         }
+        else if (azureDb)
+        {
+            // Which deadlock source works (Azure's built-in capture in master, or a database-scoped session) is decided by the collector on every run, and it says which one it used.
+            results.Add((Cap.ExtendedEvents, CapStatus.Supported, "Deadlocks are read from Azure's built-in deadlock capture (master) or from a database-scoped Extended Events session with a ring buffer.", AzureSqlAdvice.DeadlockSetup));
+            try
+            {
+                var n = await ScalarAsync<long?>(conn, "SELECT COUNT_BIG(*) FROM sys.dm_os_performance_counters WHERE counter_name LIKE N'Batch Requests/sec%'", ct);
+                results.Add((Cap.PerfCounters, (n ?? 0) > 0 ? CapStatus.Supported : CapStatus.Unsupported, (n ?? 0) > 0 ? "Performance counters are available (Azure reports those of the database's host or pool)." : "This database exposes no performance counters; CPU, I/O and waits still come from the database's resource statistics.", null));
+            }
+            catch (SqlException ex) when (MonitorService.IsPermissionError(ex)) { results.Add((Cap.PerfCounters, CapStatus.PermissionMissing, "Permission denied.", "GRANT VIEW DATABASE STATE TO [monitor_user];")); }
+            catch (SqlException ex) { results.Add((Cap.PerfCounters, CapStatus.Unsupported, MonitorService.FriendlyError(ex), null)); }
+        }
         else
         {
-            results.Add((Cap.ExtendedEvents, CapStatus.Unsupported, "Reading deadlocks from Extended Events is not done on this platform yet (Azure SQL monitoring arrives in a later phase).", null));
-            results.Add((Cap.PerfCounters, CapStatus.Unsupported, "Not available on this platform yet.", null));
+            results.Add((Cap.ExtendedEvents, CapStatus.Unsupported, "Not available on this platform.", null));
+            results.Add((Cap.PerfCounters, CapStatus.Unsupported, "Not available on this platform.", null));
         }
 
         if (azureDb) await Probe(Cap.AzureResourceStats, "SELECT COUNT_BIG(*) FROM (SELECT TOP 1 start_time FROM sys.resource_stats) x", "Can read sys.resource_stats (needs master and a server admin or dbmanager login).",
@@ -359,7 +376,7 @@ public sealed partial class DbaCollectionService
     {
         var azureDb = PlatformClass.IsAzureSqlDatabaseFamily(info.PlatformClass);
         var sql = azureDb
-            ? "SELECT name, state_desc, CAST('FULL' AS nvarchar(60)), compatibility_level, create_date, is_read_only, CAST(0 AS int), CAST(0 AS int), CAST(0 AS int), CAST(NULL AS int) FROM sys.databases"
+            ? "SELECT name, state_desc, CAST('FULL' AS nvarchar(60)), compatibility_level, create_date, is_read_only, CASE WHEN name = N'master' THEN 1 ELSE 0 END, CAST(0 AS int), CAST(0 AS int), CAST(NULL AS int) FROM sys.databases"
             : @"SELECT d.name, d.state_desc, d.recovery_model_desc, d.compatibility_level, d.create_date, d.is_read_only,
                    CASE WHEN d.database_id <= 4 THEN 1 ELSE 0 END,
                    ISNULL(CAST(DATABASEPROPERTYEX(d.name,'IsInStandBy') AS int),0),

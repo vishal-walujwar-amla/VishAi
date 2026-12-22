@@ -174,6 +174,16 @@ public sealed partial class DbaEvaluationService
 
     // ------------------------------------------------------------------ backup
 
+    /// <summary>Where backup and space checks run: SQL Server you host, and Azure SQL Database (automated backups, database space). Not Managed Instance.</summary>
+    internal static bool BackupPlatform(string platformClass) => PlatformClass.IsInstanceHosted(platformClass) || PlatformClass.IsAzureSqlDatabaseFamily(platformClass);
+
+    internal static DiskPolicy AzureSpacePolicy(DiskPolicy p)
+    {
+        var c = System.Text.Json.JsonSerializer.Deserialize<DiskPolicy>(System.Text.Json.JsonSerializer.Serialize(p))!;
+        c.WarningFreeGb = 0; c.CriticalFreeGb = 0; c.EmergencyFreeGb = 0;
+        return c;
+    }
+
     /// <summary>Everything the backup rules concluded for one target at one moment. The same object feeds the findings and the backup view in the UI.</summary>
     public sealed class BackupEvaluation
     {
@@ -207,6 +217,7 @@ public sealed partial class DbaEvaluationService
         var serverZone = DbaTime.FindZone(profile.ServerTimeZoneId);
         var offset = info.ServerUtcOffsetMinutes ?? 0;
 
+        var azure = PlatformClass.IsAzureSqlDatabaseFamily(info.PlatformClass);     // Azure's automated backups: judged on recency, not on a schedule
         var eval = new BackupEvaluation { LastOk = lastOk, HistoryComplete = historyComplete, Stale = stale, HistoryHorizonUtc = horizon, OffsetMinutes = offset };
         foreach (var d in databases)
         {
@@ -217,14 +228,14 @@ public sealed partial class DbaEvaluationService
                 d.IsReadOnly, d.IsSystem, d.IsStandby, d.InAvailabilityGroup, d.IsPreferredBackupReplica, d.Included);
             var obs = byDb.GetValueOrDefault(d.Name) ?? new List<DbaBackupObservation>();
             var run = running.Where(r => string.Equals(r.DatabaseName, d.Name, StringComparison.OrdinalIgnoreCase)).Select(r => r.Ev).ToList();
-            eval.Databases.Add((d, p, BackupComplianceEngine.Evaluate(facts, p, obs, run, jobs, now, zone, offset, horizon, historyComplete), zone));
+            eval.Databases.Add((d, p, azure ? AzureBackupEngine.Evaluate(facts, p, info.PlatformClass, obs, now, historyComplete) : BackupComplianceEngine.Evaluate(facts, p, obs, run, jobs, now, zone, offset, horizon, historyComplete), zone));
         }
         return eval;
     }
 
     private async Task<List<FindingCandidate>?> BackupAsync(int targetId, DbaTargetProfile profile, DbaTargetInfo? info, AlertingPolicy a, DateTime now, CancellationToken ct)
     {
-        if (info is null || !PlatformClass.IsInstanceHosted(info.PlatformClass)) return new List<FindingCandidate>();   // not applicable: never run on Azure PaaS
+        if (info is null || !BackupPlatform(info.PlatformClass)) return new List<FindingCandidate>();   // Managed Instance: not applicable
         if (await _db.DbaFindings.AsNoTracking().AnyAsync(f => f.TargetId == targetId && f.RuleId == RuleIds.Availability && f.Active, ct)) return null;
         var eval = await EvaluateBackupsAsync(targetId, profile, info, a, now, ignoreStale: false, ct);
         if (eval is null) return null;                                              // no evidence, or stale evidence: hold
@@ -243,9 +254,10 @@ public sealed partial class DbaEvaluationService
                 var sev = Downgrade(issue.Severity, profile, a);
                 var evidence = new List<string> { issue.Summary };
                 if (!p.FullTimeConfirmed && issue.Kind == BackupKind.Full) evidence.Add("The Sunday full-backup time in the policy is an unconfirmed default: check it matches the real job.");
-                var deviation = $"Policy: full {p.FullDay} {p.FullTime} (+{p.FullGraceMinutes} min grace), differential every {p.DiffIntervalMinutes} min (+{p.DiffGraceMinutes}), log every {p.LogIntervalMinutes} min (+{p.LogGraceMinutes}); schedule zone {zone?.Id ?? "server time (fixed offset)"}.";
+                var azureDb = PlatformClass.IsAzureSqlDatabaseFamily(info.PlatformClass);
+                var deviation = azureDb ? $"Azure SQL Database backs up automatically: full weekly, differential every 12-24 h, log every 5-10 min. Reported when the newest log backup is older than {AzureBackupEngine.Words(AzureBackupEngine.LogWarnMinutes)} or the newest full older than {AzureBackupEngine.Words(AzureBackupEngine.FullWarnMinutes)}." : $"Policy: full {p.FullDay} {p.FullTime} (+{p.FullGraceMinutes} min grace), differential every {p.DiffIntervalMinutes} min (+{p.DiffGraceMinutes}), log every {p.LogIntervalMinutes} min (+{p.LogGraceMinutes}); schedule zone {zone?.Id ?? "server time (fixed offset)"}.";
                 var detail = DbaRuleCatalog.Build(issue.RuleId, $"{d.Name} ({issue.Kind})", sev, issue.Status == DbaStatus.Unknown ? "Low" : "High", issue.Observed, $"last {p.GapLookbackDays} days",
-                    $"msdb.dbo.backupset, backupmediafamily, sysjobhistory (collected {eval.LastOk!.StartedUtc:yyyy-MM-dd HH:mm}Z)", eval.HistoryComplete ? "Full" : "Partial", deviation, evidence,
+                    (azureDb ? "sys.dm_database_backups" : "msdb.dbo.backupset, backupmediafamily, sysjobhistory") + $" (collected {eval.LastOk!.StartedUtc:yyyy-MM-dd HH:mm}Z)", eval.HistoryComplete ? "Full" : "Partial", deviation, evidence,
                     new[] { "A backup missing from msdb history may have been taken by a tool that does not write to msdb, or on another replica." });
                 list.Add(new FindingCandidate(issue.RuleId, d.Name, issue.Kind, sev, issue.Status, detail.Confidence, issue.Title, issue.Summary, detail, 1));
             }
@@ -275,13 +287,16 @@ public sealed partial class DbaEvaluationService
 
     private async Task<List<FindingCandidate>?> DiskAsync(int targetId, DbaTargetProfile profile, DbaTargetInfo? info, AlertingPolicy a, DateTime now, CancellationToken ct)
     {
-        if (info is null || !PlatformClass.IsInstanceHosted(info.PlatformClass)) return new List<FindingCandidate>();
+        if (info is null || !BackupPlatform(info.PlatformClass)) return new List<FindingCandidate>();
         if (await _db.DbaFindings.AsNoTracking().AnyAsync(f => f.TargetId == targetId && f.RuleId == RuleIds.Availability && f.Active, ct)) return null;
         var lastOk = await LastRun(targetId, Collectors.Disk, true, ct);
+        var azureSpace = PlatformClass.IsAzureSqlDatabaseFamily(info.PlatformClass);
         if (IsStale(lastOk, Collectors.Disk, a, now)) return null;
 
         var policy = (await _policies.ResolverAsync<DiskPolicy>(PolicyKeys.Disk, targetId, profile.Environment, ct))(null);
         if (!policy.Enabled) return new List<FindingCandidate>();
+        // Azure SQL Database: space against the maximum size. Only the percentages apply: a 2 GB database always has "less than 20 GB free".
+        if (azureSpace) policy = AzureSpacePolicy(policy);
         var since = now.AddDays(-Math.Max(policy.ForecastMinHistoryHours / 24 + 7, 30));
         var samples = await _db.DbaMetricSamples.AsNoTracking().Where(m => m.TargetId == targetId && m.Metric == "disk.volume" && m.CollectedUtc >= since).OrderBy(m => m.CollectedUtc).ToListAsync(ct);
         var prior = await _db.DbaFindings.AsNoTracking().Where(f => f.TargetId == targetId && f.Active && (f.RuleId == RuleIds.DiskUtilization || f.RuleId == RuleIds.DiskFreeSpace)).ToListAsync(ct);
@@ -302,10 +317,11 @@ public sealed partial class DbaEvaluationService
                 var sev = Downgrade(issue.Severity, profile, a);
                 var evidence = new List<string> { issue.Summary };
                 if (latest.Extra is { } extra) evidence.Add("File placement on this volume (allocated sizes): " + extra);
+                var title = azureSpace ? issue.Title.Replace("Volume ", "Database ") : issue.Title;
                 var detail = DbaRuleCatalog.Build(issue.RuleId, issue.Volume, sev, issue.RuleId == RuleIds.DiskForecast ? "Medium" : "High", issue.Observed, $"{history.Count + 1} samples; latest {latest.CollectedUtc:yyyy-MM-dd HH:mm}Z",
-                    "sys.dm_os_volume_stats via sys.master_files", "Full", $"Policy: Warning > {policy.WarningUsedPct:0}%, Critical > {policy.CriticalUsedPct:0}%, Emergency > {policy.EmergencyUsedPct:0}% used.", evidence,
+                    azureSpace ? "sys.database_files and the database's maximum size" : "sys.dm_os_volume_stats via sys.master_files", "Full", $"Policy: Warning > {policy.WarningUsedPct:0}%, Critical > {policy.CriticalUsedPct:0}%, Emergency > {policy.EmergencyUsedPct:0}% used.", evidence,
                     issue.RuleId == RuleIds.DiskForecast ? new[] { res.ForecastNote } : null);
-                list.Add(new FindingCandidate(issue.RuleId, null, issue.Volume, sev, issue.Status, detail.Confidence, issue.Title, issue.Summary, detail, sev == DbaSeverity.Emergency ? 1 : Math.Max(1, policy.SustainedSamples)));
+                list.Add(new FindingCandidate(issue.RuleId, null, issue.Volume, sev, issue.Status, detail.Confidence, title, issue.Summary, detail, sev == DbaSeverity.Emergency ? 1 : Math.Max(1, policy.SustainedSamples)));
             }
         }
 

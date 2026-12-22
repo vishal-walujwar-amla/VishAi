@@ -134,7 +134,8 @@ public static class DbaIntelApi
             };
 
             object? backups = null;
-            var hosted = info is not null && PlatformClass.IsInstanceHosted(info.PlatformClass) && profile.MonitoringEnabled;
+            var hosted = info is not null && DbaEvaluationService.BackupPlatform(info.PlatformClass) && profile.MonitoringEnabled;     // SQL Server you host, and Azure SQL Database
+            var azureSpace = info is not null && PlatformClass.IsAzureSqlDatabaseFamily(info.PlatformClass);
             if (hosted)
             {
                 var a = await policies.EffectiveAsync<AlertingPolicy>(PolicyKeys.Alerting, id, profile.Environment, null, ct);
@@ -157,6 +158,7 @@ public static class DbaIntelApi
             if (hosted)
             {
                 var pol = (await policies.ResolverAsync<DiskPolicy>(PolicyKeys.Disk, id, profile.Environment, ct))(null);
+                if (azureSpace) pol = DbaEvaluationService.AzureSpacePolicy(pol);
                 var since = now.AddDays(-14);
                 var samples = await db.DbaMetricSamples.AsNoTracking().Where(m => m.TargetId == id && m.Metric == "disk.volume" && m.CollectedUtc >= since).OrderBy(m => m.CollectedUtc).ToListAsync(ct);
                 var prior = findings.Where(f => f.RuleId is RuleIds.DiskUtilization or RuleIds.DiskFreeSpace).ToList();
@@ -248,7 +250,7 @@ public static class DbaIntelApi
             var profile = await db.DbaTargetProfiles.AsNoTracking().FirstOrDefaultAsync(p => p.TargetId == id, ct);
             var info = await db.DbaTargetInfos.AsNoTracking().FirstOrDefaultAsync(i => i.TargetId == id, ct);
             if (profile is null || info is null) return Err("This connection has not been discovered yet.", 404);
-            if (!PlatformClass.IsInstanceHosted(info.PlatformClass)) return Results.Ok(new { applicable = false, reason = DbaCapabilityMatrix.NotApplicableReason(Collectors.BackupHistory, info.PlatformClass) });
+            if (!DbaEvaluationService.BackupPlatform(info.PlatformClass)) return Results.Ok(new { applicable = false, reason = DbaCapabilityMatrix.NotApplicableReason(Collectors.BackupHistory, info.PlatformClass) });
             if (string.IsNullOrWhiteSpace(database)) return Err("Choose a database.");
             var now = DateTime.UtcNow;
             var a = await policies.EffectiveAsync<AlertingPolicy>(PolicyKeys.Alerting, id, profile.Environment, null, ct);

@@ -1,11 +1,11 @@
 """Security investigation QA: plants a ransom-style table, a backdoor-looking procedure and an injection-shaped statement in the application database,
 runs the one-click investigation through the real page, and checks the report finds them, explains them and downloads. Removes everything it planted."""
-import re, atexit, time
+import re, os, atexit, time
 from qa_common import *
 
-TABLE = "QA_README_DECRYPT_tmp"; PROC = "qa_evil_proc"
+TABLE = "QA_README_DECRYPT_tmp"; PROC = "qa_evil_proc"; SEARCH = "qa_search_proc"; FORM = "QA_FormInput"
 def cleanup():
-    try: sql(f"IF OBJECT_ID('dbo.{PROC}') IS NOT NULL DROP PROCEDURE dbo.{PROC}; IF OBJECT_ID('dbo.{TABLE}') IS NOT NULL DROP TABLE dbo.{TABLE};")
+    try: sql(f"IF OBJECT_ID('dbo.{PROC}') IS NOT NULL DROP PROCEDURE dbo.{PROC}; IF OBJECT_ID('dbo.{TABLE}') IS NOT NULL DROP TABLE dbo.{TABLE}; IF OBJECT_ID('dbo.{SEARCH}') IS NOT NULL DROP PROCEDURE dbo.{SEARCH}; IF OBJECT_ID('dbo.{FORM}') IS NOT NULL DROP TABLE dbo.{FORM};")
     except Exception as e: print("cleanup problem:", e)
 cleanup(); atexit.register(cleanup)
 
@@ -16,6 +16,9 @@ call = lambda path, body: p.evaluate("([u,b]) => fetch(u,{method:'POST',credenti
 # plant: nothing here runs the dangerous text, it only sits in a procedure body
 sql(f"CREATE TABLE dbo.{TABLE} (id int, note nvarchar(50));")
 sql(f"CREATE PROCEDURE dbo.{PROC} AS BEGIN SELECT 1 AS x; /* EXEC master..xp_cmdshell 'whoami'; WAITFOR DELAY '0:0:5' */ END")
+# an injection entry point (text parameter glued into dynamic SQL) and attack text a form stored; nothing here runs them
+sql(f"CREATE PROCEDURE dbo.{SEARCH} @term nvarchar(100) AS BEGIN DECLARE @s nvarchar(max) = N'SELECT name FROM sys.objects WHERE name = ''' + @term + N''''; EXEC (@s); END")
+sql(f"CREATE TABLE dbo.{FORM} (id int, comment nvarchar(400)); INSERT dbo.{FORM} VALUES (1, N'nice shop'), (2, N'x'' OR 1=1--'), (3, N'<script>alert(1)</script>');")
 p.evaluate("fetch('/api/monitor/console',{method:'POST',credentials:'same-origin',headers:{'X-VishAi-Request':'1','Content-Type':'application/json'},body:JSON.stringify({targetId:0,sql:\"SELECT TOP (1) name FROM sys.objects WHERE name = 'zz' OR '1'='1'\",allowChanges:false})})")
 time.sleep(1.5)
 
@@ -23,9 +26,10 @@ time.sleep(1.5)
 q.visit("/Monitor/Changes", 1800)
 q.check(p.locator("#tab-sec-btn").count() == 1 and "Security investigation" in p.inner_text("#tab-sec-btn"), "the Change & delete audit page has a Security investigation tab")
 q.check("Data changes" in p.inner_text("#tab-data-btn") and p.locator("#a-run").count() == 1, "the existing data-change audit is still there")
-p.click("#tab-sec-btn"); p.wait_for_selector("#iv-run", state="visible"); p.wait_for_function("document.querySelector('#iv-db') && document.querySelector('#iv-db').value && document.querySelector('#iv-from').value", timeout=30000)
+p.click("#tab-sec-btn"); p.wait_for_selector("#iv-run", state="visible"); [p.wait_for_timeout(250) for _ in range(120) if not (p.input_value("#iv-db") and p.input_value("#iv-from"))]
 p.select_option("#iv-target", "0"); p.wait_for_timeout(2500)
 p.click("[data-iv-range='1']"); p.fill("#iv-kw", "qa_evil_proc, 203.0.113.99"); p.uncheck("#iv-data")
+q.check(p.locator("#iv-deep").is_checked(), "the deep scan of table data is on by default")
 p.click("#iv-run"); p.wait_for_selector(".iv-verdict", timeout=240000); p.wait_for_timeout(500)
 out = p.inner_text("#iv-out")
 q.check("Critical" in p.inner_text(".iv-verdict") or "High" in p.inner_text(".iv-verdict"), "the verdict reflects the planted problems: " + p.inner_text(".iv-verdict .iv-sev") + " · " + p.inner_text(".iv-verdict b")[:70])
@@ -42,6 +46,35 @@ q.check("whoami" in code.locator("pre.iv-pre").first.inner_text() and code.locat
 q.check("search term" in code.inner_text().lower() or "your search term" in out.lower(), "the typed search term also matched the procedure")
 st = p.locator(".iv-finding", has_text="look like SQL injection").first
 q.check("always-true condition" in st.text_content() and "1" in st.text_content(), "the injection-shaped statement that ran is caught in the statement history")
+ep = p.locator(".iv-finding", has_text="injection entry points").first
+q.check(ep.count() == 1 and SEARCH in ep.text_content() and "@term" in ep.text_content(), "the procedure that glues @term into dynamic SQL is named as an injection entry point")
+dt = p.locator(".iv-finding", has_text="Attack text stored in table data").first
+q.check(dt.count() == 1 and FORM in dt.text_content() and "x' OR 1=1" not in dt.text_content() and "alert(1)" not in dt.text_content() and "nice shop" not in dt.text_content(), "the table holding attack text is found, with counts and never the values")
+q.check(all(any(t.startswith(x) for t in titles) for x in ("Dangerous permissions", "Errors an injection attempt", "Last statement sent by each connected session")),
+        "the permissions, injection-error and session-statement checks are in the report")
+first_titles = sorted(titles)
+# every injection is an incident: where it starts, where it comes from, who sent it, what it reached, and a report for the team
+q.check(p.locator(".iv-hits .iv-sev").count() > 0 and not any(t.strip().isdigit() for t in p.locator(".iv-hits .iv-sev").all_inner_texts()), "rule badges show severity names, not numbers")
+reg = p.locator("h5.iv-h", has_text="SQL injection incidents")
+q.check(reg.count() == 1, "the report starts with a register of SQL injection incidents")
+inc = st.locator("details.iv-det-inc").first
+q.check(inc.count() == 1 and re.match(r"^SQLI-[0-9A-F]{8}", inc.get_attribute("id")[4:] or ""), "the injection statement opens as an incident with a stable id")
+if inc.get_attribute("open") is None: inc.locator("summary").first.click()
+p.wait_for_timeout(300)
+q.check(inc.locator(".iv-split mark.iv-pay").count() == 1 and "OR" in inc.locator(".iv-split mark.iv-pay").inner_text(), "the incident shows where the injection starts, the injected text marked: " + inc.locator(".iv-split mark.iv-pay").inner_text()[:40])
+body = inc.inner_text()
+q.check(all(k in body for k in ("Where it comes from", "Who sent it", "How it ran", "Data at risk", "What to do")), "the incident says where it comes from, who sent it, how it ran, the data at risk and what to do")
+q.check("Ad hoc SQL" in body or "stored procedure" in body or "prepared" in body, "the origin is named (ad hoc client SQL, prepared or a procedure)")
+p.context.grant_permissions(["clipboard-read", "clipboard-write"])
+inc.locator("[data-iv-copy]").first.click(); p.wait_for_timeout(300)
+clip = p.evaluate("navigator.clipboard.readText()")
+q.check(clip.startswith("SECURITY INCIDENT SQLI-") and "WHERE IT COMES FROM" in clip and "ACTIONS" in clip, "Copy report puts a ready-to-send incident report on the clipboard")
+with p.expect_download(timeout=15000) as d3: inc.locator("[data-iv-txt]").first.click()
+q.check(d3.value.suggested_filename.startswith("SQLI-") and d3.value.suggested_filename.endswith(".txt"), "one incident downloads as a text file")
+with p.expect_download(timeout=15000) as d4: p.click("#iv-inc-csv")
+icsv = open(d4.value.path(), encoding="utf-8-sig").read()
+q.check(icsv.startswith('"Incident","Severity"') and "SQLI-" in icsv, "all incidents download as CSV")
+p.screenshot(path=os.path.join(os.environ.get("QA_SHOTS", "."), "qa-investigate-incident.png"), full_page=False) if inc.scroll_into_view_if_needed() is None else None
 q.check(p.locator(".iv-finding", has_text="Who is connected right now").count() == 1 and p.locator("#iv-tl-sev").count() == 1, "connections and the timeline filter are present")
 q.check("Coverage and limits" in out and "default trace" in out.lower(), "coverage and limits say what could not be checked")
 nc = p.locator(".iv-finding", has_text="Not checked").count()
@@ -58,6 +91,15 @@ q.check(d.value.suggested_filename.endswith(".html") and "Security investigation
 with p.expect_download(timeout=15000) as d2: p.click("#iv-csv")
 csv = open(d2.value.path(), encoding="utf-8-sig").read()
 q.check(csv.startswith('"Time"') and TABLE in csv, "the timeline downloads as CSV")
+
+# the bug the user reported: running it again must still show the injection (it used to vanish on a re-run)
+p.click("#iv-run"); p.wait_for_selector(".iv-verdict", timeout=240000); p.wait_for_timeout(500)
+st2 = p.locator(".iv-finding", has_text="look like SQL injection").first
+q.check("always-true condition" in st2.text_content(), "running the investigation again still reports the injection statement")
+q.check("own queries skipped" in st2.text_content() and "PWDCOMPARE" not in st2.text_content(), "the second run leaves out the first run's own catalog queries")
+q.check(sorted(p.locator(".iv-finding summary b").all_inner_texts()) == first_titles, "the second run has the same findings as the first")
+p.uncheck("#iv-deep"); p.click("#iv-run"); p.wait_for_selector(".iv-verdict", timeout=240000)
+q.check(p.locator(".iv-finding", has_text="Attack text stored in table data").count() == 0, "with the deep scan off no table data is read")
 
 # the standalone page and access
 q.visit("/Monitor/Investigate", 1500); q.check("Security investigation" in p.inner_text("main") and p.locator("#iv-run").count() == 1, "the standalone Security investigation page opens")

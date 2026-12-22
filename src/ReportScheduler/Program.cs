@@ -27,11 +27,16 @@ if (AdminCli.Handles(args)) return await AdminCli.RunAsync(args, builder.Configu
 
 var schedulerDb = builder.Configuration.GetConnectionString("SchedulerDb")
     ?? throw new InvalidOperationException("ConnectionStrings:SchedulerDb is not configured.");
+// The app's own sessions carry the name "VishAi" so monitoring (Database traffic, sessions, open transactions) can leave them out.
+// A name someone configured is kept.
+schedulerDb = ReportScheduler.Services.Monitoring.Traffic.TrafficPlaces.WithAppName(schedulerDb, "VishAi");
+builder.Configuration["ConnectionStrings:SchedulerDb"] = schedulerDb;
 
 // ---- Options ----
 builder.Services.Configure<ReportingOptions>(builder.Configuration.GetSection("Reporting"));
 builder.Services.Configure<BackupOptions>(builder.Configuration.GetSection("Backup"));
 builder.Services.Configure<MonitorOptions>(builder.Configuration.GetSection("Monitor"));
+builder.Services.Configure<ReportScheduler.Services.Monitoring.Traffic.TrafficOptions>(builder.Configuration.GetSection("Traffic"));
 
 // ---- Data (scheduler's own Azure SQL database) ----
 builder.Services.AddDbContext<AppDbContext>(o =>
@@ -151,6 +156,11 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Se
 builder.Services.AddHostedService<ReportScheduler.Services.Dba.DbaDispatcherService>();
 builder.Services.AddSingleton<FleetCollector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetCollector>());
+// Database traffic: who connects to every monitored server, from where, and how much (Monitoring > Database traffic)
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.TrafficGeo>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>());
+builder.Services.AddHttpClient("traffic-geoip", c => c.Timeout = TimeSpan.FromMinutes(3));
 builder.Services.AddScoped<MonitorAuditor>();
 builder.Services.AddScoped<QueryConsole>();
 builder.Services.AddScoped<ReportScheduler.Services.Toolkit.ServerVault>();
@@ -368,6 +378,14 @@ app.Use(async (ctx, next) =>
     // no plug-ins, no framing, no foreign forms or base tags, and data may only be sent back to this site.
     h["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; font-src 'self' https://cdn.jsdelivr.net data:; " +
         "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; worker-src 'self'; manifest-src 'self'";
+    // The Database traffic globe loads map tiles (NASA GIBS, OpenStreetMap or the configured tile server): only that page may reach
+    // those hosts, and it sends its origin (never the path) as referrer, which the OpenStreetMap tile servers require.
+    if (ctx.Request.Path.StartsWithSegments(ReportScheduler.Services.Monitoring.Traffic.TrafficMap.PagePath, StringComparison.OrdinalIgnoreCase))
+    {
+        var map = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<ReportScheduler.Services.Monitoring.Traffic.TrafficOptions>>().Value;
+        h["Content-Security-Policy"] = ReportScheduler.Services.Monitoring.Traffic.TrafficMap.Csp(h["Content-Security-Policy"].ToString(), ReportScheduler.Services.Monitoring.Traffic.TrafficMap.Hosts(map));
+        h["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    }
     if (!ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = ctx.Request.Path.StartsWithSegments("/css") || ctx.Request.Path.StartsWithSegments("/js") || ctx.Request.Path.StartsWithSegments("/img") || ctx.Request.Path.Value == "/sw.js" ? h.CacheControl : "no-store";
     await next();
 });
@@ -418,6 +436,7 @@ ReportScheduler.Services.Profiler.ProfilerApi.MapProfilerApi(app);
 ReportScheduler.Services.ZnodeUpgrade.ZupApi.MapZnodeUpgradeApi(app);
 ReportScheduler.Services.PostMigration.PmApi.MapPostMigrationApi(app);
 app.MapMonitorApi();
+ReportScheduler.Services.Monitoring.Traffic.TrafficApi.MapTrafficApi(app);
 ReportScheduler.Services.VishAiHost.VishAiApi.MapVishAiApi(app);
 ReportScheduler.Services.Sage.SageApi.MapSageApi(app);
 app.MapInsightsApi();

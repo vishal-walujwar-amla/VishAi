@@ -91,6 +91,7 @@ public static class NavCatalog
 
         new("Command center", "Every server on one page: live health, graphs and alerts.", "🛰️", "/Monitor", Monitor),
         new("Database health", "Every database of every server: size, backups, log, CHECKDB and a health verdict. Azure SQL included.", "🗄️", "/Monitor/Databases", Monitor),
+        new("Database traffic", "Where the traffic to every database server comes from: world map with source-to-server arcs, countries and regions, request and response volume, top clients, applications and databases.", "🌍", "/Monitor/Traffic", Monitor),
         new("Alerts", "Open and past alerts with acknowledge and notification state.", "🔔", "/Monitor/Alerts", Monitor),
         new("Database users & roles", "Logins, database users, roles and permissions on any instance: create, change and review them (previewed and audited).", "👥", "/Monitor/Users", Monitor, AdminOnly: true),
         new("SQL Agent jobs", "Every job with its schedule and last result. Run, stop, enable or disable from here.", "🗓️", "/Monitor/Agents", Monitor, AdminOnly: true),

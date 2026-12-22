@@ -1,7 +1,7 @@
 <div id="iv-root">
     <div class="card p-3 mb-3">
         <div class="fw-semibold mb-1">One-click security investigation</div>
-        <div class="text-muted small mb-2">Pick the server, database and the time of the incident. It looks for tables created, code changed or dropped, SQL injection and abuse in executed statements, new accounts and permissions, risky settings, Agent jobs, failed sign-ins and who is connected, then gives you a report you can download.</div>
+        <div class="text-muted small mb-2">Pick the server, database and the time of the incident. It looks for tables created, code changed or dropped, SQL injection in executed statements (the whole plan cache, Query Store and every open session's last batch), the errors failed injections leave, procedures an injection can get in through, attack text stored in tables, dangerous permissions, new accounts, risky settings, Agent jobs, failed sign-ins and who is connected, then gives you a report you can download.</div>
         <div class="row g-2 align-items-end">
             <div class="col-md-4"><label class="form-label small mb-1" for="iv-target">Server</label><select id="iv-target" class="form-select form-select-sm"></select></div>
             <div class="col-md-4"><label class="form-label small mb-1" for="iv-db">Database</label><select id="iv-db" class="form-select form-select-sm"></select></div>
@@ -21,7 +21,10 @@
         </div>
         <div class="row g-2 mt-1">
             <div class="col-md-8"><label class="form-label small mb-1" for="iv-kw">Look for these too <span class="text-muted">(optional, comma separated: an attacker's IP address, a login, a table name, text from the incident ticket)</span></label><input id="iv-kw" class="form-control form-control-sm" maxlength="400" placeholder="203.0.113.7, evil_login, ZnodeBackup2"></div>
-            <div class="col-md-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="iv-data" checked><label class="form-check-label small" for="iv-data">Also start the data audit (deleted / inserted rows from the transaction log)</label></div></div>
+            <div class="col-md-4 d-flex flex-column justify-content-end gap-1">
+                <div class="form-check"><input class="form-check-input" type="checkbox" id="iv-deep" checked><label class="form-check-label small" for="iv-deep">Deep scan: also sample table data for stored attack text (counts only, never values)</label></div>
+                <div class="form-check"><input class="form-check-input" type="checkbox" id="iv-data" checked><label class="form-check-label small" for="iv-data">Also start the data audit (deleted / inserted rows from the transaction log)</label></div>
+            </div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
             <button class="btn btn-danger no-busy" id="iv-run" type="button">🛡️ Investigate</button>

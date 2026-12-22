@@ -1,0 +1,412 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using ReportScheduler.Data;
+using ReportScheduler.Services.Users;
+
+namespace ReportScheduler.Services.Monitoring.Traffic;
+
+public sealed record TrafficSiteBody(int TargetId, string? Label, string? AzureRegion, string? Iso, double? Lat, double? Lon);
+public sealed record TrafficNetworkBody(int? Id, string? Cidr, string? Label, string? Kind, string? Iso, string? City, double? Lat, double? Lon);
+public sealed record TrafficIdBody(int Id);
+public sealed record TrafficAutoBody(string? Tz, bool Apply, string[]? Ids);
+
+/// <summary>Who may change the traffic settings (server places, named networks, the IP-to-country table).</summary>
+public static class TrafficRights
+{
+    public const string Permission = "monitor.settings";
+
+    public static bool CanEdit(ClaimsPrincipal? user)
+    {
+        if (user?.Identity?.IsAuthenticated != true) return false;
+        if (user.IsInRole(Roles.Admin)) return true;
+        return user.FindFirst("kind")?.Value == "custom" && Permissions.Split(user.FindFirst("perm")?.Value).Contains(Permission, StringComparer.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>
+/// /api/monitor/traffic: the Database traffic dashboard. Reading is open to everyone who may open Monitoring; settings need
+/// <see cref="TrafficRights"/> (checked here and by the role middleware), and non-GET calls need the CSRF header.
+/// </summary>
+public static class TrafficApi
+{
+    public static void MapTrafficApi(this WebApplication app)
+    {
+        var api = app.MapGroup("/api/monitor/traffic").RequireAuthorization();
+        api.AddEndpointFilter(async (ctx, next) =>
+        {
+            var http = ctx.HttpContext;
+            if (HttpMethods.IsGet(http.Request.Method)) return await next(ctx);
+            if (!http.Request.Headers.ContainsKey(MonitorApi.CsrfHeader)) return Results.BadRequest(new { error = "Missing request header." });
+            if (!TrafficRights.CanEdit(http.User)) return Results.Json(new { error = "Changing the traffic settings needs the \"Alert and AI settings\" permission." }, statusCode: 403);
+            return await next(ctx);
+        });
+
+        api.MapGet("", async (string? range, int? targetId, string? database, bool? external, bool? fresh, IServiceScopeFactory scopes, CancellationToken ct) =>
+        {
+            var r = TrafficRange.Of(range);
+            var key = $"{r.Key}|{targetId}|{NullIfEmpty(database)}|{external == true}";
+            try
+            {
+                // One calculation per view, shared by every viewer and kept for a minute: the page refreshes itself, and several people
+                // (or several tabs) asking for the same view used to start the same heavy query side by side until the server ran out of workers.
+                var (report, at) = await ReportCache.GetAsync(key, fresh == true, () => BuildReportAsync(scopes, r, targetId, NullIfEmpty(database), external == true), ct);
+                return Results.Ok(new { report, generatedUtc = at });
+            }
+            catch (Exception ex) when (ex is TimeoutException || (ex is Microsoft.Data.SqlClient.SqlException se && se.Number == -2))
+            {
+                return Results.Json(new { error = "The application database is too busy to add up the traffic right now (it did not answer in time). Try a shorter period or one server, or try again in a minute." }, statusCode: 503);
+            }
+        });
+
+        api.MapGet("/threats.csv", async (string? range, int? targetId, string? database, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, IOptions<TrafficOptions> opt, CancellationToken ct) =>
+        {
+            var r = TrafficRange.Of(range);
+            var (from, _) = Window(r);
+            var rows = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, NullIfEmpty(database), ct);
+            var (table, nets, _) = await geo.GetAsync(ct);
+            var (threats, _) = await SecurityAsync(db, rows, a => PlaceResolver.Resolve(a, nets, table), from, r, targetId, opt.Value, ct);
+            var names = (await targets.ListMonitoredAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
+            var sb = new StringBuilder("Id,Severity,Technique,Technique name,Tactic,Finding,Detail,What to do,Address,Country,Server,Database,Login,Application,First (UTC),Last (UTC),Count,Evidence\r\n");
+            foreach (var t in threats)
+                sb.AppendJoin(',', new[] { t.Id, t.Severity, t.Technique, t.TechniqueName, t.Tactic, t.Title, t.Detail, t.Advice, t.Addr ?? "", t.Iso ?? "",
+                    t.TargetId is { } id ? names.GetValueOrDefault(id, "#" + id) : "", t.Database ?? "", t.Login ?? "", t.Program ?? "",
+                    t.FirstUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), t.LastUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), N(t.Count), string.Join(" | ", t.Evidence) }.Select(Csv)).Append("\r\n");
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"database-traffic-threats-{r.Key}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
+        });
+
+        api.MapGet("/clients.csv", async (string? range, int? targetId, string? database, bool? external, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, CancellationToken ct) =>
+        {
+            var r = TrafficRange.Of(range);
+            var (from, to) = Window(r);
+            var rows = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, NullIfEmpty(database), ct);
+            var (table, nets, _) = await geo.GetAsync(ct);
+            var report = TrafficReport.Build(rows, a => PlaceResolver.Resolve(a, nets, table), r, from, to, external == true);
+            var names = (await targets.ListMonitoredAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
+            var sources = report.Sources.ToDictionary(s => s.Key, s => s.Label);
+            var sb = new StringBuilder("Server,Database,Client address,Host,Application,Login,Source,Country,Requests (packets in),Responses (packets out),Bytes in (approx),Bytes out (approx),CPU ms,Logical reads,Writes,Connects,Peak sessions\r\n");
+            foreach (var c in report.TopClients)
+                sb.AppendJoin(',', new[] { names.GetValueOrDefault(c.TargetId, "#" + c.TargetId), c.Database, c.Addr, c.Host, c.Program, c.Login, sources.GetValueOrDefault(c.Source, c.Source), c.Iso ?? "",
+                    N(c.Totals.Req), N(c.Totals.Resp), N(c.Totals.BytesIn), N(c.Totals.BytesOut), N(c.Totals.CpuMs), N(c.Totals.Reads), N(c.Totals.Writes), N(c.Totals.Connects), N(c.Totals.Sessions) }.Select(Csv)).Append("\r\n");
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"database-traffic-{r.Key}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
+        });
+
+        // Servers with their place, named networks, the IP table in use and the collector state: everything the page needs besides the numbers.
+        // tz = the browser's time zone: servers nobody placed that are on the person's own network (localhost, LAN names,
+        // private addresses) are drawn there automatically, without saving anything.
+        api.MapGet("/config", async (string? tz, HttpContext http, AppDbContext db, MonitorTargets targets, TrafficCollector collector, TrafficGeo geo, FleetState fleet, IOptions<TrafficOptions> opt, CancellationToken ct) =>
+        {
+            var list = await targets.ListMonitoredAsync(ct);
+            var sites = await db.TrafficSites.AsNoTracking().ToDictionaryAsync(s => s.TargetId, ct);
+            var fallback = sites.GetValueOrDefault(-1);
+            var (_, nets, meta) = await geo.GetAsync(ct);
+            var home = TrafficPlaces.HomeOf(tz);
+            var servers = new List<object>();
+            // Name lookups run side by side (each one may wait up to 3 s for DNS); one after the other they made this page wait 20 s and more.
+            var lookups = await Task.WhenAll(list.Select(t => geo.ServerLookupAsync(t.Server, ct)));
+            foreach (var (t, addr) in list.Zip(lookups))
+            {
+                servers.Add(new { id = t.Id, t.Name, t.Group, t.Server, platform = fleet.Get(t.Id)?.Platform, place = PlaceOfServer(t.Id, addr, sites, nets, home),
+                    address = new { addr.Ip, addr.Local, addr.Private, addr.Cloud } });
+            }
+            var networks = await db.TrafficNetworks.AsNoTracking().OrderBy(n => n.Label).ToListAsync(ct);
+            return Results.Ok(new
+            {
+                canEdit = TrafficRights.CanEdit(http.User),
+                enabled = opt.Value.Enabled, pollSeconds = Math.Max(10, opt.Value.PollSeconds), bucketMinutes = opt.Value.BucketMinutes, keepDays = opt.Value.KeepDays,
+                collecting = collector.IsLeader,
+                status = collector.Status,
+                servers,
+                defaultSite = fallback is null ? null : new { fallback.Label, fallback.AzureRegion, iso = fallback.CountryIso2, fallback.Lat, fallback.Lon },
+                home = home is null ? null : new { tz = home.TimeZone, home.City, iso = home.Iso2, home.Lat, home.Lon },
+                loginFailureMinutes = Math.Clamp(opt.Value.LoginFailureMinutes, 1, 60),
+                networks = networks.Select(n => new { n.Id, n.Cidr, n.Label, n.Kind, iso = n.CountryIso2, n.City, n.Lat, n.Lon, n.UpdatedBy, n.UpdatedUtc }),
+                geo = meta is null ? null : new { meta.FileName, meta.Source, meta.Ranges, meta.UpdatedUtc, meta.UpdatedBy, meta.Cities, meta.Places },
+                azureRegions = TrafficPlaces.AzureRegions,
+                networkKinds = TrafficPlaces.NetworkKinds,
+                ranges = TrafficRange.All.Select(r => r.Key),
+            });
+        });
+
+        api.MapPost("/sites", async (HttpContext http, TrafficSiteBody body, AppDbContext db, MonitorTargets targets, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            if (body.TargetId != -1 && await targets.GetAsync(body.TargetId, ct) is null) return Results.NotFound(new { error = "Server not found." });
+            double lat, lon; string? iso; string label;
+            if (TrafficPlaces.FindRegion(body.AzureRegion) is { } region) { lat = region.Lat; lon = region.Lon; iso = region.Iso2; label = string.IsNullOrWhiteSpace(body.Label) ? "Azure " + region.Display : body.Label!.Trim(); }
+            else
+            {
+                if (body.Lat is null || body.Lon is null || !TrafficPlaces.ValidLatLon(body.Lat, body.Lon)) return Results.BadRequest(new { error = "Pick an Azure region, or give a latitude (-90 to 90) and a longitude (-180 to 180)." });
+                if (body.Iso is { Length: > 0 } && !TrafficPlaces.IsIso2(body.Iso)) return Results.BadRequest(new { error = "The country must be a two-letter code (for example US, IN, DE)." });
+                lat = body.Lat.Value; lon = body.Lon.Value; iso = string.IsNullOrWhiteSpace(body.Iso) ? null : body.Iso.ToUpperInvariant();
+                label = string.IsNullOrWhiteSpace(body.Label) ? $"{lat:0.##}, {lon:0.##}" : body.Label!.Trim();
+            }
+            if (label.Length > 100) label = label[..100];
+            var row = await db.TrafficSites.FirstOrDefaultAsync(s => s.TargetId == body.TargetId, ct);
+            if (row is null) db.TrafficSites.Add(row = new TrafficSite { TargetId = body.TargetId });
+            row.Label = label; row.AzureRegion = TrafficPlaces.FindRegion(body.AzureRegion)?.Name; row.CountryIso2 = iso; row.Lat = lat; row.Lon = lon;
+            row.UpdatedBy = http.User.Identity?.Name; row.UpdatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficSiteSet", null, true, 0, $"Server {(body.TargetId == -1 ? "default" : "#" + body.TargetId)} placed at {label}");
+            return Results.Ok(new { ok = true });
+        });
+
+        api.MapPost("/sites/clear", async (HttpContext http, TrafficIdBody body, AppDbContext db, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var n = await db.TrafficSites.Where(s => s.TargetId == body.Id).ExecuteDeleteAsync(ct);
+            if (n > 0) await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficSiteCleared", null, true, 0, $"Server {(body.Id == -1 ? "default" : "#" + body.Id)} place removed");
+            return Results.Ok(new { ok = true });
+        });
+
+        // One click: proposes (Apply = false) or saves (Apply = true, the ids ticked) the places this module can work out by itself.
+        // The plan is always rebuilt on the server; the browser only says which items to keep.
+        api.MapPost("/autoconfigure", async (HttpContext http, TrafficAutoBody body, AppDbContext db, MonitorTargets targets, TrafficGeo geo, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var plan = await AutoPlanAsync(body.Tz, db, targets, geo, ct);
+            if (!body.Apply)
+                return Results.Ok(new { home = plan.Home is null ? null : new { tz = plan.Home.TimeZone, plan.Home.City, iso = plan.Home.Iso2, country = TrafficReport.CountryName(plan.Home.Iso2) },
+                    message = plan.Message, items = plan.Items.Select(i => new { i.Id, i.Kind, i.Title, i.Detail, i.Checked }) });
+            var chosen = (body.Ids ?? Array.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+            var done = new List<string>();
+            foreach (var item in plan.Items.Where(i => chosen.Contains(i.Id)))
+            {
+                if (item.Site is { } site)
+                {
+                    var row = await db.TrafficSites.FirstOrDefaultAsync(x => x.TargetId == site.TargetId, ct);
+                    if (row is null) db.TrafficSites.Add(row = new TrafficSite { TargetId = site.TargetId });
+                    row.Label = site.Label; row.AzureRegion = null; row.CountryIso2 = site.CountryIso2; row.Lat = site.Lat; row.Lon = site.Lon;
+                    row.UpdatedBy = http.User.Identity?.Name; row.UpdatedUtc = DateTime.UtcNow;
+                }
+                if (item.Network is { } net && !await db.TrafficNetworks.AnyAsync(x => x.Cidr == net.Cidr, ct))
+                {
+                    net.UpdatedBy = http.User.Identity?.Name; net.UpdatedUtc = DateTime.UtcNow;
+                    db.TrafficNetworks.Add(net);
+                }
+                done.Add(item.Title);
+            }
+            await db.SaveChangesAsync(ct);
+            geo.InvalidateNetworks();
+            if (done.Count > 0) await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficAutoConfigured", null, true, done.Count, string.Join("; ", done));
+            return Results.Ok(new { ok = true, applied = done.Count });
+        });
+
+        api.MapPost("/networks", async (HttpContext http, TrafficNetworkBody body, AppDbContext db, TrafficGeo geo, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            if (!IpMath.TryParseCidr(body.Cidr, out _, out _, out _, out var cidr)) return Results.BadRequest(new { error = "Enter a network as an address or a CIDR range, for example 10.20.0.0/16, 203.0.113.7 or 2001:db8::/32." });
+            var label = (body.Label ?? "").Trim();
+            if (label.Length is 0 or > 100) return Results.BadRequest(new { error = "Give the network a name (up to 100 characters)." });
+            var kind = TrafficPlaces.NetworkKinds.FirstOrDefault(k => k.Equals(body.Kind ?? "", StringComparison.OrdinalIgnoreCase)) ?? "other";
+            if (body.Iso is { Length: > 0 } && !TrafficPlaces.IsIso2(body.Iso)) return Results.BadRequest(new { error = "The country must be a two-letter code (for example US, IN, DE)." });
+            if (!TrafficPlaces.ValidLatLon(body.Lat, body.Lon)) return Results.BadRequest(new { error = "Give both latitude (-90 to 90) and longitude (-180 to 180), or neither." });
+            if (await db.TrafficNetworks.AnyAsync(n => n.Cidr == cidr && n.Id != (body.Id ?? 0), ct)) return Results.Conflict(new { error = $"{cidr} is already named." });
+            TrafficNetwork? row = null;
+            if (body.Id is > 0 && (row = await db.TrafficNetworks.FirstOrDefaultAsync(n => n.Id == body.Id, ct)) is null) return Results.NotFound(new { error = "Network not found." });
+            if (row is null) db.TrafficNetworks.Add(row = new TrafficNetwork());
+            row.Cidr = cidr; row.Label = label; row.Kind = kind; row.CountryIso2 = string.IsNullOrWhiteSpace(body.Iso) ? null : body.Iso.ToUpperInvariant();
+            row.City = string.IsNullOrWhiteSpace(body.City) ? null : body.City.Trim()[..Math.Min(100, body.City.Trim().Length)];
+            row.Lat = body.Lat; row.Lon = body.Lon; row.UpdatedBy = http.User.Identity?.Name; row.UpdatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            geo.InvalidateNetworks();
+            await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficNetworkSaved", null, true, 0, $"{cidr} named \"{label}\" ({kind})");
+            return Results.Ok(new { ok = true, id = row.Id, cidr });
+        });
+
+        api.MapPost("/networks/delete", async (HttpContext http, TrafficIdBody body, AppDbContext db, TrafficGeo geo, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var row = await db.TrafficNetworks.FirstOrDefaultAsync(n => n.Id == body.Id, ct);
+            if (row is null) return Results.NotFound(new { error = "Network not found." });
+            db.TrafficNetworks.Remove(row);
+            await db.SaveChangesAsync(ct);
+            geo.InvalidateNetworks();
+            await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficNetworkDeleted", null, true, 0, $"{row.Cidr} \"{row.Label}\" removed");
+            return Results.Ok(new { ok = true });
+        });
+
+        // Fetches the free DB-IP country table, or with kind=city the city table (this month's, else last month's). Only the file is
+        // downloaded; no address is sent anywhere.
+        api.MapPost("/geoip/download", async (HttpContext http, string? kind, IHttpClientFactory factory, TrafficGeo geo, IOptions<TrafficOptions> opt, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var client = factory.CreateClient("traffic-geoip");
+            var limit = Math.Max(8, opt.Value.MaxGeoIpMb) * 1024L * 1024L;
+            var errors = new List<string>();
+            foreach (var month in new[] { DateTime.UtcNow, DateTime.UtcNow.AddMonths(-1) })
+            {
+                var city = string.Equals(kind, "city", StringComparison.OrdinalIgnoreCase);
+                var url = string.Format(CultureInfo.InvariantCulture, city ? opt.Value.GeoIpCityUrl : opt.Value.GeoIpUrl, month.ToString("yyyy-MM", CultureInfo.InvariantCulture));
+                if (!SecureUrl.IsAllowed(url, out var uri)) return Results.BadRequest(new { error = (city ? "Traffic:GeoIpCityUrl" : "Traffic:GeoIpUrl") + " must be an https address." });
+                try
+                {
+                    using var resp = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+                    if (!resp.IsSuccessStatusCode) { errors.Add($"{uri!.AbsolutePath}: HTTP {(int)resp.StatusCode}"); continue; }
+                    var bytes = await ReadLimitedAsync(await resp.Content.ReadAsStreamAsync(ct), limit, ct);
+                    var meta = await geo.SaveTableAsync(bytes, Path.GetFileName(uri!.AbsolutePath), "IP Geolocation by DB-IP (db-ip.com), CC BY 4.0 — " + uri.Host, http.User.Identity?.Name, ct);
+                    await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficGeoIpLoaded", null, true, 0, $"{meta.FileName}: {meta.Ranges} ranges, {meta.Places} places (download)");
+                    return Results.Ok(new { ok = true, meta.FileName, meta.Ranges, meta.Cities, meta.Places });
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { errors.Add(ex.GetBaseException().Message); }
+            }
+            return Results.Json(new { error = "Download failed: " + string.Join("; ", errors) + ". Download the \"IP to Country Lite\" or \"IP to City Lite\" CSV from db-ip.com yourself and upload it." }, statusCode: 502);
+        });
+
+        // Upload of an IP-to-country CSV (.csv or .csv.gz) as the raw request body.
+        api.MapPost("/geoip/upload", async (HttpContext http, string? name, TrafficGeo geo, IOptions<TrafficOptions> opt, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var limit = Math.Max(8, opt.Value.MaxGeoIpMb) * 1024L * 1024L;
+            if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f) f.MaxRequestBodySize = limit;
+            byte[] bytes;
+            try { bytes = await ReadLimitedAsync(http.Request.Body, limit, ct); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            if (bytes.Length == 0) return Results.BadRequest(new { error = "The file is empty." });
+            try
+            {
+                var file = Path.GetFileName(string.IsNullOrWhiteSpace(name) ? "upload.csv" : name);
+                var meta = await geo.SaveTableAsync(bytes, file, "Uploaded file " + file, http.User.Identity?.Name, ct);
+                await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficGeoIpLoaded", null, true, 0, $"{meta.FileName}: {meta.Ranges} ranges, {meta.Places} places (upload)");
+                return Results.Ok(new { ok = true, meta.FileName, meta.Ranges, meta.Cities, meta.Places });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+    }
+
+    /// <summary>Where a server is drawn: its own place, a named network that covers its address, the country of its public address, the default place, your time zone.</summary>
+    internal static object PlaceOfServer(int id, TrafficGeo.ServerAddress addr, IReadOnlyDictionary<int, TrafficSite> sites, IReadOnlyList<NamedNetwork> nets, TrafficPlaces.Home? home)
+    {
+        if (sites.TryGetValue(id, out var s)) return new { source = "set", s.Label, s.AzureRegion, iso = s.CountryIso2, Lat = (double?)s.Lat, Lon = (double?)s.Lon };
+        if (addr.Ip is not null && PlaceResolver.Resolve(addr.Ip, nets, GeoIpTable.Empty) is { Kind: PlaceKind.Network } n && (n.Lat is not null || n.Iso2 is not null))
+            return new { source = "network", Label = n.Label + (n.City is null ? "" : " (" + n.City + ")"), AzureRegion = (string?)null, iso = n.Iso2, n.Lat, n.Lon };
+        if (!addr.Local && !addr.Private && addr.Iso is { } cc)
+            return new { source = "ip", Label = (addr.Cloud ? "Cloud endpoint in " : "Address in ") + TrafficReport.CountryName(cc), AzureRegion = (string?)null, iso = (string?)cc, Lat = (double?)null, Lon = (double?)null };
+        if (sites.GetValueOrDefault(-1) is { } d) return new { source = "default", d.Label, d.AzureRegion, iso = d.CountryIso2, Lat = (double?)d.Lat, Lon = (double?)d.Lon };
+        if (home is not null) return new { source = "auto", Label = "Your network (" + home.City + ", from your time zone)", AzureRegion = (string?)null, iso = (string?)home.Iso2, Lat = (double?)home.Lat, Lon = (double?)home.Lon };
+        return new { source = "none", Label = "Not placed", AzureRegion = (string?)null, iso = (string?)null, Lat = (double?)null, Lon = (double?)null };
+    }
+
+    internal sealed record AutoItem(string Id, string Kind, string Title, string Detail, bool Checked, TrafficSite? Site, TrafficNetwork? Network);
+    internal sealed record AutoPlan(TrafficPlaces.Home? Home, string? Message, List<AutoItem> Items);
+
+    /// <summary>
+    /// What auto-configuration would save: the default place (your time zone) for servers on your own network, and named networks for
+    /// public address ranges your servers and their clients share (a range used like a LAN: the IP table would put it in another country).
+    /// </summary>
+    internal static async Task<AutoPlan> AutoPlanAsync(string? tz, AppDbContext db, MonitorTargets targets, TrafficGeo geo, CancellationToken ct)
+    {
+        var home = TrafficPlaces.HomeOf(tz);
+        if (home is null)
+            return new AutoPlan(null, $"Your browser's time zone ({(string.IsNullOrWhiteSpace(tz) ? "none" : tz)}) does not say where you are. Set the default place under Places & networks.", new());
+        var items = new List<AutoItem>();
+        var country = TrafficReport.CountryName(home.Iso2);
+        var list = await targets.ListMonitoredAsync(ct);
+        var sites = await db.TrafficSites.AsNoTracking().ToDictionaryAsync(s => s.TargetId, ct);
+        var (table, nets, _) = await geo.GetAsync(ct);
+        var lookups = new List<(MonitorTarget T, TrafficGeo.ServerAddress A)>();
+        foreach (var t in list) lookups.Add((t, await geo.ServerLookupAsync(t.Server, ct)));
+
+        var own = lookups.Where(x => !sites.ContainsKey(x.T.Id) && (x.A.Local || x.A.Private)).Select(x => x.T.Name).ToList();
+        if (!sites.ContainsKey(-1))
+            items.Add(new AutoItem("default", "site", $"Place servers on your own network in {home.City}, {country}",
+                own.Count > 0 ? $"{own.Count} server(s) run on this machine, a private address or a LAN name, which no IP table can place: {string.Join(", ", own.Take(6))}{(own.Count > 6 ? "…" : "")}. They (and any server added later like them) are drawn here."
+                              : "Servers on this machine, private addresses and LAN names will be drawn here.",
+                true, new TrafficSite { TargetId = -1, Label = "Your network – " + home.City, CountryIso2 = home.Iso2, Lat = home.Lat, Lon = home.Lon }, null));
+
+        // Public ranges used like a private network: a server's own address range that its clients come from too.
+        var since = DateTime.UtcNow.AddDays(-7);
+        var clients = (await db.TrafficBuckets.AsNoTracking().Where(b => b.BucketUtc >= since).Select(b => b.ClientAddr).Distinct().ToListAsync(ct))
+            .Where(a => IpMath.TryParse(a, out var v) && IpMath.IsV4(v)).ToList();
+        foreach (var g in lookups.Where(x => !sites.ContainsKey(x.T.Id) && x.A.Ip is not null && !x.A.Local && !x.A.Private && !x.A.Cloud && IPv4Range16(x.A.Ip!) is not null)
+                     .GroupBy(x => IPv4Range16(x.A.Ip!)!))
+        {
+            if (!IpMath.TryParseCidr(g.Key, out var first, out var last, out _, out var cidr)) continue;
+            if (nets.Any(n => n.First <= first && n.Last >= last)) continue;   // already named
+            var inside = clients.Where(a => IpMath.TryParse(a, out var v) && v >= first && v <= last).ToList();
+            if (inside.Count == 0 && g.Count() < 2) continue;
+            var iso = table.Lookup(first);
+            var foreign = iso is not null && !iso.Equals(home.Iso2, StringComparison.OrdinalIgnoreCase);
+            items.Add(new AutoItem("net:" + cidr, "network", $"Treat {cidr} as your own network in {home.City}",
+                $"{g.Count()} server(s) ({string.Join(", ", g.Take(4).Select(x => x.T.Name))}{(g.Count() > 4 ? "…" : "")}) and {inside.Count} client address(es) use this range. " +
+                (foreign ? $"The IP table puts it in {TrafficReport.CountryName(iso)}, but servers and their clients sharing one range is how a private network looks. " : "") +
+                "Named, it is drawn at your place and its traffic counts as internal.",
+                foreign, null, new TrafficNetwork { Cidr = cidr, Label = "Your network " + cidr, Kind = "office", CountryIso2 = home.Iso2, City = home.City, Lat = home.Lat, Lon = home.Lon }));
+        }
+        return new AutoPlan(home, items.Count == 0 ? "Nothing to configure: every server already has a place." : null, items);
+    }
+
+    /// <summary>"190.190.0.93" → "190.190.0.0/16" (IPv4 only).</summary>
+    internal static string? IPv4Range16(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var a) || a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return null;
+        var b = a.GetAddressBytes();
+        return $"{b[0]}.{b[1]}.0.0/16";
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int?, DateTime), (HashSet<string>? Set, DateTime At)> KnownCache = new();
+    internal static readonly SharedResultCache<object> ReportCache = new(TimeSpan.FromSeconds(60));
+
+    /// <summary>Builds one report on its own scope, so it finishes (and is shared) even when the browser that asked first goes away.</summary>
+    private static async Task<object> BuildReportAsync(IServiceScopeFactory scopes, TrafficRange r, int? targetId, string? database, bool external)
+    {
+        using var scope = scopes.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<AppDbContext>(); var collector = sp.GetRequiredService<TrafficCollector>(); var geo = sp.GetRequiredService<TrafficGeo>(); var opt = sp.GetRequiredService<IOptions<TrafficOptions>>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(110));
+        var ct = cts.Token;
+        var (from, to) = Window(r);
+        var rows = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, database, ct);
+        var (table, nets, _) = await geo.GetAsync(ct);
+        GeoPlace Place(string a) => PlaceResolver.Resolve(a, nets, table);
+        var report = TrafficReport.Build(rows, Place, r, from, to, external);
+        (report.Threats, report.Security) = await SecurityAsync(db, rows, Place, from, r, targetId, opt.Value, ct);
+        return report;
+    }
+
+    /// <summary>Threats of the period for the chosen server (all its databases' failed sign-ins, the rows as filtered).</summary>
+    private static async Task<(List<ThreatDto>, SecuritySummaryDto)> SecurityAsync(AppDbContext db, List<TrafficRow> rows, Func<string, GeoPlace> place, DateTime from, TrafficRange r, int? targetId, TrafficOptions opt, CancellationToken ct)
+    {
+        var failures = await TrafficReport.ReadFailuresAsync(db, from, targetId, ct);
+        // The addresses known before the period change slowly: read them at most every 10 minutes per server and hour.
+        var key = (targetId, new DateTime(from.Year, from.Month, from.Day, from.Hour, 0, 0, DateTimeKind.Utc));
+        HashSet<string>? known;
+        if (KnownCache.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(10)) known = hit.Set;
+        else
+        {
+            known = await TrafficReport.ReadKnownBeforeAsync(db, from, opt.KeepDays, targetId, ct);
+            if (KnownCache.Count > 200) KnownCache.Clear();
+            KnownCache[key] = (known, DateTime.UtcNow);
+        }
+        return TrafficThreats.Detect(rows, failures, place, known, r.StepMinutes, TrafficReport.CountryName);
+    }
+
+    private static (DateTime From, DateTime To) Window(TrafficRange r)
+    {
+        var to = DateTime.UtcNow;
+        // Steps start on whole minutes so the buckets of one step never move between refreshes.
+        var from = to - r.Span;
+        from = new DateTime(from.Ticks - from.Ticks % TimeSpan.FromMinutes(Math.Min(r.StepMinutes, 60)).Ticks, DateTimeKind.Utc);
+        return (from, to);
+    }
+
+    private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    private static string N(long v) => v.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>CSV cell; a leading = + - @ is prefixed with ' so a spreadsheet never runs it as a formula.</summary>
+    internal static string Csv(string? s)
+    {
+        s ??= "";
+        if (s.Length > 0 && "=+-@".Contains(s[0]) && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) s = "'" + s;
+        return s.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+    }
+
+    private static async Task<byte[]> ReadLimitedAsync(Stream s, long limit, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        var buf = new byte[81920];
+        int n;
+        while ((n = await s.ReadAsync(buf, ct)) > 0)
+        {
+            if (ms.Length + n > limit) throw new InvalidDataException($"The file is larger than {limit / 1024 / 1024} MB.");
+            ms.Write(buf, 0, n);
+        }
+        return ms.ToArray();
+    }
+}

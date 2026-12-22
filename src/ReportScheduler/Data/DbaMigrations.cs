@@ -650,6 +650,83 @@ public static class DbaMigrations
             "ALTER TABLE rpt.AzsRuns ADD BatchId NVARCHAR(40) NULL;",
             "CREATE INDEX IX_AzsRuns_Batch ON rpt.AzsRuns(BatchId) WHERE BatchId IS NOT NULL;",
         }),
+        new("traf-001-database-traffic", "Database traffic: per-client request/response buckets of every monitored server, named networks, server locations and the IP-to-country table", new[]
+        {
+            """
+            CREATE TABLE rpt.TrafficBuckets (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_TrafficBuckets PRIMARY KEY,
+                TargetId INT NOT NULL,
+                BucketUtc DATETIME2(0) NOT NULL,
+                ClientAddr NVARCHAR(64) NOT NULL,
+                HostName NVARCHAR(128) NOT NULL,
+                ProgramName NVARCHAR(128) NOT NULL,
+                LoginName NVARCHAR(128) NOT NULL,
+                DatabaseName NVARCHAR(128) NOT NULL,
+                PacketsIn BIGINT NOT NULL, PacketsOut BIGINT NOT NULL, BytesIn BIGINT NOT NULL, BytesOut BIGINT NOT NULL,
+                CpuMs BIGINT NOT NULL, LogicalReads BIGINT NOT NULL, Writes BIGINT NOT NULL,
+                Connects INT NOT NULL, Sessions INT NOT NULL, Active INT NOT NULL, Samples INT NOT NULL);
+            """,
+            "CREATE INDEX IX_TrafficBuckets_Time ON rpt.TrafficBuckets(BucketUtc, TargetId) INCLUDE (ClientAddr, HostName, ProgramName, LoginName, DatabaseName, PacketsIn, PacketsOut, BytesIn, BytesOut, CpuMs, LogicalReads, Writes, Connects, Sessions, Active);",
+            """
+            CREATE TABLE rpt.TrafficNetworks (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_TrafficNetworks PRIMARY KEY,
+                Cidr NVARCHAR(50) NOT NULL,
+                Label NVARCHAR(100) NOT NULL,
+                Kind NVARCHAR(20) NOT NULL,
+                CountryIso2 CHAR(2) NULL, City NVARCHAR(100) NULL, Lat FLOAT NULL, Lon FLOAT NULL,
+                UpdatedBy NVARCHAR(100) NULL, UpdatedUtc DATETIME2 NOT NULL);
+            """,
+            "CREATE UNIQUE INDEX UX_TrafficNetworks_Cidr ON rpt.TrafficNetworks(Cidr);",
+            """
+            CREATE TABLE rpt.TrafficSites (
+                TargetId INT NOT NULL CONSTRAINT PK_TrafficSites PRIMARY KEY,
+                Label NVARCHAR(100) NOT NULL,
+                AzureRegion NVARCHAR(50) NULL, CountryIso2 CHAR(2) NULL, Lat FLOAT NOT NULL, Lon FLOAT NOT NULL,
+                UpdatedBy NVARCHAR(100) NULL, UpdatedUtc DATETIME2 NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.TrafficGeoDb (
+                Id INT NOT NULL CONSTRAINT PK_TrafficGeoDb PRIMARY KEY,
+                FileName NVARCHAR(260) NOT NULL, Source NVARCHAR(400) NOT NULL, Ranges INT NOT NULL,
+                Content VARBINARY(MAX) NOT NULL,
+                UpdatedBy NVARCHAR(100) NULL, UpdatedUtc DATETIME2 NOT NULL);
+            """,
+        }),
+        new("traf-002-login-failures", "Database traffic security: failed sign-ins per server, address and 5-minute bucket (error log or connectivity ring buffer)", new[]
+        {
+            """
+            CREATE TABLE rpt.TrafficLoginFailures (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_TrafficLoginFailures PRIMARY KEY,
+                TargetId INT NOT NULL,
+                BucketUtc DATETIME2(0) NOT NULL,
+                ClientAddr NVARCHAR(64) NOT NULL,
+                LoginName NVARCHAR(128) NOT NULL,
+                Reason NVARCHAR(200) NOT NULL,
+                Source NVARCHAR(20) NOT NULL,
+                Failures INT NOT NULL,
+                FirstUtc DATETIME2(0) NOT NULL,
+                LastUtc DATETIME2(0) NOT NULL);
+            """,
+            "CREATE INDEX IX_TrafficLoginFailures_Time ON rpt.TrafficLoginFailures(BucketUtc, TargetId) INCLUDE (ClientAddr, LoginName, Reason, Failures, FirstUtc, LastUtc);",
+        }),
+        new("traf-003-hourly-rollup", "Database traffic speed: hourly sums of the 5-minute buckets (read by the 24 h, 7 d and 30 d views) and the hours they cover", new[]
+        {
+            """
+            CREATE TABLE rpt.TrafficHourly (
+                TargetId INT NOT NULL,
+                HourUtc DATETIME2(0) NOT NULL,
+                ClientAddr NVARCHAR(64) NOT NULL,
+                HostName NVARCHAR(128) NOT NULL,
+                ProgramName NVARCHAR(128) NOT NULL,
+                LoginName NVARCHAR(128) NOT NULL,
+                DatabaseName NVARCHAR(128) NOT NULL,
+                PacketsIn BIGINT NOT NULL, PacketsOut BIGINT NOT NULL, BytesIn BIGINT NOT NULL, BytesOut BIGINT NOT NULL,
+                CpuMs BIGINT NOT NULL, LogicalReads BIGINT NOT NULL, Writes BIGINT NOT NULL,
+                Connects BIGINT NOT NULL, Sessions INT NOT NULL, Active INT NOT NULL);
+            """,
+            "CREATE CLUSTERED INDEX CX_TrafficHourly ON rpt.TrafficHourly(HourUtc, TargetId);",
+            "CREATE TABLE rpt.TrafficRollup (Id INT NOT NULL CONSTRAINT PK_TrafficRollup PRIMARY KEY, FromUtc DATETIME2(0) NOT NULL, ToUtc DATETIME2(0) NOT NULL, UpdatedUtc DATETIME2(0) NOT NULL);",
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

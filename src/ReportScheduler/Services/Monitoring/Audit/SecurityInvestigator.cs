@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using ReportScheduler.Data;
 
 namespace ReportScheduler.Services.Monitoring.Audit;
 
@@ -12,7 +15,14 @@ public sealed class SecRow
     /// <summary>The full script or statement, so the DBA can read what was flagged. Shown on click.</summary>
     public string? Script { get; set; }
     public List<RuleHit> Hits { get; set; } = new();
+    /// <summary>For an injection-shaped statement: where it starts, where it came from, who sent it, what it reached, and a report to hand on.</summary>
+    public SqliIncident? Incident { get; set; }
+    /// <summary>What the statement source recorded about it, kept until the incident is built; not sent.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] internal StatementMeta? Meta { get; set; }
 }
+
+/// <summary>Facts a statement source recorded about one statement (Query Store, plan cache or a live session).</summary>
+internal sealed record StatementMeta(string Source, string? Database, string? Procedure, SqliExecution? Execution, SqliSource? Exact = null);
 
 public sealed class SecFinding
 {
@@ -29,6 +39,8 @@ public sealed class SecFinding
     public bool Truncated { get; set; }
     public string[] Columns { get; set; } = Array.Empty<string>();
     public List<SecRow> Rows { get; set; } = new();
+    /// <summary>Weakest score kept once the working list is full (so a better row replaces it); internal bookkeeping, not sent.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] internal int MinKept = -1;
 }
 
 public sealed class SecTimelineItem
@@ -73,8 +85,13 @@ public sealed class SecurityInvestigator
     private readonly MonitorTargets _targets;
     private readonly MonitorService _monitor;
     private readonly MonitorOptions _opt;
+    private readonly IServiceScopeFactory? _scopes;
+    private readonly ReportScheduler.Services.Monitoring.Traffic.TrafficGeo? _geo;
 
-    public SecurityInvestigator(MonitorTargets targets, MonitorService monitor, IOptions<MonitorOptions> opt) { _targets = targets; _monitor = monitor; _opt = opt.Value; }
+    /// <param name="scopes">Reads the Database traffic history (who was connected when a statement ran); without it that part says so.</param>
+    /// <param name="geo">Names the place of a client address (named networks, offline IP table).</param>
+    public SecurityInvestigator(MonitorTargets targets, MonitorService monitor, IOptions<MonitorOptions> opt, IServiceScopeFactory? scopes = null, ReportScheduler.Services.Monitoring.Traffic.TrafficGeo? geo = null)
+    { _targets = targets; _monitor = monitor; _opt = opt.Value; _scopes = scopes; _geo = geo; }
 
     public static void Validate(DateTime from, DateTime to, IReadOnlyList<string> keywords)
     {
@@ -90,58 +107,102 @@ public sealed class SecurityInvestigator
     private sealed class Ctx
     {
         public SqlConnection Conn = null!; public SqlPlatform Platform; public DateTime From, To; public List<string> Keywords = new(); public SecReport Report = null!;
-        public int Timeout; public List<TraceRow>? Trace; public string? TraceProblem;
+        public int Timeout; public List<TraceRow>? Trace; public string? TraceProblem; public int SampleRows = DefaultSampleRows;
+        public MonitorTarget Target = null!; public int UtcOffsetMinutes; public string? Login;
+        /// <summary>The same investigation on another connection: checks run in parallel, each on its own session.</summary>
+        public Ctx With(SqlConnection c) => new() { Conn = c, Platform = Platform, From = From, To = To, Keywords = Keywords, Report = Report, Timeout = Timeout, Trace = Trace, TraceProblem = TraceProblem, SampleRows = SampleRows, Target = Target, UtcOffsetMinutes = UtcOffsetMinutes, Login = Login };
     }
     private sealed record TraceRow(DateTime Time, string Event, string? Login, string? Host, string? App, string? Database, string? Object, string? ObjectType, string? TargetLogin, string? TargetUser, string? Role, string? Text);
 
-    public async Task<SecReport> RunAsync(MonitorTarget t, string database, DateTime from, DateTime to, IReadOnlyList<string> keywords, CancellationToken ct, Action<int, int, string>? onStep = null)
+    /// <summary>Checks running at the same time. Each holds one connection; more would only compete for the same server.</summary>
+    public const int Parallelism = 4;
+    /// <summary>Rows read per table by the stored-payload scan.</summary>
+    public const int DefaultSampleRows = 2000;
+    /// <summary>Statements read per source (Query Store, plan cache, plan stubs). Far above a normal window; a cap only so a runaway cache cannot hold the scan forever.</summary>
+    public const int MaxStatements = 50_000;
+
+    public async Task<SecReport> RunAsync(MonitorTarget t, string database, DateTime from, DateTime to, IReadOnlyList<string> keywords, CancellationToken ct, Action<int, int, string>? onStep = null, bool scanData = true)
     {
         Validate(from, to, keywords);
         var platform = await _monitor.DetectPlatformAsync(t, ct);
         var report = new SecReport { Server = t.Server, Database = database, Platform = platform.Label(), From = from, To = to, Keywords = keywords.ToArray() };
-        await using var conn = await _targets.OpenAsync(t, database, ct);
-        report.Database = conn.Database;
-        var x = new Ctx { Conn = conn, Platform = platform, From = from, To = to, Keywords = keywords.ToList(), Report = report, Timeout = Math.Clamp(_opt.AuditTimeoutMinutes * 60, 60, 300) };
-
-        onStep?.Invoke(0, 10, "Connected. Reading the server's default trace…");
-        await LoadTraceAsync(x, ct);
-
-        var checks = new (string Id, string Category, string Title, Func<Task<List<SecFinding>>> Run)[]
+        var x = new Ctx { Platform = platform, From = from, To = to, Keywords = keywords.ToList(), Report = report, Timeout = Math.Clamp(_opt.AuditTimeoutMinutes * 60, 60, 300) };
+        await using (var conn = await _targets.OpenAsync(t, database, ct))
         {
-            ("ddl", "Objects", "Objects created, changed or dropped", () => Ddl(x, ct)),
-            ("modules", "Code", "Risky code stored in the database", () => Modules(x, ct)),
-            ("statements", "Statements", "Statements that look like SQL injection or abuse", () => Statements(x, ct)),
-            ("principals", "Accounts", "Accounts and permissions", () => Principals(x, ct)),
-            ("config", "Configuration", "Settings and features an attacker uses", () => Config(x, ct)),
-            ("jobs", "Jobs", "SQL Agent jobs created or changed", () => Jobs(x, ct)),
-            ("logins", "Sign-ins", "Failed and suspicious sign-ins", () => Logins(x, ct)),
-            ("security-events", "Security events", "Security-relevant events (default trace)", () => SecurityEvents(x, ct)),
-            ("connections", "Connections", "Who is connected right now, and from where", () => Connections(x, ct)),
-        };
-        var done = 1;
-        foreach (var c in checks)
-        {
-            ct.ThrowIfCancellationRequested();
-            onStep?.Invoke(done++, checks.Length + 1, c.Title + "…");
-            try { report.Findings.AddRange(await c.Run()); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            report.Database = conn.Database;
+            x.Target = t;
+            try
             {
-                var perm = MonitorService.IsPermissionError(ex);
-                report.Findings.Add(new SecFinding
-                {
-                    Id = c.Id, Category = c.Category, Title = c.Title, Checked = false,
-                    Message = perm ? "Not checked: the login used for this server lacks permission (" + NeededFor(c.Id) + "). Use a login that has it, or run this part in SSMS." : "Not checked: " + MonitorService.FriendlyError(ex)
-                });
+                await using var who = new SqlCommand("SELECT DATEDIFF(MINUTE, SYSUTCDATETIME(), SYSDATETIME()), SUSER_SNAME()", conn) { CommandTimeout = 30 };
+                await using var rd = await who.ExecuteReaderAsync(ct);
+                if (await rd.ReadAsync(ct)) { x.UtcOffsetMinutes = rd.GetInt32(0); x.Login = rd.IsDBNull(1) ? null : rd.GetString(1); }
             }
+            catch (SqlException) { /* only used for wording and the traffic time match */ }
+            x.Conn = conn;
+            onStep?.Invoke(0, 10, "Connected. Reading the server's default trace…");
+            await LoadTraceAsync(x, ct);
         }
+
+        var checks = new List<(string Id, string Category, string Title, Func<Ctx, Task<List<SecFinding>>> Run)>
+        {
+            // the slow ones first, so they start at once and the quick ones fill the gaps
+            ("statements", "Statements", "Statements that look like SQL injection or abuse", c => Statements(c, ct)),
+            ("modules", "Code", "Risky code stored in the database", c => Modules(c, ct)),
+            ("ddl", "Objects", "Objects created, changed or dropped", c => Ddl(c, ct)),
+            ("session-sql", "Statements", "Last statement sent by each connected session", c => SessionSql(c, ct)),
+            ("errors", "Statements", "Errors an injection attempt leaves behind", c => ProbeErrors(c, ct)),
+            ("grants", "Accounts", "Dangerous permissions", c => Grants(c, ct)),
+            ("principals", "Accounts", "Accounts and permissions", c => Principals(c, ct)),
+            ("config", "Configuration", "Settings and features an attacker uses", c => Config(c, ct)),
+            ("jobs", "Jobs", "SQL Agent jobs created or changed", c => Jobs(c, ct)),
+            ("logins", "Sign-ins", "Failed and suspicious sign-ins", c => Logins(c, ct)),
+            ("security-events", "Security events", "Security-relevant events (default trace)", c => SecurityEvents(c, ct)),
+            ("connections", "Connections", "Who is connected right now, and from where", c => Connections(c, ct)),
+        };
+        if (scanData) checks.Insert(2, ("data", "Data", "Attack text stored in table data", c => StoredPayloads(c, ct)));
+
+        var results = new List<SecFinding>[checks.Count];
+        var done = 0;
+        using var gate = new SemaphoreSlim(Parallelism);
+        await Task.WhenAll(checks.Select(async (c, i) =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await using var own = await _targets.OpenAsync(t, report.Database, ct);
+                    results[i] = await c.Run(x.With(own));
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    var perm = MonitorService.IsPermissionError(ex);
+                    results[i] = new() { new SecFinding
+                    {
+                        Id = c.Id, Category = c.Category, Title = c.Title, Checked = false,
+                        Message = perm ? "Not checked: the login used for this server lacks permission (" + NeededFor(c.Id) + "). Use a login that has it, or run this part in SSMS." : "Not checked: " + MonitorService.FriendlyError(ex)
+                    } };
+                }
+            }
+            finally
+            {
+                gate.Release();
+                onStep?.Invoke(1 + Interlocked.Increment(ref done), checks.Count + 1, c.Title + " done");
+            }
+        }));
+        foreach (var r in results) report.Findings.AddRange(r);
         Finish(report, platform);
         return report;
     }
 
     private static string NeededFor(string id) => id switch
     {
-        "statements" => "VIEW DATABASE STATE / VIEW SERVER STATE",
+        "statements" or "session-sql" => "VIEW DATABASE STATE / VIEW SERVER STATE",
+        "errors" => "VIEW SERVER STATE",
+        "data" => "SELECT on the tables",
+        "grants" => "VIEW DEFINITION (and VIEW ANY DEFINITION for server permissions)",
         "principals" or "config" or "security-events" => "VIEW SERVER STATE, VIEW ANY DEFINITION, ALTER ANY LOGIN (sysadmin is simplest)",
         "jobs" => "SELECT on msdb job tables, SQLAgentReaderRole",
         "logins" => "sysadmin or securityadmin, to read the error log",
@@ -162,8 +223,43 @@ public sealed class SecurityInvestigator
         new SqlParameter("@to", System.Data.SqlDbType.DateTime2) { Value = x.To },
     };
 
-    private Task<List<ResultSetDto>> Q(Ctx x, string sql, CancellationToken ct, int maxRows = 5000) =>
-        SqlRunner.RunAsync(x.Conn, sql, P(x), x.Timeout, maxRows, ct);
+    private Task<List<ResultSetDto>> Q(Ctx x, string sql, CancellationToken ct, int maxRows = 5000)
+    {
+        RememberOwn(sql);
+        return SqlRunner.RunAsync(x.Conn, sql, P(x), x.Timeout, maxRows, ct);
+    }
+
+    /// <summary>Reads rows one at a time, so a whole plan cache or module catalogue never sits in memory. Returns how many rows were read.</summary>
+    private static async Task<int> Stream(Ctx x, string sql, Action<SqlDataReader> row, CancellationToken ct, int max, params SqlParameter[] extra)
+    {
+        RememberOwn(sql);
+        await using var cmd = new SqlCommand(sql, x.Conn) { CommandTimeout = x.Timeout };
+        cmd.Parameters.AddRange(P(x)); cmd.Parameters.AddRange(extra);
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        var n = 0;
+        while (n < max && await rd.ReadAsync(ct)) { row(rd); n++; }
+        return n;
+    }
+    private static object? V(SqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetValue(i);
+
+    // ------------------------------------------------------------------ this investigator's own statements
+    // Its queries read sys.sql_logins, password hashes and the like, so a second run used to find the first run's queries in the plan cache and
+    // flag them, crowding real findings out. They are recognised by their exact text (parameter list removed) and skipped.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Own = new();
+    private static readonly Regex ParamPrefix = new(@"^\s*\((?:[^()]|\([^()]*\))*\)", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+    private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500));
+    internal static string NormaliseStatement(string text)
+    {
+        try
+        {
+            var t = text.TrimStart();
+            if (t.StartsWith("(@", StringComparison.Ordinal)) t = ParamPrefix.Replace(t, "", 1);
+            return Spaces.Replace(t, " ").Trim();
+        }
+        catch (RegexMatchTimeoutException) { return text; }
+    }
+    internal static void RememberOwn(string sql) { if (Own.Count < 500) Own.TryAdd(NormaliseStatement(sql), 0); }
+    internal static bool IsOwn(string text) => SuspicionRules.IsPayloadScan(text) || (text.Length < 20_000 && Own.ContainsKey(NormaliseStatement(text)));
 
     private static string Rank(Sev s) => s.ToString();
     private static Sev Parse(string s) => Enum.TryParse<Sev>(s, out var v) ? v : Sev.Info;
@@ -171,22 +267,49 @@ public sealed class SecurityInvestigator
     private static SecFinding NewFinding(string id, string cat, string title, string what, string action, params string[] columns) =>
         new() { Id = id, Category = cat, Title = title, What = what, Action = action, Columns = columns };
 
-    private static void Add(SecFinding f, Sev sev, string[] cells, string? script = null, IEnumerable<RuleHit>? hits = null)
+    /// <summary>Rows kept while a check runs. Only <see cref="MaxRows"/> are sent, but they are the worst of all of them, not the first ones read.</summary>
+    internal const int KeepRows = 2000;
+
+    /// <summary>
+    /// Worst first: severity, then injection shapes and your own search terms ahead of mere capabilities, then rows with more evidence.
+    /// Before this ranking, rows past the first 150 were dropped as they arrived, so on a busy server (or a second run, which also saw the
+    /// first run's own queries) a real injection statement read late silently vanished from the report.
+    /// </summary>
+    internal static int Score(SecRow r) => (int)Parse(r.Severity) * 100 + (r.Hits.Any(h => h.Rule.StartsWith("sqli-", StringComparison.Ordinal) || h.Rule == "keyword") ? 50 : 0) + Math.Min(r.Hits.Count, 9);
+
+    /// <returns>The row, or null when it was not kept (the list is full of worse rows).</returns>
+    internal static SecRow? Add(SecFinding f, Sev sev, string[] cells, string? script = null, IEnumerable<RuleHit>? hits = null)
     {
         f.Count++;
         if (Parse(f.Severity) < sev) f.Severity = Rank(sev);
-        if (f.Rows.Count >= MaxRows) { f.Truncated = true; return; }
-        f.Rows.Add(new SecRow { Cells = cells, Severity = Rank(sev), Script = script, Hits = hits?.ToList() ?? new() });
+        var row = new SecRow { Cells = cells, Severity = Rank(sev), Script = script, Hits = hits?.ToList() ?? new() };
+        if (f.Rows.Count < KeepRows) { f.Rows.Add(row); return row; }
+        f.Truncated = true;
+        if (f.MinKept < 0) f.MinKept = f.Rows.Min(Score);
+        var s = Score(row);
+        if (s <= f.MinKept) return null;
+        var weakest = f.Rows.FindIndex(r => Score(r) == f.MinKept);
+        f.Rows[weakest] = row;
+        f.MinKept = f.Rows.Min(Score);
+        return row;
     }
 
     private static void Tl(Ctx x, DateTime? time, Sev sev, string ev, string? obj, string? who, string? from, string? app, string source)
     {
-        if (time is null || x.Report.Timeline.Count >= 3000) return;
-        x.Report.Timeline.Add(new SecTimelineItem { Time = time.Value, Severity = Rank(sev), Event = ev, Object = obj, Who = who, From = from, App = app, Source = source });
+        if (time is null) return;
+        lock (x.Report.Timeline)
+        {
+            if (x.Report.Timeline.Count >= 3000) return;
+            x.Report.Timeline.Add(new SecTimelineItem { Time = time.Value, Severity = Rank(sev), Event = ev, Object = obj, Who = who, From = from, App = app, Source = source });
+        }
     }
 
-    /// <summary>Sorts rows so the worst come first, newest first inside a severity.</summary>
-    private static void Order(SecFinding f) => f.Rows = f.Rows.OrderByDescending(r => Parse(r.Severity)).ToList();
+    /// <summary>Sorts rows worst first (stable, so the order the check read them in breaks ties) and keeps the <see cref="MaxRows"/> worst.</summary>
+    internal static void Order(SecFinding f)
+    {
+        f.Rows = f.Rows.Select((r, i) => (r, i)).OrderByDescending(p => Score(p.r)).ThenBy(p => p.i).Select(p => p.r).ToList();
+        if (f.Rows.Count > MaxRows) { f.Rows = f.Rows.Take(MaxRows).ToList(); f.Truncated = true; }
+    }
 
     private static SecFinding Clean(SecFinding f, string message) { f.Message = message; return f; }
 
@@ -297,90 +420,603 @@ public sealed class SecurityInvestigator
     {
         var f = NewFinding("modules", "Code", "Risky code in procedures, functions, views and triggers (whole database)", "Every stored routine is read for dangerous capabilities (running commands, reading logins, calling out to the network, building SQL from text, hiding code). Click a row to read the script.",
             "Read each flagged script. If it is not part of the application, keep a copy as evidence, drop it, and find who created it (see Objects).", "Object", "Type", "Last changed", "Flags");
-        var sets = await Q(x, """
-            SELECT TOP (4000) SCHEMA_NAME(o.schema_id) + N'.' + o.name AS name, o.type_desc, o.create_date, o.modify_date, LEFT(m.definition, 60000) AS def,
-                   CASE WHEN m.definition IS NULL THEN 1 ELSE 0 END AS enc
+        var inj = NewFinding("injectable", "Code", "Routines that build SQL from their own text parameters (injection entry points)", "Stored procedures and functions that glue a text parameter into dynamic SQL without QUOTENAME or sp_executesql parameters. If the application passes user input to that parameter, this is where an injection gets in, even when the application itself uses parameters.",
+            "Rewrite the dynamic SQL with sp_executesql and real parameters (QUOTENAME for object names). Until then, check the callers validate the value. Click a row to read the routine with the concatenation highlighted.", "Routine", "Parameters glued into SQL", "Runs as", "Last changed");
+
+        // text parameters of every routine (alias types resolve to their base type through system_type_id)
+        var stringParams = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        await Stream(x, """
+            SELECT SCHEMA_NAME(o.schema_id) + N'.' + o.name, p.name
+            FROM sys.parameters p JOIN sys.objects o ON o.object_id = p.object_id
+            WHERE o.is_ms_shipped = 0 AND p.system_type_id IN (35, 99, 167, 175, 231, 239) AND p.name <> N''
+            """, r =>
+        {
+            var n = r.GetString(0);
+            if (!stringParams.TryGetValue(n, out var l)) stringParams[n] = l = new();
+            l.Add(r.GetString(1));
+        }, ct, 200_000);
+
+        var total = await Stream(x, """
+            SELECT SCHEMA_NAME(o.schema_id) + N'.' + o.name AS name, o.type_desc, o.create_date, o.modify_date,
+                   CASE WHEN m.definition IS NULL THEN 1 ELSE 0 END AS enc, m.execute_as_principal_id, LEFT(m.definition, 60000) AS def
             FROM sys.sql_modules m JOIN sys.objects o ON o.object_id = m.object_id
             WHERE o.is_ms_shipped = 0 ORDER BY o.modify_date DESC
-            """, ct, 4000);
-        var total = sets[0].Rows.Count;
-        foreach (var r in sets[0].Rows)
+            """, r =>
         {
-            var name = S(r[0]); var def = r[4] is DBNull or null ? null : S(r[4]); var mod = Dt(r[3]) ?? DateTime.MinValue; var created = Dt(r[2]) ?? DateTime.MinValue;
-            var hits = SuspicionRules.ScanCode(def); hits.AddRange(SuspicionRules.ScanKeywords(name + "\n" + def, x.Keywords));
-            if (L(r[5]) == 1) hits.Add(new RuleHit("encrypted", "encrypted, cannot be read", Sev.Medium, "The code is stored encrypted and can not be inspected.", name));
-            if (hits.Count == 0) continue;
+
+            var name = r.GetString(0); var type = r.GetString(1); var created = r.GetDateTime(2); var mod = r.GetDateTime(3);
+            var enc = r.GetInt32(4) == 1; var execAs = r.IsDBNull(5) ? (int?)null : r.GetInt32(5); var def = r.IsDBNull(6) ? null : r.GetString(6);
             var inWindow = (mod >= x.From && mod < x.To) || (created >= x.From && created < x.To);
-            var sev = SuspicionRules.Max(hits);
-            // old code that is merely using dynamic SQL is normal; the same finding on code changed in the window is what matters
-            if (!inWindow && sev <= Sev.Medium) sev = Sev.Low;
-            if (inWindow && sev < Sev.High) sev = Sev.High;
-            Add(f, sev, new[] { name, S(r[1]).Replace('_', ' ').ToLowerInvariant() + (inWindow ? " · CHANGED IN WINDOW" : ""), F(mod), string.Join(", ", hits.Select(h => h.Label).Distinct()) }, def, hits);
-        }
-        Order(f);
+
+            var hits = SuspicionRules.ScanCode(def); hits.AddRange(SuspicionRules.ScanKeywords(name + "\n" + def, x.Keywords));
+            if (enc) hits.Add(new RuleHit("encrypted", "encrypted, cannot be read", Sev.Medium, "The code is stored encrypted and can not be inspected.", name));
+            if (hits.Count > 0)
+            {
+                var sev = SuspicionRules.Max(hits);
+                // old code that is merely using dynamic SQL is normal; the same finding on code changed in the window is what matters
+                if (!inWindow && sev <= Sev.Medium) sev = Sev.Low;
+                if (inWindow && sev < Sev.High) sev = Sev.High;
+                Add(f, sev, new[] { name, type.Replace('_', ' ').ToLowerInvariant() + (inWindow ? " · CHANGED IN WINDOW" : ""), F(mod), string.Join(", ", hits.Select(h => h.Label).Distinct()) }, def, hits);
+            }
+
+            if (def is not null && stringParams.TryGetValue(name, out var ps))
+            {
+                var glued = SuspicionRules.InjectableParameters(def, ps);
+                if (glued.Count > 0)
+                {
+                    // EXECUTE AS OWNER (-2) or a named user: an injected statement runs with those rights, not the caller's
+                    var elevated = execAs is not null;
+                    var sev = inWindow || elevated ? Sev.High : Sev.Medium;
+                    var gHits = glued.Select(g => new RuleHit("sqli-entry", "parameter " + g.Param + " glued into dynamic SQL", sev, "The value of " + g.Param + " becomes part of the SQL text, so a quote in it changes the statement.", g.Snippet)).ToList();
+                    Add(inj, sev, new[] { name + (inWindow ? "  · CHANGED IN WINDOW" : ""), string.Join(", ", glued.Select(g => g.Param)), execAs switch { null => "caller", -2 => "OWNER", _ => "user id " + execAs }, F(mod) }, def, gHits);
+                }
+            }
+        }, ct, 50_000);
+        Order(f); Order(inj);
         f.Message = f.Count == 0 ? $"{total:N0} routine(s) read: none contains the dangerous patterns searched for." : $"{total:N0} routine(s) read, {f.Count} flagged.";
         if (f.Count == 0) f.Severity = "Info";
-        return new() { f };
+        inj.Message = inj.Count == 0 ? $"{total:N0} routine(s) read: none glues a text parameter into dynamic SQL." : "A heuristic: the routine may check the value before using it. Routines running as OWNER are ranked higher because an injection there gets the owner's rights.";
+        if (inj.Count == 0) inj.Severity = "Info";
+        return new() { f, inj };
     }
 
     // ------------------------------------------------------------------ 3. statements the server ran
     private async Task<List<SecFinding>> Statements(Ctx x, CancellationToken ct)
     {
-        var strong = NewFinding("statements", "Statements", "Statements that look like SQL injection or abuse", "Statements the server executed in the window that match known injection and abuse shapes (always-true conditions, stacked commands after a quote, UNION probes, xp_cmdshell, hex/CHAR obfuscation). Click a row to read the whole statement.",
-            "Take the statement to the application team: find the page or API that built it and fix it with parameters. Check the sign-ins and Objects findings for what the attacker did next.", "First seen", "Last seen", "Runs", "Source", "Flags");
+        string[] cols = { "First seen", "Last seen", "Runs / result", "Where it comes from", "Likely sender", "Flags" };
+        var strong = NewFinding("statements", "Statements", "Statements that look like SQL injection or abuse", "Statements the server executed in the window that match known injection and abuse shapes (always-true conditions, stacked commands after a quote, UNION probes, xp_cmdshell, hex/CHAR obfuscation). Open a row for the incident: where the injection starts in the statement, where it came from, who was sending it, which tables it reached, and a report to hand to the application team.",
+            "Open each incident and send its report (Copy report) to the application team: they fix the code that built the statement with parameters. Check the sign-ins and Objects findings for what the attacker did next.", cols);
         var weak = NewFinding("statements-weak", "Statements", "Weaker signals in statements (probes and enumeration)", "Statements that read schema or version details. Often normal tools; listed so you can check the pattern against the strong findings.",
-            "Only interesting if the same time and source line up with a strong finding.", "First seen", "Last seen", "Runs", "Source", "Flags");
+            "Only interesting if the same time and source line up with a strong finding.", cols);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var sources = new List<string>(); var problems = new List<string>();
-        void Consider(string text, DateTime? first, DateTime? last, long runs, string src)
+        var sources = new List<string>(); var problems = new List<string>(); var skippedOwn = 0;
+        void Consider(string text, string src, string? db, string? proc, SqliExecution e)
         {
             if (!seen.Add(text.Length > 400 ? text[..400] + text.Length : text)) return;
+            if (IsOwn(text)) { skippedOwn++; return; }
             var hits = SuspicionRules.ScanStatement(text); hits.AddRange(SuspicionRules.ScanKeywords(text, x.Keywords));
             if (hits.Count == 0) return;
             var sev = SuspicionRules.Max(hits);
             var target = sev >= Sev.High ? strong : weak;
-            Add(target, target == weak ? Sev.Low : sev, new[] { F(first), F(last), runs.ToString("N0", CultureInfo.InvariantCulture), src, string.Join(", ", hits.Select(h => h.Label).Distinct()) }, text, hits);
-            if (sev >= Sev.High) Tl(x, last, sev, "Suspicious statement executed", Cap(Regex.Replace(text, @"\s+", " "), 80), null, null, null, src);
+            var (kind, _) = InjectionForensics.OriginOf(text, proc, db);
+            var where = (kind switch { "procedure" => "inside " + proc, "prepared" => "client, prepared statement", _ => "client, ad hoc SQL" }) + (db is null ? "" : " · " + db) + " · " + src;
+            var row = Add(target, target == weak ? Sev.Low : sev, new[] { F(e.First), F(e.Last), RunsCell(e), where, "—", string.Join(", ", hits.Select(h => h.Label).Distinct()) }, text, hits);
+            if (row is not null && target == strong) row.Meta = new StatementMeta(src, db, proc, e);
+            if (sev >= Sev.High) Tl(x, e.Last, sev, "Suspicious statement executed", Cap(Regex.Replace(text, @"\s+", " "), 80), null, null, null, src);
+        }
+        SqlParameter MaxParam() => new("@max", System.Data.SqlDbType.Int) { Value = MaxStatements };   // a parameter belongs to one command only
+        static double? D(SqlDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToDouble(r.GetValue(i), CultureInfo.InvariantCulture);
+        static string? Str(SqlDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture);
+        static SqliExecution Exec(long runs, DateTime? first, DateTime? last, long? failed, long? aborted, double? rowsTotal, double? maxRows, double? durUs, double? cpuUs, double? reads)
+        {
+            double? Avg(double? total) => total is { } t && runs > 0 ? t / runs : null;
+            return new SqliExecution
+            {
+                Runs = runs, First = first, Last = last, Failed = failed, Aborted = aborted, AvgRows = Avg(rowsTotal), MaxRows = maxRows is { } m ? (long)m : null,
+                AvgMs = Avg(durUs) / 1000, AvgCpuMs = Avg(cpuUs) / 1000, AvgReads = Avg(reads)
+            };
         }
 
+        // Every statement in the window, not the newest few thousand: on a busy server a one-off injection from an hour ago is far down the list,
+        // which is why it used to disappear when the investigation was run again a little later.
         try
         {
-            var qs = await Q(x, """
-                DECLARE @off int = DATEDIFF(MINUTE, SYSUTCDATETIME(), SYSDATETIME());
-                SELECT TOP (4000) LEFT(qt.query_sql_text, 4000) AS txt, SUM(rs.count_executions) AS runs,
-                       DATEADD(MINUTE, @off, MIN(CAST(rs.first_execution_time AS datetime2))) AS first_exec, DATEADD(MINUTE, @off, MAX(CAST(rs.last_execution_time AS datetime2))) AS last_exec
-                FROM sys.query_store_query q
-                JOIN sys.query_store_query_text qt ON qt.query_text_id = q.query_text_id
-                JOIN sys.query_store_plan p ON p.query_id = q.query_id
-                JOIN sys.query_store_runtime_stats rs ON rs.plan_id = p.plan_id
-                WHERE DATEADD(MINUTE, @off, CAST(rs.last_execution_time AS datetime2)) >= @from AND DATEADD(MINUTE, @off, CAST(rs.first_execution_time AS datetime2)) < @to
-                GROUP BY q.query_id, qt.query_sql_text
-                """, ct, 4000);
-            foreach (var r in qs[0].Rows) Consider(S(r[0]), Dt(r[2]), Dt(r[3]), L(r[1]), "Query Store");
-            sources.Add($"Query Store ({qs[0].Rows.Count:N0} statements)");
+            var n = await Stream(x, """
+                DECLARE @tz int = DATEPART(TZOFFSET, SYSDATETIMEOFFSET());
+                DECLARE @f datetimeoffset = TODATETIMEOFFSET(@from, @tz), @t datetimeoffset = TODATETIMEOFFSET(@to, @tz);
+                WITH r AS (
+                    SELECT q.query_text_id, MAX(q.object_id) AS obj, SUM(rs.count_executions) AS runs,
+                           SUM(CASE WHEN rs.execution_type = 4 THEN rs.count_executions ELSE 0 END) AS failed,
+                           SUM(CASE WHEN rs.execution_type = 3 THEN rs.count_executions ELSE 0 END) AS aborted,
+                           SUM(rs.avg_rowcount * rs.count_executions) AS rows_total, CAST(MAX(rs.max_rowcount) AS float) AS max_rows,
+                           SUM(rs.avg_duration * rs.count_executions) AS dur_total, SUM(rs.avg_cpu_time * rs.count_executions) AS cpu_total,
+                           SUM(rs.avg_logical_io_reads * rs.count_executions) AS reads_total,
+                           MIN(rs.first_execution_time) AS f, MAX(rs.last_execution_time) AS l
+                    FROM sys.query_store_runtime_stats rs
+                    JOIN sys.query_store_plan p ON p.plan_id = rs.plan_id
+                    JOIN sys.query_store_query q ON q.query_id = p.query_id
+                    WHERE rs.last_execution_time >= @f AND rs.first_execution_time < @t
+                    GROUP BY q.query_text_id)
+                SELECT TOP (@max) r.runs, CONVERT(datetime2, SWITCHOFFSET(r.f, @tz)), CONVERT(datetime2, SWITCHOFFSET(r.l, @tz)), LEFT(qt.query_sql_text, 8000),
+                       CASE WHEN r.obj > 0 THEN OBJECT_SCHEMA_NAME(r.obj) + N'.' + OBJECT_NAME(r.obj) END,
+                       r.failed, r.aborted, r.rows_total, r.max_rows, r.dur_total, r.cpu_total, r.reads_total
+                FROM r JOIN sys.query_store_query_text qt ON qt.query_text_id = r.query_text_id
+                ORDER BY r.l DESC
+                """, r =>
+            {
+                var e = Exec(L(V(r, 0)), Dt(V(r, 1)), Dt(V(r, 2)), L(V(r, 5)), L(V(r, 6)), D(r, 7), D(r, 8), D(r, 9), D(r, 10), D(r, 11));
+                Consider(Str(r, 3) ?? "", "Query Store", x.Report.Database, Str(r, 4), e);
+            }, ct, MaxStatements, MaxParam());
+            sources.Add($"Query Store ({n:N0} statements)");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { problems.Add("Query Store: " + (MonitorService.IsPermissionError(ex) ? "no permission" : MonitorService.FriendlyError(ex))); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { problems.Add("Query Store: " + (MonitorService.IsPermissionError(ex) ? "no permission (" + Grant(x, "VIEW DATABASE STATE") + ")" : MonitorService.FriendlyError(ex))); }
         try
         {
-            var pc = await Q(x, """
-                SELECT TOP (4000) LEFT(t.text, 4000) AS txt, qs.execution_count, qs.creation_time, qs.last_execution_time
-                FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) t
-                WHERE qs.last_execution_time >= @from AND qs.creation_time < @to ORDER BY qs.last_execution_time DESC
-                """, ct, 4000);
-            foreach (var r in pc[0].Rows) Consider(S(r[0]), Dt(r[2]), Dt(r[3]), L(r[1]), "Plan cache");
-            sources.Add($"plan cache ({pc[0].Rows.Count:N0} statements)");
+            // One row per batch (its statements summed), and one batch per shape: ad hoc copies that differ only in literal values share a query_hash,
+            // so a server with 100,000 near-identical cached batches sends each shape once (the newest two of it). Injected text changes the shape.
+            var n = await Stream(x, """
+                WITH s AS (
+                    SELECT qs.sql_handle, SUM(qs.execution_count) AS runs, MIN(qs.creation_time) AS first_seen, MAX(qs.last_execution_time) AS last_seen,
+                           CHECKSUM_AGG(CHECKSUM(qs.query_hash)) AS shape, COUNT(*) AS stmts, MAX(qs.plan_handle) AS ph,
+                           CAST(SUM(qs.total_rows) AS float) AS rows_total, CAST(MAX(qs.max_rows) AS float) AS max_rows, CAST(SUM(qs.total_elapsed_time) AS float) AS dur_total,
+                           CAST(SUM(qs.total_worker_time) AS float) AS cpu_total, CAST(SUM(qs.total_logical_reads) AS float) AS reads_total
+                    FROM sys.dm_exec_query_stats qs
+                    WHERE qs.last_execution_time >= @from AND qs.creation_time < @to
+                    GROUP BY qs.sql_handle),
+                d AS (SELECT s.*, ROW_NUMBER() OVER (PARTITION BY s.shape, s.stmts ORDER BY s.last_seen DESC) AS rn, COUNT(*) OVER (PARTITION BY s.shape, s.stmts) AS copies FROM s)
+                SELECT TOP (@max) d.runs, d.first_seen, d.last_seen, d.copies, DB_NAME(CONVERT(int, pa.value)) AS db, LEFT(t.text, 8000),
+                       CASE WHEN t.objectid IS NOT NULL THEN OBJECT_SCHEMA_NAME(t.objectid, t.dbid) + N'.' + OBJECT_NAME(t.objectid, t.dbid) END,
+                       d.rows_total, d.max_rows, d.dur_total, d.cpu_total, d.reads_total
+                FROM d CROSS APPLY sys.dm_exec_sql_text(d.sql_handle) t
+                OUTER APPLY (SELECT value FROM sys.dm_exec_plan_attributes(d.ph) WHERE attribute = N'dbid') pa
+                WHERE d.rn <= 2
+                ORDER BY d.last_seen DESC
+                """, r =>
+            {
+                var copies = L(V(r, 3));
+                var e = Exec(L(V(r, 0)), Dt(V(r, 1)), Dt(V(r, 2)), null, null, D(r, 7), D(r, 8), D(r, 9), D(r, 10), D(r, 11));
+                Consider(Str(r, 5) ?? "", "plan cache" + (copies > 2 ? $" ({copies:N0} copies)" : ""), Str(r, 4), Str(r, 6), e);
+            }, ct, MaxStatements, MaxParam());
+            sources.Add($"plan cache ({n:N0} batches)");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { problems.Add("Plan cache: " + (MonitorService.IsPermissionError(ex) ? "needs VIEW SERVER STATE" : MonitorService.FriendlyError(ex))); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { problems.Add("Plan cache: " + (MonitorService.IsPermissionError(ex) ? "needs " + Grant(x, "VIEW SERVER STATE") : MonitorService.FriendlyError(ex))); }
+        try
+        {
+            // Plans without run statistics: the stubs "optimize for ad hoc workloads" keeps for a one-off batch, and the shells of auto-parameterised
+            // statements. They hold the original text (with the literal the attacker typed) but no time, so they are listed as "time not recorded".
+            var n = await Stream(x, """
+                SELECT TOP (@max) cp.usecounts, cp.cacheobjtype, DB_NAME(CONVERT(int, pa.value)) AS db, LEFT(t.text, 8000)
+                FROM sys.dm_exec_cached_plans cp
+                CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) t
+                OUTER APPLY (SELECT value FROM sys.dm_exec_plan_attributes(cp.plan_handle) WHERE attribute = N'dbid') pa
+                WHERE cp.objtype IN (N'Adhoc', N'Prepared') AND NOT EXISTS (SELECT 1 FROM sys.dm_exec_query_stats qs WHERE qs.plan_handle = cp.plan_handle)
+                """, r =>
+            {
+                Consider(Str(r, 3) ?? "", (r.GetString(1).Contains("Stub") ? "plan stub" : "plan shell") + " (time not recorded)", Str(r, 2), null, new SqliExecution { Runs = L(V(r, 0)) });
+            }, ct, MaxStatements, MaxParam());
+            sources.Add($"{n:N0} plan stubs/shells");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { problems.Add("Plan stubs: " + (MonitorService.IsPermissionError(ex) ? "needs " + Grant(x, "VIEW SERVER STATE") : MonitorService.FriendlyError(ex))); }
 
         if (sources.Count == 0) { strong.Checked = false; strong.Message = "Not checked. " + string.Join(" ", problems); return new() { strong }; }
         Order(strong); Order(weak);
-        var note = "Read " + string.Join(" and ", sources) + (problems.Count > 0 ? "; " + string.Join("; ", problems) : "") + ". Neither records WHO ran a statement: use the Sign-ins, Security events and connection findings, or an audit file, to put a name to it. Query Store skips cheap one-off statements by default and the plan cache forgets on restart, so a missing statement is not proof it never ran.";
+        await EnrichAsync(x, strong.Rows, ct);
+        var note = "Read " + string.Join(", ", sources) + (problems.Count > 0 ? "; " + string.Join("; ", problems) : "") + (skippedOwn > 0 ? $"; {skippedOwn} of this investigation's own queries skipped" : "") + ". The server does not record which client sent an ad hoc statement: each incident names the exact session when it is still connected, otherwise the clients that were talking to the database at that time (Monitoring › Database traffic). Query Store skips cheap one-off statements by default and the plan cache forgets on restart, so a missing statement is not proof it never ran.";
         strong.Message = (strong.Count == 0 ? "No statement matched an injection or abuse pattern. " : "") + note;
         if (strong.Count == 0) strong.Severity = "Info";
         if (weak.Count == 0) { weak.Severity = "Info"; weak.Message = "Nothing."; }
         return new() { strong, weak };
     }
+
+    private static string RunsCell(SqliExecution e) =>
+        e.Runs.ToString("N0", CultureInfo.InvariantCulture) + (e.Failed > 0 ? $" · {e.Failed:N0} failed" : "") + (e.Aborted > 0 ? $" · {e.Aborted:N0} cancelled" : "") + (e.MaxRows is { } m ? $" · up to {m:N0} rows" : "");
+
+    /// <summary>The GRANT that would let this check run, for the login the investigation used.</summary>
+    private static string Grant(Ctx x, string permission) =>
+        x.Platform == SqlPlatform.AzureDb
+            ? $"run in the database: GRANT VIEW DATABASE STATE TO [{(x.Login ?? "<login>").Replace("]", "]]")}];"
+            : $"{permission}: run on the server as an administrator: GRANT {permission} TO [{(x.Login ?? "<login>").Replace("]", "]]")}];";
+
+    // ------------------------------------------------------------------ incidents: everything needed to report an injection to the team
+    /// <summary>Incidents built per finding (worst rows first); a finding with more keeps its other rows without one.</summary>
+    internal const int MaxIncidents = 40;
+
+    private const string SessionsSql = """
+        SELECT s.session_id, s.login_name, s.host_name, c.client_net_address, s.program_name, DB_NAME(s.database_id), s.last_request_start_time, LEFT(t.text, 8000)
+        FROM sys.dm_exec_sessions s
+        JOIN sys.dm_exec_connections c ON c.session_id = s.session_id AND c.parent_connection_id IS NULL
+        CROSS APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) t
+        WHERE s.is_user_process = 1 AND s.session_id <> @@SPID
+        """;
+
+    private const string SensitiveColumnsSql = """
+        SELECT SCHEMA_NAME(t.schema_id) + N'.' + t.name, c.name
+        FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id
+        WHERE t.is_ms_shipped = 0 AND (c.name LIKE N'%pass%' OR c.name LIKE N'%pwd%' OR c.name LIKE N'%hash%' OR c.name LIKE N'%salt%' OR c.name LIKE N'%secret%'
+           OR c.name LIKE N'%token%' OR c.name LIKE N'%key%' OR c.name LIKE N'%mail%' OR c.name LIKE N'%phone%' OR c.name LIKE N'%mobile%' OR c.name LIKE N'%ssn%'
+           OR c.name LIKE N'%social%' OR c.name LIKE N'%tax%' OR c.name LIKE N'%card%' OR c.name LIKE N'%cc%' OR c.name LIKE N'%cvv%' OR c.name LIKE N'%iban%'
+           OR c.name LIKE N'%account%' OR c.name LIKE N'%routing%' OR c.name LIKE N'%birth%' OR c.name LIKE N'%dob%' OR c.name LIKE N'%address%'
+           OR c.name LIKE N'%zip%' OR c.name LIKE N'%postal%' OR c.name LIKE N'%salary%')
+        """;
+
+    private static SqliIncident Build(Ctx x, SecRow r)
+    {
+        var m = r.Meta!; var text = r.Script!;
+        var inc = new SqliIncident
+        {
+            Id = InjectionForensics.IdOf(text), Severity = r.Severity, Database = m.Database ?? x.Report.Database, Procedure = m.Procedure, Execution = m.Execution, Evidence = m.Source,
+            Techniques = InjectionForensics.Techniques(r.Hits), StartsAt = InjectionForensics.StartOf(text, r.Hits), Tables = InjectionForensics.Tables(text),
+        };
+        (inc.AppPart, inc.Payload) = InjectionForensics.Split(text, inc.StartsAt);
+        if (m.Procedure is null) inc.SearchHint = InjectionForensics.SearchHint(inc.AppPart);
+        (inc.Kind, inc.Origin) = InjectionForensics.OriginOf(text, m.Procedure, inc.Database);
+        if (m.Exact is not null) inc.Sources.Add(m.Exact);
+        return inc;
+    }
+
+    /// <param name="senderCell">Index of the row cell that shows the likely sender, or -1.</param>
+    private async Task EnrichAsync(Ctx x, List<SecRow> rows, CancellationToken ct, int senderCell = 4)
+    {
+        var todo = rows.Where(r => r.Meta is not null && r.Script is not null && Parse(r.Severity) >= Sev.High).Take(MaxIncidents).ToList();
+        if (todo.Count == 0) return;
+        foreach (var r in todo) r.Incident = Build(x, r);
+        var incidents = todo.Select(r => r.Incident!).ToList();
+
+        // tables of this database: size and sensitive columns, one catalog read for all incidents
+        var names = incidents.SelectMany(i => i.Tables).Where(t => !t.System && t.Name.Count(c => c == '.') == 1).Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (names.Count > 0)
+        {
+            try
+            {
+                var size = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                var sens = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                await Stream(x, "SELECT SCHEMA_NAME(t.schema_id) + N'.' + t.name, (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) FROM sys.tables t",
+                    r => { var n = r.GetString(0); if (names.Contains(n)) size[n] = L(V(r, 1)); }, ct, 500_000);
+                await Stream(x, SensitiveColumnsSql, r =>
+                {
+                    var n = r.GetString(0); var c = r.GetString(1);
+                    if (!names.Contains(n) || !InjectionForensics.IsSensitive(c)) return;
+                    if (!sens.TryGetValue(n, out var l)) sens[n] = l = new();
+                    if (l.Count < 12) l.Add(c);
+                }, ct, 500_000);
+                foreach (var t in incidents.SelectMany(i => i.Tables))
+                {
+                    if (size.TryGetValue(t.Name, out var n)) t.Rows = n;
+                    if (sens.TryGetValue(t.Name, out var l)) t.Sensitive = l;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* the tables stay listed without sizes */ }
+        }
+
+        // the exact sender: a session still connected whose last batch is this statement
+        try
+        {
+            var bySql = new Dictionary<string, SqliSource>(StringComparer.Ordinal);
+            await Stream(x, SessionsSql, r =>
+            {
+                if (r.IsDBNull(7)) return;
+                var key = NormaliseStatement(r.GetString(7));
+                string S2(int i) => r.IsDBNull(i) ? "" : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture) ?? "";
+                bySql.TryAdd(key, new SqliSource { Match = "exact", Session = S2(0), Login = S2(1), Host = S2(2), Address = S2(3), Program = S2(4), Seen = Dt(V(r, 6)) });
+            }, ct, 20_000);
+            foreach (var r in todo)
+                if (r.Incident!.Sources.All(s => s.Match != "exact") && bySql.TryGetValue(NormaliseStatement(r.Script!), out var s)) r.Incident.Sources.Insert(0, s);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* needs VIEW SERVER STATE; the time match below still works */ }
+
+        await TrafficSourcesAsync(x, incidents, ct);
+
+        if (_geo is not null)
+            foreach (var s in incidents.SelectMany(i => i.Sources).Where(s => s.Address.Length > 0 && s.Place is null))
+            {
+                try { var p = await _geo.ResolveAsync(s.Address, ct); if (!string.IsNullOrEmpty(p.Label) && p.Kind != ReportScheduler.Services.Monitoring.Traffic.PlaceKind.Unknown) s.Place = p.Label; }
+                catch (Exception ex) when (ex is not OperationCanceledException) { break; }
+            }
+
+        foreach (var r in todo)
+        {
+            var i = r.Incident!;
+            i.Result = InjectionForensics.ResultOf(i.Execution);
+            i.Steps = InjectionForensics.Steps(i);
+            i.ReportText = InjectionForensics.Report(i, x.Report.Server, x.Report.Database, x.Report.GeneratedUtc);
+            if (senderCell >= 0 && senderCell < r.Cells.Length) r.Cells[senderCell] = SenderCell(i);
+        }
+    }
+
+    private static string SenderCell(SqliIncident i)
+    {
+        var s = i.Sources.FirstOrDefault();
+        if (s is null) return "not recorded";
+        var who = $"{Dash(s.Host)} ({Dash(s.Address)}){(s.Place is null ? "" : ", " + s.Place)} · {Dash(s.Login)} · {Dash(s.Program)}";
+        return s.Match == "exact" ? $"SENT BY session {s.Session}: {who}" : $"≈ {who}" + (i.Sources.Count > 1 ? $" (+{i.Sources.Count - 1} more connected then)" : "");
+    }
+
+    /// <summary>
+    /// Clients that were talking to the database within minutes of the statement, from Monitoring › Database traffic. SQL Server does not record
+    /// who sent an ad hoc statement; these are the candidates, busiest first. Their own logs (web / API) at that time name the real caller.
+    /// </summary>
+    private async Task TrafficSourcesAsync(Ctx x, List<SqliIncident> incidents, CancellationToken ct)
+    {
+        var need = incidents.Where(i => i.Sources.All(s => s.Match != "exact")).ToList();
+        foreach (var i in incidents.Except(need)) i.SourceNote = "Sent by a session that is still connected (its last statement is this one).";
+        if (need.Count == 0) return;
+        if (_scopes is null) { foreach (var i in need) i.SourceNote = "Connection history (Database traffic) is not available here."; return; }
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var id = x.Target.Id;
+            var since = await db.TrafficBuckets.AsNoTracking().Where(b => b.TargetId == id).MinAsync(b => (DateTime?)b.BucketUtc, ct);
+            foreach (var i in need)
+            {
+                var times = new[] { i.Execution?.First, i.Execution?.Last }.Where(d => d is not null).Select(d => d!.Value.AddMinutes(-x.UtcOffsetMinutes)).Distinct().ToList();
+                if (times.Count == 0) { i.SourceNote = "This source keeps no time for the statement, so the clients connected then cannot be looked up. Check the application servers' web / API logs for the injected text."; continue; }
+                if (since is null) { i.SourceNote = "Monitoring › Database traffic has no history for this server yet, so the clients connected at that time are unknown. Search the application servers' web / API logs for the injected text at the time shown."; continue; }
+                if (times.Max() < since) { i.SourceNote = $"Connection history for this server starts at {F(since.Value.AddMinutes(x.UtcOffsetMinutes))} (server time), after this statement ran."; continue; }
+                DateTime a0 = times[0].AddMinutes(-10), b0 = times[0].AddMinutes(5), a1 = times[^1].AddMinutes(-10), b1 = times[^1].AddMinutes(5);
+                var dbName = i.Database ?? x.Report.Database;
+                var list = await db.TrafficBuckets.AsNoTracking()
+                    .Where(b => b.TargetId == id && b.DatabaseName == dbName && ((b.BucketUtc >= a0 && b.BucketUtc <= b0) || (b.BucketUtc >= a1 && b.BucketUtc <= b1)))
+                    .GroupBy(b => new { b.ClientAddr, b.HostName, b.ProgramName, b.LoginName })
+                    .Select(g => new { g.Key.ClientAddr, g.Key.HostName, g.Key.ProgramName, g.Key.LoginName, Req = g.Sum(b => b.PacketsIn), Ses = g.Max(b => b.Sessions), Last = g.Max(b => b.BucketUtc) })
+                    .OrderByDescending(g => g.Req).Take(6).ToListAsync(ct);
+                foreach (var g in list)
+                    i.Sources.Add(new SqliSource { Match = "time", Address = g.ClientAddr, Host = g.HostName, Program = g.ProgramName, Login = g.LoginName, Requests = g.Req, Sessions = g.Ses, Seen = g.Last.AddMinutes(x.UtcOffsetMinutes) });
+                i.SourceNote = list.Count == 0
+                    ? "No client of this database was recorded in those minutes (a connection shorter than the sampling interval can be missed)."
+                    : $"Clients connected to {dbName} within minutes of the statement, busiest first. SQL Server does not record which of them sent it; the application server among them did so on behalf of a user, and its web / API logs at that time hold the attacker's address.";
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { foreach (var i in need) i.SourceNote ??= "Connection history could not be read: " + MonitorService.FriendlyError(ex); }
+    }
+
+    // ------------------------------------------------------------------ 3b. the last batch of every open connection: the one statement source that says who
+    private async Task<List<SecFinding>> SessionSql(Ctx x, CancellationToken ct)
+    {
+        var f = NewFinding("session-sql", "Statements", "Last statement sent by each connected session (who sent it, and from where)", "For every open connection SQL Server keeps the last batch it received. Unlike the plan cache, this says who sent it: login, machine, program and address. Sessions whose last batch matches an injection or abuse shape are listed.",
+            "The address and program say which application server or tool sent the statement. KILL the session from the Instance page if it is hostile, block the address, and fix the code path that built the statement.", "Session", "Login", "From (client)", "Program", "Database", "Last request", "Flags");
+        var read = await Stream(x, SessionsSql, r =>
+        {
+            var text = r.IsDBNull(7) ? "" : r.GetString(7);
+            if (text.Length == 0 || IsOwn(text)) return;
+            string Str(int i) => r.IsDBNull(i) ? "" : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture) ?? "";
+            var login = Str(1); var host = Str(2); var addr = Str(3); var prog = Str(4);
+            var hits = SuspicionRules.ScanStatement(text); hits.AddRange(SuspicionRules.ScanKeywords(string.Join("\n", text, login, host, addr), x.Keywords));
+            if (hits.Count == 0) return;
+            // this app's own monitoring reads catalog views that look like enumeration; only an injection shape or a search term from it is shown
+            if (prog.StartsWith("VishAi", StringComparison.OrdinalIgnoreCase) && !hits.Any(h => h.Rule.StartsWith("sqli-", StringComparison.Ordinal) || h.Rule == "keyword")) return;
+            var sev = SuspicionRules.Max(hits); if (sev < Sev.High) sev = Sev.Low;
+            var at = Dt(V(r, 6));
+            var row = Add(f, sev, new[] { Str(0), Dash(login), Dash(addr) + (host.Length > 0 ? " (" + host + ")" : ""), Dash(prog), Dash(Str(5)), F(at), string.Join(", ", hits.Select(h => h.Label).Distinct()) }, text, hits);
+            if (row is not null && sev >= Sev.High)
+                row.Meta = new StatementMeta("last batch of a connected session", Str(5), null, new SqliExecution { Runs = 1, Last = at },
+                    new SqliSource { Match = "exact", Session = Str(0), Login = login, Host = host, Address = addr, Program = prog, Seen = at });
+            if (sev >= Sev.High) Tl(x, at, sev, "Suspicious statement from a connected session", Cap(Regex.Replace(text, @"\s+", " "), 80), login, string.IsNullOrEmpty(addr) ? host : addr, prog, "Session's last batch");
+        }, ct, 20_000);
+        Order(f);
+        await EnrichAsync(x, f.Rows, ct, senderCell: -1);
+        f.Message = f.Count == 0 ? $"{read:N0} open session(s) read: no last batch matches an injection or abuse shape." : $"{read:N0} open session(s) read. This is the present moment: sessions that already disconnected are not shown.";
+        if (f.Count == 0) f.Severity = "Info";
+        return new() { f };
+    }
+
+    // ------------------------------------------------------------------ 3c. errors failed injection attempts leave in the exception ring buffer
+    private async Task<List<SecFinding>> ProbeErrors(Ctx x, CancellationToken ct)
+    {
+        var f = NewFinding("errors", "Statements", "Errors an injection attempt leaves behind", "Injection attempts leave errors behind: conversion failures that print data (error-based extraction, the most common technique against SQL Server), permission denials, a blocked xp_cmdshell, and inside dynamic SQL also unclosed quotes, ORDER BY column counting and UNION mismatches. SQL Server keeps its most recent exceptions in a ring buffer; those in the window are counted here.",
+            "Dozens of unclosed-quote or ORDER BY errors mean someone is probing an input. Match the times with the web server's logs to find the page and the caller, and fix that query with parameters.", "Error", "Meaning", "Times in window", "First", "Last");
+        if (x.Platform == SqlPlatform.AzureDb)
+        {
+            f.Checked = false; f.Message = "Azure SQL Database does not expose the exception ring buffer. Azure SQL Auditing, or an Extended Events session on error_reported, records failed statements.";
+            return new() { f };
+        }
+        var sets = await Q(x, """
+            DECLARE @now datetime2 = SYSDATETIME(), @ticks bigint = (SELECT ms_ticks FROM sys.dm_os_sys_info);
+            WITH e AS (
+                SELECT DISTINCT rb.[timestamp] AS ts, CAST(rb.record AS xml).value('(//Exception/Error)[1]', 'int') AS err
+                FROM sys.dm_os_ring_buffers rb WHERE rb.ring_buffer_type = N'RING_BUFFER_EXCEPTION'),
+            t AS (SELECT err, DATEADD(SECOND, -CONVERT(int, (@ticks - ts) / 1000), @now) AS at FROM e)
+            SELECT err, SUM(CASE WHEN at >= @from AND at < @to THEN 1 ELSE 0 END) AS n,
+                   MIN(CASE WHEN at >= @from AND at < @to THEN at END) AS first_at, MAX(CASE WHEN at >= @from AND at < @to THEN at END) AS last_at,
+                   MIN(at) AS oldest, COUNT(*) AS kept
+            FROM t GROUP BY err
+            """, ct);
+        DateTime? oldest = null; long kept = 0, other = 0;
+        foreach (var r in sets[0].Rows)
+        {
+            var err = (int)L(r[0]); var n = (int)L(r[1]); kept += L(r[5]);
+            if (Dt(r[4]) is { } o && (oldest is null || o < oldest)) oldest = o;
+            if (n == 0) continue;
+            if (!SuspicionRules.ProbeErrors.TryGetValue(err, out var meaning)) { other += n; continue; }
+            var sev = SuspicionRules.ProbeSeverity(err, n);
+            Add(f, sev, new[] { err.ToString(CultureInfo.InvariantCulture), meaning.Meaning, n.ToString("N0", CultureInfo.InvariantCulture), F(Dt(r[2])), F(Dt(r[3])) });
+            if (sev >= Sev.High) Tl(x, Dt(r[3]), sev, $"{n} × error {err} ({meaning.Meaning.Split(':')[0]})", null, null, null, null, "Exception ring buffer");
+        }
+        Order(f);
+        var cover = kept == 0 ? "The ring buffer is empty (it restarts with SQL Server)." :
+            $"The ring buffer holds only the last {kept:N0} exceptions, server-wide, reaching back to {F(oldest)}" + (oldest > x.From ? " (later than the start of the window, so earlier errors are no longer there)" : "") + ". It records no login, address or database, and syntax errors in a batch the client sent are usually not kept (they fail before running); conversion and permission errors are.";
+        f.Message = (f.Count == 0 ? "No injection-style errors in the window. " : "") + cover + (other > 0 ? $" {other:N0} other error(s) were not counted." : "");
+        if (f.Count == 0) f.Severity = "Info";
+        return new() { f };
+    }
+
+    // ------------------------------------------------------------------ 3d. permissions that turn an injection into a takeover
+    private async Task<List<SecFinding>> Grants(Ctx x, CancellationToken ct)
+    {
+        var f = NewFinding("grants", "Accounts", "Dangerous permissions (everyone, guest, impersonation, control)", "Rights that let any user, or an injected statement running as the application's login, do far more than read: grants to public or guest, IMPERSONATE, CONTROL, rights to change users and roles, grants WITH GRANT OPTION, and EXECUTE on xp_cmdshell-style procedures.",
+            "Revoke what the application does not need (REVOKE ... FROM public), disable guest in user databases (REVOKE CONNECT FROM guest), and remove IMPERSONATE and CONTROL grants nobody can explain. Least privilege limits what an injection can reach.", "Scope", "Grantee", "Permission", "On", "Why it matters");
+        var notes = new List<string>();
+
+        var g = await Q(x, "SELECT CASE WHEN DB_ID() > 4 AND EXISTS (SELECT 1 FROM sys.database_permissions WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID(N'guest') AND permission_name = N'CONNECT' AND state IN ('G', 'W')) THEN 1 ELSE 0 END", ct);
+        if (L(g[0].Rows[0][0]) == 1) Add(f, Sev.High, new[] { "database", "guest", "CONNECT", x.Report.Database, "The guest user is enabled: every login on the server can enter this database without a user of its own." });
+
+        var dp = await Q(x, """
+            SELECT pr.name, p.class, p.permission_name, p.state,
+                   CASE p.class WHEN 0 THEN N'(whole database)' WHEN 1 THEN OBJECT_SCHEMA_NAME(p.major_id) + N'.' + OBJECT_NAME(p.major_id)
+                                WHEN 3 THEN N'schema ' + SCHEMA_NAME(p.major_id) WHEN 4 THEN N'user ' + USER_NAME(p.major_id) END AS on_what
+            FROM sys.database_permissions p JOIN sys.database_principals pr ON pr.principal_id = p.grantee_principal_id
+            WHERE p.state IN ('G', 'W') AND p.class IN (0, 1, 3, 4) AND pr.name <> N'dbo'
+              AND NOT (p.class = 1 AND OBJECTPROPERTY(p.major_id, 'IsMSShipped') = 1)
+              AND NOT (p.class = 0 AND p.permission_name = N'CONNECT')
+              AND ((pr.name IN (N'public', N'guest') AND p.permission_name NOT IN (N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', N'VIEW ANY COLUMN MASTER KEY DEFINITION', N'REFERENCES', N'VIEW DEFINITION'))
+                   OR p.permission_name IN (N'IMPERSONATE', N'CONTROL', N'TAKE OWNERSHIP', N'ALTER ANY USER', N'ALTER ANY ROLE', N'ALTER ANY APPLICATION ROLE', N'ALTER ANY SCHEMA', N'AUTHENTICATE', N'ALTER ANY DATABASE DDL TRIGGER', N'ALTER ANY DATABASE AUDIT')
+                   OR (p.class = 0 AND p.permission_name IN (N'ALTER', N'CREATE ASSEMBLY', N'BACKUP DATABASE', N'UNMASK'))
+                   OR p.state = 'W')
+            """, ct);
+        foreach (var r in dp[0].Rows)
+        {
+            var who = S(r[0]); var cls = (int)L(r[1]); var perm = S(r[2]); var withGrant = S(r[3]) == "W"; var on = S(r[4]);
+            var (sev, why) = DbGrant(who is "public" or "guest", cls, perm);
+            if (withGrant) { sev = (Sev)Math.Max((int)sev, (int)Sev.Medium); why += " Granted WITH GRANT OPTION: the holder can hand it to others."; }
+            Add(f, sev, new[] { cls == 0 ? "database" : cls == 1 ? "object" : cls == 3 ? "schema" : "user", who, perm + (withGrant ? " (with grant)" : ""), on, why }, null, SuspicionRules.ScanKeywords(who + " " + on, x.Keywords));
+        }
+
+        if (x.Platform != SqlPlatform.AzureDb)
+        {
+            try
+            {
+                var sp = await Q(x, """
+                    SELECT pr.name, p.permission_name, p.state, CASE p.class WHEN 100 THEN N'(server)' WHEN 101 THEN N'login ' + SUSER_NAME(p.major_id) ELSE p.class_desc END,
+                           CASE WHEN p.class = 101 AND IS_SRVROLEMEMBER(N'sysadmin', SUSER_NAME(p.major_id)) = 1 THEN 1 ELSE 0 END
+                    FROM sys.server_permissions p JOIN sys.server_principals pr ON pr.principal_id = p.grantee_principal_id
+                    WHERE p.state IN ('G', 'W') AND pr.name NOT LIKE N'##%' AND pr.name NOT LIKE N'NT SERVICE\%' AND pr.name NOT LIKE N'NT AUTHORITY\%' AND pr.name <> N'sa'
+                      AND p.permission_name IN (N'CONTROL SERVER', N'IMPERSONATE ANY LOGIN', N'IMPERSONATE', N'ALTER ANY LOGIN', N'ALTER ANY SERVER ROLE', N'ALTER SETTINGS', N'ALTER ANY LINKED SERVER',
+                                                N'ALTER ANY CREDENTIAL', N'EXTERNAL ACCESS ASSEMBLY', N'UNSAFE ASSEMBLY', N'CONTROL', N'ALTER TRACE', N'ALTER ANY DATABASE')
+                    """, ct);
+                foreach (var r in sp[0].Rows)
+                {
+                    var who = S(r[0]); var perm = S(r[1]); var on = S(r[3]); var toAdmin = L(r[4]) == 1;
+                    var sev = who == "public" || perm is "CONTROL SERVER" or "IMPERSONATE ANY LOGIN" || toAdmin ? Sev.Critical : perm is "IMPERSONATE" or "CONTROL" or "ALTER ANY LOGIN" or "UNSAFE ASSEMBLY" ? Sev.High : Sev.Medium;
+                    var why = perm switch
+                    {
+                        "CONTROL SERVER" => "Equivalent to sysadmin.",
+                        "IMPERSONATE ANY LOGIN" => "Can act as any login, sysadmins included.",
+                        "IMPERSONATE" or "CONTROL" => toAdmin ? "Can act as a sysadmin login: a direct path to full control." : "Can act as that login.",
+                        "ALTER ANY LOGIN" => "Can reset passwords and create logins.",
+                        _ => "A server-wide right an attacker uses to widen access."
+                    };
+                    Add(f, sev, new[] { "server", who, perm + (S(r[2]) == "W" ? " (with grant)" : ""), on, (who == "public" ? "Granted to EVERY login. " : "") + why }, null, SuspicionRules.ScanKeywords(who, x.Keywords));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add("Server permissions not read: " + (MonitorService.IsPermissionError(ex) ? "needs VIEW ANY DEFINITION." : MonitorService.FriendlyError(ex))); }
+            try
+            {
+                var xp = await Q(x, """
+                    SELECT pr.name, o.name, p.state
+                    FROM master.sys.database_permissions p
+                    JOIN master.sys.all_objects o ON o.object_id = p.major_id
+                    JOIN master.sys.database_principals pr ON pr.principal_id = p.grantee_principal_id
+                    WHERE p.class = 1 AND p.state IN ('G', 'W') AND p.permission_name = N'EXECUTE'
+                      AND o.name IN (N'xp_cmdshell', N'sp_OACreate', N'sp_OAMethod', N'xp_regwrite', N'xp_regdeletekey', N'xp_regdeletevalue', N'xp_servicecontrol', N'sp_addextendedproc',
+                                     N'xp_dirtree', N'xp_fileexist', N'xp_subdirs', N'xp_regread', N'xp_availablemedia')
+                    """, ct);
+                foreach (var r in xp[0].Rows)
+                {
+                    var who = S(r[0]); var proc = S(r[1]); var everyone = who == "public";
+                    var dangerous = proc is not ("xp_dirtree" or "xp_fileexist" or "xp_subdirs" or "xp_regread" or "xp_availablemedia");
+                    if (!dangerous && !everyone) continue;
+                    var sev = dangerous ? (everyone ? Sev.Critical : Sev.High) : Sev.Low;
+                    Add(f, sev, new[] { "server (master)", who, "EXECUTE", proc, dangerous ? "Runs commands, writes the registry or creates COM objects for whoever holds it." : "Lets any login make the server open a network path or read the registry: used to capture the service account's hash (NTLM relay)." });
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add("EXECUTE grants in master not read: " + MonitorService.FriendlyError(ex)); }
+        }
+        Order(f);
+        f.Message = (f.Count == 0 ? "No dangerous grants found. " : "") + string.Join(" ", notes);
+        if (f.Message.Length == 0) f.Message = null;
+        if (f.Count == 0) f.Severity = "Info";
+        return new() { f };
+    }
+
+    /// <summary>How serious a database-level grant is, and why. Pure, so the table of cases is unit-tested.</summary>
+    internal static (Sev, string) DbGrant(bool everyone, int cls, string perm)
+    {
+        var wide = cls is 0 or 3;
+        if (everyone && wide)
+            return perm == "SELECT" ? (Sev.High, "Every user of the database can read every table " + (cls == 0 ? "in it." : "in this schema."))
+                 : perm is "EXECUTE" ? (Sev.High, "Every user can run every procedure " + (cls == 0 ? "in the database." : "in this schema."))
+                 : (Sev.Critical, "Every user of the database holds " + perm + (cls == 0 ? " on the whole database." : " on this schema."));
+        if (everyone)
+            return perm is "SELECT" or "EXECUTE" ? (Sev.Low, "Every user of the database can " + (perm == "SELECT" ? "read" : "run") + " it.")
+                 : perm is "INSERT" or "UPDATE" or "DELETE" ? (Sev.Medium, "Every user of the database can change its rows.")
+                 : (Sev.High, "Every user of the database holds " + perm + " on it.");
+        return perm switch
+        {
+            "IMPERSONATE" => (Sev.High, "Can act as that user, with all of its rights."),
+            "CONTROL" when cls == 0 => (Sev.High, "Full control of the database, like db_owner."),
+            "CONTROL" or "TAKE OWNERSHIP" => (Sev.Medium, "Full control of the object, including changing who may use it."),
+            "ALTER ANY USER" or "ALTER ANY ROLE" or "ALTER ANY APPLICATION ROLE" or "AUTHENTICATE" => (Sev.Medium, "Can create users or change role membership: a way to grant itself more."),
+            "ALTER ANY SCHEMA" or "ALTER" or "CREATE ASSEMBLY" or "ALTER ANY DATABASE DDL TRIGGER" => (Sev.Medium, "Can change the database's code and structure."),
+            _ => (Sev.Low, "Worth confirming it is needed.")
+        };
+    }
+
+    // ------------------------------------------------------------------ 3e. attack text stored in table data (sampled; counts only)
+    private async Task<List<SecFinding>> StoredPayloads(Ctx x, CancellationToken ct)
+    {
+        var f = NewFinding("data", "Data", "Attack text stored in table data (sampled)", "Text columns are sampled for what attackers type into forms and APIs: SQL injection probes (' OR 1=1, UNION SELECT, WAITFOR DELAY), script injection (<script>, javascript:) and command or path injection (${jndi:, ../../, cmd.exe). A stored probe shows an input was attacked, even if the attack failed. Only counts are shown, never the values.",
+            "Click a row for the query that reads those rows, and run it in SSMS. Find which page or API writes that column and check it validates and encodes input. Content tables (CMS pages, widgets, e-mail templates) may hold scripts on purpose.", "Table", "Column", "SQL injection probes", "Script / HTML", "Command / path", "Rows sampled");
+        var hasExternal = await Q(x, "SELECT CASE WHEN COL_LENGTH('sys.tables', 'is_external') IS NULL THEN 0 ELSE 1 END", ct);
+        var tables = new Dictionary<(string S, string T), (long Rows, List<string> Cols)>();
+        await Stream(x, $"""
+            SELECT SCHEMA_NAME(t.schema_id), t.name, c.name, ISNULL((SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)), 0)
+            FROM sys.tables t JOIN sys.columns c ON c.object_id = t.object_id
+            WHERE t.is_ms_shipped = 0 AND c.is_computed = 0 AND c.system_type_id IN (167, 175, 231, 239) AND (c.max_length = -1 OR c.max_length >= 40)
+              {(L(hasExternal[0].Rows[0][0]) == 1 ? "AND t.is_external = 0" : "")}
+            ORDER BY t.object_id, c.column_id
+            """, r =>
+        {
+            var key = (r.GetString(0), r.GetString(1));
+            if (!tables.TryGetValue(key, out var v)) tables[key] = v = (L(r.GetValue(3)), new List<string>());
+            if (v.Cols.Count < MaxPayloadColumns) v.Cols.Add(r.GetString(2));
+        }, ct, 200_000);
+
+        // biggest first: large tables are where user input piles up; the time budget decides how far the scan gets
+        var order = tables.Where(t => t.Value.Rows > 0).OrderByDescending(t => t.Value.Rows).ThenBy(t => t.Key.S).ThenBy(t => t.Key.T).ToList();
+        var sw = System.Diagnostics.Stopwatch.StartNew(); int scanned = 0, failed = 0; long rowsRead = 0;
+        foreach (var ((schema, table), (rows, cols)) in order)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (sw.Elapsed > PayloadBudget || scanned >= MaxPayloadTables) break;
+            try
+            {
+              // One statement per group of columns, each short enough that every statement source keeps its whole text (so it is never mistaken for injection).
+              var first = true;
+              foreach (var chunk in SuspicionRules.PayloadScanChunks(schema, table, cols, x.SampleRows))
+              {
+                var sql = SuspicionRules.PayloadScanSql(schema, table, chunk, x.SampleRows);
+                await using var cmd = new SqlCommand(sql, x.Conn) { CommandTimeout = 60 };
+                await using var rd = await cmd.ExecuteReaderAsync(ct);
+                if (!await rd.ReadAsync(ct)) break;
+                var sampled = rd.GetInt64(0);
+                if (first) { scanned++; rowsRead += sampled; first = false; }
+                var kinds = SuspicionRules.DataPayloads.Length;
+                for (var i = 0; i < chunk.Count; i++)
+                {
+                    var counts = Enumerable.Range(0, kinds).Select(k => rd.IsDBNull(1 + i * kinds + k) ? 0 : Convert.ToInt64(rd.GetValue(1 + i * kinds + k), CultureInfo.InvariantCulture)).ToArray();
+                    if (counts.All(c => c == 0)) continue;
+                    var hitKinds = SuspicionRules.DataPayloads.Where((p, k) => counts[k] > 0).ToList();
+                    var sev = hitKinds.Select(p => p.Severity).Max();
+                    var full = schema + "." + table;
+                    Add(f, sev, new[] { full, chunk[i], counts[0].ToString("N0", CultureInfo.InvariantCulture), counts[1].ToString("N0", CultureInfo.InvariantCulture), counts[2].ToString("N0", CultureInfo.InvariantCulture), sampled.ToString("N0", CultureInfo.InvariantCulture) + (rows > sampled ? $" of {rows:N0}" : "") },
+                        "-- Read the flagged rows yourself (the investigation never shows them):\n" + SuspicionRules.PayloadReviewSql(schema, table, chunk[i], hitKinds.Select(p => p.Kind)),
+                        hitKinds.Select(p => new RuleHit("data-" + p.Kind, p.Label, p.Severity, "Rows in this column hold text that matches " + p.Label + ".", full + "." + chunk[i])));
+                }
+              }
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException) { failed++; }
+        }
+        Order(f);
+        var withRows = order.Count;
+        f.Message = $"Sampled up to {x.SampleRows:N0} rows of {scanned:N0} of {withRows:N0} table(s) with text columns ({rowsRead:N0} rows read in {sw.Elapsed.TotalSeconds:N0} s)"
+            + (scanned < withRows ? $"; the rest were left out to keep the investigation quick ({PayloadBudget.TotalSeconds:N0} s budget, largest tables first)" : "")
+            + (failed > 0 ? $"; {failed} table(s) could not be read" : "") + "." + (f.Count == 0 ? " No stored attack text found in the sample." : "");
+        if (f.Count == 0) f.Severity = "Info";
+        return new() { f };
+    }
+    private const int MaxPayloadColumns = 40, MaxPayloadTables = 500;
+    private static readonly TimeSpan PayloadBudget = TimeSpan.FromSeconds(90);
 
     // ------------------------------------------------------------------ 4. accounts and permissions
     private async Task<List<SecFinding>> Principals(Ctx x, CancellationToken ct)
@@ -689,6 +1325,7 @@ public sealed class SecurityInvestigator
     // ------------------------------------------------------------------ verdict and report
     private static void Finish(SecReport r, SqlPlatform platform)
     {
+        foreach (var f in r.Findings) Order(f);   // every finding worst first and cut to MaxRows, whichever check made it
         var real = r.Findings.Where(f => f.Checked && f.Count > 0).ToList();
         foreach (Sev s in new[] { Sev.Critical, Sev.High, Sev.Medium, Sev.Low })
             r.Counts[s.ToString()] = real.Count(f => Parse(f.Severity) == s);
@@ -712,7 +1349,8 @@ public sealed class SecurityInvestigator
             r.NextSteps.Add("Preserve evidence first: export this report, script out suspicious objects, and keep the transaction log and backups from the time of the incident.");
             r.NextSteps.Add("Contain: rotate the application's SQL password and any credential an attacker could have read, block the offending addresses, and fix the code path that allowed injection.");
         }
-        r.Limits.Add("This report reads what SQL Server already keeps: catalog dates, the default trace, Query Store, the plan cache and the error log. It can show who and from where only where the server recorded it.");
+        r.Limits.Add("This report reads what SQL Server already keeps: catalog dates and permissions, the default trace, Query Store, the whole plan cache (including plan stubs), the last batch of every open session, the exception ring buffer and the error log. It can show who and from where only where the server recorded it.");
+        r.Limits.Add("The stored-data scan reads a sample of rows from the largest tables first and reports counts per column only; it never copies or shows a value.");
         r.Limits.Add("Data changes (rows deleted, inserted, updated) come from the transaction log and are produced by the 'Change & delete audit' tab; tick the box when running the investigation to start that audit too.");
         if (platform == SqlPlatform.AzureDb) r.Limits.Add("Azure SQL Database keeps no default trace or error log: turn on Azure SQL Auditing and give its location to the Change & delete audit to learn who ran which statement.");
         r.Limits.Add("Signatures are evidence, not proof. Each flag shows the words that matched so a DBA can judge it.");

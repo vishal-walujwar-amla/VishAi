@@ -13,6 +13,32 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Traffic speed + Azure SQL DBA (2026-12-22, later)
+- Acceptance (traffic): open Monitoring › Database traffic, All servers, 24 h: loads in a few seconds after the roll-up caught up (Docker log: no "Slow request ... /api/monitor/traffic" over 5 s; `SELECT FromUtc, ToUtc FROM rpt.TrafficRollup` covers the kept history). If the application database is still overloaded, look at what else runs on ACL-417 (THREADPOOL and PAGEIOLATCH waits were high before this change).
+- Acceptance (Azure): register an Azure SQL Database (or its server's master) in DBA Intelligence with monitoring on; the instance page shows Backups (Azure automated), Database space, Performance, Blocking, Deadlocks, Queries, Indexes, Config as Supported/OK. Check the `sys.dm_database_backups` columns and the deadlock telemetry read on a real server; grant `##MS_ServerStateReader##` in master for deadlocks, or run `AzureSqlAdvice.DeadlockSetup` per database.
+
+## Database traffic globe (deployed 2026-12-22 in `vishai:2026-12-22-globe`)
+- Acceptance: open Monitoring › Database traffic: the NASA globe shows each server, routes and moving packets; click a flow in Live flows → requests/responses per database; zoom into a source → OpenStreetMap streets. If the globe shows only the coarse built-in imagery, the browser cannot reach `gibs.earthdata.nasa.gov` / `tile.openstreetmap.org` (allow them on the proxy, or point `Traffic:Map*Tiles` at an internal tile server).
+- Optional: Places & networks › Download city table (85 MB, about 150 MB memory) so internet addresses land on their city; private ranges still need named networks with coordinates.
+- Commit the traffic module (globe included) with the rest of the uncommitted work on `feature/znode-upgrade` when the user asks.
+- Possible next: heavy OSM use needs an own/paid tile server (OSM tile usage policy); clustering when hundreds of sources share a city.
+
+## Security investigation deep scan (built 2026-12-17)
+- Acceptance on a real server: Monitoring › Security investigation, last 24 h, Investigate twice; the same findings both times, and "N of this investigation's own queries skipped" in the statement finding's note on the second run. Check the run time in Monitoring › Audit (`SecurityScan`, duration) on the largest server; if the plan-cache read is slow, lower `SecurityInvestigator.MaxStatements`.
+- Incidents: on the production server grant the monitoring login VIEW SERVER STATE (the plan-cache finding shows the exact GRANT) and keep Database traffic collecting, so each incident can name the clients connected at the time. Acceptance: an incident shows where it starts, its tables, and Copy report pastes a complete ticket.
+- Possible next: optional Extended Events capture of `error_reported` (102/105) during an incident (would write a session: needs Allow changes), Azure SQL Database `sys.event_log` failed connections, a per-check timeout shown in Coverage.
+
+## Database traffic security + auto placement (deployed 2026-12-21 in `vishai:2026-12-21-traffic-security`)
+- Acceptance: open Monitoring › Database traffic as an Admin, click ⚡ Auto-configure, keep the 190.190.0.0/16 item ticked and Apply: 10x-Local and the Znode pods (190.190.0.x) move from Argentina to your place. Check the verdict bar and the Security panel; Collection status shows "Failed sign-ins: read from the error log" (or ring buffer) per server.
+- For login names on every server, the monitoring login needs securityadmin (error log); with VIEW SERVER STATE only, addresses and reasons still arrive from the ring buffer.
+- Commit the traffic module, the investigation incidents and this work (all still uncommitted on `feature/znode-upgrade`).
+- Possible next: e-mail/alert on a critical traffic finding; automatic monthly IP table refresh; Azure SQL Database failed connections from `sys.event_log`.
+
+## Database traffic (built 2026-12-10, deployed 2026-12-17 in `vishai:2026-12-17-secdeep`)
+- Deploy (build image, swap `vishai-fixed` keeping a rollback; check `rpt.AzsRuns` for running Execute runs first). On first start migration `traf-001` creates `rpt.TrafficBuckets/TrafficNetworks/TrafficSites/TrafficGeoDb`.
+- Acceptance: Monitoring › Database traffic › Places & networks › Download latest DB-IP Lite (about 5 MB; if the container has no internet, upload `dbip-country-lite-YYYY-MM.csv.gz`). Place each server (Azure region or lat/lon), name the app-server subnets (the panel suggests busy private addresses). After 1-2 minutes the map shows routes; Collection status is green for every server (a red row names the missing VIEW SERVER STATE / VIEW DATABASE STATE).
+- Possible next: monthly automatic refresh of the IP table; alert on traffic from a new country; hourly roll-up table if 30-day queries get slow; per-database drill-down page.
+
 ## Znode UpgradeKit zero-config (built 2026-12-02)
 - Acceptance on a clean machine: install ASP.NET Core Runtime 10, unzip the setup folder, `start.ps1`, finish Setup, sign in, Check Version on a copy of a Znode database. On IIS: give the app pool write access to `App_Data`, confirm Configuration changes restart it on the next request.
 - The scripts bundle is not in git (proprietary Znode scripts; repository public). A fresh clone loads scripts by uploading the setup zip on Setup/Configuration or copying from a VishAi database.

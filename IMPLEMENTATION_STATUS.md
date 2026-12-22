@@ -3,6 +3,55 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-22 (later): DBA Intelligence on Azure SQL Database; Database traffic speed and clarity (not committed)
+- Asked: DBA assistance showed "Unsupported" for Azure SQL Database; the traffic page was slow for all databases and then failed with "Could not load the traffic: HTTP 500"; country-level points could be zoomed to street level; flows showed "<1/h" or "No traffic with a place" with the measure "Connections opened"; make it simpler.
+- Azure SQL Database: every DBA collector applies (backups from `sys.dm_database_backups` judged on recency, database space against its maximum size, perf/waits/file IO/log, blocking, deadlocks from master telemetry or database XE, queries, indexes, configuration); a logical server (master) reads each database. Details: `docs/dba/IMPLEMENTATION-STATUS.md`.
+- Traffic HTTP 500 = SQL timeout (Error -2) of the report query on the overloaded application database (THREADPOOL waits; a 24 h view took 16-64 s). Fix: hourly roll-up `rpt.TrafficHourly` (migration `traf-003-hourly-rollup`, `TrafficRollup`), single-threaded queries, one shared calculation per view per minute (`SharedResultCache`), 503 with a plain message instead of 500, parallel DNS in `/config` (was 23 s).
+- Page: routes never disappear because of the measure, flows show totals for the period (rate as a hint), country-only places fade out past country zoom and fly to country zoom, a one-line plain summary above the map.
+- Tests: see the verification block; new `TrafficSpeedTests` (plan, shared cache) and `TrafficRollupLocalDbTests` (hourly path = 5-minute path, late bucket, known-before, prune), `DbaAzureDbTests`.
+- Not verified: a live Azure SQL Database; the roll-up catching up on the real VishAiDB history (it backfills 6 hours per poll after the upgrade, so 30 days takes about two hours of polls).
+
+## Completed 2026-12-22: Database traffic NASA globe with street zoom and city-level places (deployed `vishai:2026-12-22-globe`, not committed)
+- Monitoring › Database traffic now draws a 3D globe (MapLibre GL 6.23.1 in `wwwroot/lib`, `wwwroot/js/traffic-globe.js`): NASA GIBS Blue Marble (day) / Black Marble (night) imagery, OpenStreetMap streets from zoom 5 down to street level, routes with moving packets (requests to the server, responses back), a Live flows panel with requests/responses per database per route and "Only" buttons, Satellite/Night/Streets, Globe/Flat, Packets. Huge labels from the old zoomed SVG are gone (HTML markers, decluttered).
+- Fallbacks: built-in NASA tiles z0–3 (`wwwroot/data/globe/`, `scripts/build-globe-tiles.mjs`) when the tile hosts are unreachable; the old SVG map without WebGL or with `?map=flat`.
+- City-level IP table: Places & networks › Download city table (DB-IP city Lite, about 85 MB, 7.5 M ranges, about 160 MB server memory, stored as 30 MB gzip binary, loads in about 0.4 s). Country table unchanged and still the default.
+- `TrafficMap` widens the CSP (img/connect) and sets `Referrer-Policy: strict-origin-when-cross-origin` only on `/Monitor/Traffic`; tile templates `Traffic:MapDayTiles/MapNightTiles/MapStreetTiles` validated.
+- Tests: full suite 1876/1876; browser `qa_traffic.py` 48/48 (globe, flows, base maps, zoom, CSP, city button, flat fallback, 390 px); street-level zoom on London checked by screenshot.
+- Not verified: the container's / users' browsers reaching gibs.earthdata.nasa.gov and tile.openstreetmap.org from the office network; the city download inside the container (85 MB, needs internet and `Traffic:MaxGeoIpMb` 160, the default).
+
+## Completed 2026-12-21: Database traffic security, automatic map placement, own payload scan not reported (not committed)
+- Asked: a proper, simpler map that configures itself and shows traffic by database; suspicious addresses, vulnerabilities and hacking techniques on the Database traffic module; the app's own payload scan must not be reported as SQL injection.
+- Map: servers placed automatically (set → named network → public/cloud address country → default → browser time zone) and **Auto-configure** (preview, then saves the default place and `/16` networks for LANs on public ranges, audited). Auto-fit zoom, co-located servers spread, sources beside their server, taller map on phones, Threats-only mode, Databases/Sources/Threats side tabs (click a database to filter the page), warning when a server is drawn in another country by its address (10x-Local 190.190.0.93 → Argentina).
+- Security: failed sign-ins (`TrafficLoginWatch`: error log with names, else connectivity ring buffer; `rpt.TrafficLoginFailures`, migration `traf-002-login-failures`) and `TrafficThreats` (MITRE ATT&CK: attack tools, scanners, guessing/spraying, guessing then a working connection as a guessed login, blocked networks, privileged/app logins from the internet, new countries/addresses, floods, large transfers, masquerading). Verdict bar, severity tiles, findings table (cards on phones) with What to do and 🚫 Block, red routes on the map, findings CSV. The app's own EF sessions are now named `VishAi` and left out.
+- Fixed: guessing followed by "success" from `<named pipe>` (every local program shares that address) was reported as critical; success now has to use a guessed login, and without login names only an address that is one client counts.
+- Fixed (Security investigation): `/* VishAi payload scan */` was reported as an SQL injection incident when a statement source cut it at 8,000 characters (tables with more than about 6 text columns): the strict grammar failed on the cut text. Scans are now split per column group (≤ 7,000 characters) and a cut text is recognised when everything visible fits the grammar; marker-borrowing attacks stay visible (tests).
+- Verified: traffic, investigation and forensics tests 180/180 (new `TrafficSecurityTests.cs`, LocalDB test with real failed sign-ins); full suite 1855/1857 with the 2 known LocalDB-load flakes (`DbaCollectorProcessTests` passed when rerun alone, `Several_workers_…` passed alone); `qa_traffic.py` 36/36 on a scratch LocalDB application database (it now opens its own sqlcmd client); real failed sign-ins stored by the running app (error log, login names); headless screenshots at 1440/900/390 px light and dark with synthetic data (no JS errors, no sideways scroll).
+- Deployed 2026-12-21: Docker image `vishai:2026-12-21-traffic-security` in `vishai-fixed` (rollback `vishai-fixed-prev` = `vishai:2026-12-17-incidents`); migration `traf-002` applied on start; /healthz 200; live failed sign-ins read from the error log on a monitored server.
+- Not verified: the page on the production data by eye (sign-in needed); Azure SQL Database (no failed sign-ins there).
+
+## Completed 2026-12-17: SQL injection incidents (where it starts, who sent it, report for the team; not committed)
+- Asked: more detail per injection so a DBA can identify it and report it. New `Services/Monitoring/Audit/InjectionForensics.cs` (pure) + `SecurityInvestigator.EnrichAsync`/`TrafficSourcesAsync`: incident id, CWE-89/OWASP/ATT&CK classification, techniques, where the injection starts (app part vs injected text, code search hint), origin (procedure/prepared/ad hoc), run statistics, tables reached (ScriptDom) with rows and sensitive column names, exact sender (open session) or time-matched clients from Database traffic with places, steps and a plain-text report. `investigate.js`: incident register, per-incident panel, Copy report, Download .txt, Incidents CSV; severity badges show names (they showed 2/3/4).
+- Fixed false positives found in QA: Hangfire's schema install script (quote at line end, comment / DECLARE on the next line) and `AND object_id = OBJECT_ID(` were reported as Critical/High injections. Rules `sqli-stacked`/`sqli-comment` now need the same line, `sqli-tautology` excludes a following `(`.
+- Verified: investigation/rules/forensics/change-audit tests 104/104 (new `InjectionForensicsTests`, false-positive and one-line attack theories, LocalDB incident test with exact + time-matched senders); `qa_investigate.py` 39/39 on a scratch LocalDB application database (incident panel, clipboard report, .txt, CSV, badge names); screenshot checked. Full suite 1818/1819: the one failure, `DbaCollectorProcessTests` (untouched, starts a process), passed 2/2 alone.
+- Deployed 2026-12-17: Docker image `vishai:2026-12-17-incidents` in `vishai-fixed` (rollback `vishai-fixed-prev` = `vishai:2026-12-17-secdeep`); /healthz, /Login and the new investigate.js answer on 8080 and 8443.
+- Not verified: a production server; the time match needs Database traffic collecting on that server.
+
+## Completed 2026-12-17: Security investigation deep scan + re-run fix (deployed with Database traffic, not committed)
+- Bug "SQL injection findings disappear when the investigation is run again": rows past 150 were dropped as they arrived (before sorting), the plan cache was read as only the newest 4000 rows (`ORDER BY last_execution_time DESC`) and Query Store as an arbitrary 4000, and a re-run also met the first run's own catalog queries (password hashes etc.) and flagged them. Fixed in `SecurityInvestigator`: rows ranked worst first then cut (`Add`/`Order`/`Score`, `KeepRows` 2000), every statement in the window streamed (`MaxStatements` 50,000 per source, plan cache one row per batch and per shape), own queries skipped (`RememberOwn`/`IsOwn`, payload scan by exact grammar).
+- Deeper: plan stubs/shells; last batch of every open session with login/host/address (`session-sql`); errors from `RING_BUFFER_EXCEPTION` (`errors`); injection entry-point routines (`injectable`); dangerous permissions (`grants`); attack text stored in table data (`data`, option "Deep scan", counts only).
+- Faster: checks run 4 at a time on their own connections; big reads stream instead of materialising.
+- Verified: `SecurityInvestigationDeepTests` (pure + `SecurityInvestigatorLocalDbTests`, which runs the investigation twice on a planted LocalDB database) 3/3 consecutive passes; `qa_investigate.py` 30/30 on a scratch LocalDB application database (incl. a second run from the page and the deep option off); a full run takes 0.3-0.9 s on LocalDB.
+- Learned: the exception ring buffer does NOT keep syntax errors (102/105/108/205/207) of a batch sent by a client (only inside dynamic SQL under TRY/CATCH); runtime errors such as 245 are kept. The finding says so.
+- Full suite 1799/1800: the one failure, `DbaCollectorProcessTests` (untouched, starts a process), passed 2/2 when rerun alone.
+- Deployed 2026-12-17: Docker image `vishai:2026-12-17-secdeep` in `vishai-fixed` (rollback `vishai-fixed-prev` = `vishai:2026-12-03-perf`); migration `traf-001` applied on start.
+- Not verified: a production-size plan cache (timing of the 50,000-row read), Azure SQL Database (ring buffer not available there; reported "not checked").
+
+## Completed 2026-12-10: Database traffic dashboard (Monitoring › Database traffic, deployed 2026-12-17, not committed)
+- `/Monitor/Traffic`: world map (Equal Earth, countries shaded, source → server routes, halo for same-machine/private traffic, zoom/pan, tooltips), six headline figures, top sources, timeline by country (chart or table), regions (continent / sub-region), source → server → database Sankey, bars by country/server/application/database/login, top clients (CSV), collection status per server. Settings panel: IP-to-country table (download DB-IP Lite or upload), server places (Azure region or lat/lon, default row), named networks (CIDR).
+- Backend: `Services/Monitoring/Traffic/*` (collector every 30 s on the applock holder, pure accumulator, offline GeoIP + named networks, report builder, API `/api/monitor/traffic`), migration `traf-001-database-traffic` (4 tables), tile in `NavCatalog`, prefix added to `monitor.settings`. Docs: `docs/traffic/README.md`, README section, CLAUDE.md section. Map data built by `scripts/build-world-map.mjs` (Natural Earth).
+- Verified: full unit suite 1769/1769 (52 new in `TrafficTests.cs`, incl. LocalDB collector test with a real client connection); `NAVIGATION-MAP.md` regenerated; `qa_traffic.py` 30/30 on a scratch LocalDB application database (DB-IP 2026-12 table uploaded, 711k ranges); light and dark screenshots checked by eye with synthetic rows in that scratch database only. A second full run (from Update-Handoff) had one LocalDB failure in the untouched `Several_workers_claiming_at_once_never_get_the_same_collector_run` while a scratch database was being dropped; it passed 3/3 alone (known LocalDB flakiness), so the block below was refreshed with -SkipTests.
+- Not verified: live Azure SQL Database / Managed Instance (the master-per-database loop), multi-instance leader hand-over, the DB-IP download from inside the Docker container (outbound https to download.db-ip.com).
+
 ## Completed 2026-12-02: UpgradeKit runs without any setup (Setup page + Configuration tab)
 - First start without configuration opens **Setup**: finds the local SQL Server, creates the database (if missing), tables, first administrator, loads the scripts (bundle next to the app, uploaded zip, or a VishAi database) in the background and restarts itself in-process. **Configuration** tab (admins): database move, e-mail (+test), name/address/workers, load scripts, restart; settings in `App_Data/zuk-settings.json` (secrets encrypted, gitignored).
 - Verified: `qa_zero_config.py` 25/25 (published app, no configuration, LocalDB database created, 19 scripts loaded, SMTP password only encrypted on disk, restart after Configuration changes keeps the session); `qa_kit.py` 63/63 on the new host; kit tests 150/150 (`HostSetupTests` new); a repository run (`dotnet run`, launch profile) shows Setup when no connection string is set. Setup folder `E:\poc\ZnodeUpgradeKit-setup(.zip)` refreshed: `start.ps1` only, no prompts.
@@ -249,19 +298,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-02 20:33 build: Build succeeded. | 0 Error(s)
-- 2026-12-02 20:33 tests: Passed!  - Failed:     0, Passed:  1716, Skipped:     0, Total:  1716, Duration: 9 m 17 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-22 12:12 build: Build succeeded. | 0 Error(s)
+- 2026-12-22 12:12 tests: not run
 - Most recently changed files:
-  - tests\qa\qa_blob_insights.py (2026-12-02 14:34)
-  - docs\NAVIGATION-MAP.md (2026-12-02 14:33)
-  - tests\ReportScheduler.Tests\AzureStorageInsightsTests.cs (2026-12-02 14:32)
-  - src\ReportScheduler\wwwroot\css\azure-storage.css (2026-12-02 14:31)
-  - src\ReportScheduler\wwwroot\js\azs-insights.js (2026-12-02 14:30)
-  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-12-02 14:29)
-  - src\ReportScheduler\Pages\Storage\Insights.cshtml (2026-12-02 14:29)
-  - src\ReportScheduler\Services\AzureStorage\AzsApi.cs (2026-12-02 14:29)
-  - tests\ReportScheduler.Tests\AzureStorageTests.cs (2026-12-02 14:29)
-  - src\ReportScheduler\Program.cs (2026-12-02 14:29)
-  - src\ReportScheduler\Services\AzureStorage\AzsJobs.cs (2026-12-02 14:29)
-  - src\ReportScheduler\Services\AzureStorage\AzsInsights.cs (2026-12-02 14:29)
+  - docs\traffic\README.md (2026-12-22 11:44)
+  - tests\qa\qa_traffic.py (2026-12-22 11:42)
+  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-22 11:41)
+  - src\ReportScheduler\wwwroot\js\traffic-globe.js (2026-12-22 11:40)
+  - tests\ReportScheduler.Tests\TrafficTests.cs (2026-12-22 11:32)
+  - src\ReportScheduler\wwwroot\css\traffic.css (2026-12-22 11:31)
+  - src\ReportScheduler\Pages\Monitor\Traffic.cshtml (2026-12-22 11:31)
+  - src\ReportScheduler\Services\Performance\Performance.cs (2026-12-22 11:25)
+  - src\ReportScheduler\Program.cs (2026-12-22 11:24)
+  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficMap.cs (2026-12-22 11:24)
+  - src\ReportScheduler\wwwroot\data\globe\3\7\7.jpg (2026-12-22 11:24)
+  - src\ReportScheduler\wwwroot\data\globe\3\7\6.jpg (2026-12-22 11:24)
 <!-- HANDOFF:VERIFY:END -->

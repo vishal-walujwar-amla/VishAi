@@ -7,7 +7,7 @@ namespace ReportScheduler.Services.Dba;
 
 public sealed partial class DbaEvaluationService
 {
-    private static bool PerfPlatform(DbaTargetInfo? info) => info is not null && (PlatformClass.IsInstanceHosted(info.PlatformClass) || info.PlatformClass == PlatformClass.ManagedInstance);
+    private static bool PerfPlatform(DbaTargetInfo? info) => info is not null && (PlatformClass.IsInstanceHosted(info.PlatformClass) || info.PlatformClass == PlatformClass.ManagedInstance || PlatformClass.IsAzureSqlDatabaseFamily(info.PlatformClass));
 
     private FindingCandidate ToCandidate(PerfIssue i, string? obj, int sustained, DbaTargetProfile profile, AlertingPolicy a, string source, string window, string completeness, params string[] evidence)
     {
@@ -130,7 +130,7 @@ public sealed partial class DbaEvaluationService
         if (issue is null) return new List<FindingCandidate>();
         var objects = events.Select(e => e.Objects).Where(o => !string.IsNullOrEmpty(o)).GroupBy(o => o).OrderByDescending(g => g.Count()).Take(3).Select(g => g.Key);
         issue.Observed["Most involved objects"] = string.Join("; ", objects);
-        return new List<FindingCandidate> { ToCandidate(issue, null, 1, profile, a, $"system_health Extended Events ring buffer (collected {lastOk!.StartedUtc:yyyy-MM-dd HH:mm}Z)", $"last {p.DeadlockWindowMinutes} minutes", "Full",
+        return new List<FindingCandidate> { ToCandidate(issue, null, 1, profile, a, (PlatformClass.IsAzureSqlDatabaseFamily(info!.PlatformClass) ? "Azure deadlock capture / database Extended Events session" : "system_health Extended Events ring buffer") + $" (collected {lastOk!.StartedUtc:yyyy-MM-dd HH:mm}Z)", $"last {p.DeadlockWindowMinutes} minutes", "Full",
             events.Count > 0 ? "Latest: " + (events[0].Summary ?? "") : "") };
     }
 

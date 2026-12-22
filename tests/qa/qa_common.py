@@ -74,6 +74,11 @@ def wait_local(page, seconds=150):
 def sql(query):
     """Runs a statement against the application database with sqlcmd, using the connection saved in user-secrets (QA helper: used to put settings back exactly as they were)."""
     import subprocess, json
+    if os.environ.get("QA_SQL_SERVER"):
+        # a scratch application database (for example on LocalDB) with Windows authentication: QA_SQL_SERVER + QA_SQL_DB
+        r = subprocess.run(["sqlcmd", "-S", os.environ["QA_SQL_SERVER"], "-d", os.environ["QA_SQL_DB"], "-C", "-b", "-W", "-Q", query], capture_output=True, text=True)
+        if r.returncode != 0: raise RuntimeError("sqlcmd failed: " + (r.stdout + r.stderr)[:300])
+        return r.stdout
     sec = json.load(open(os.path.expandvars(r"%APPDATA%\Microsoft\UserSecrets\report-scheduler-6c1f2e7a\secrets.json"), encoding="utf-8-sig"))
     kv = dict(x.split("=", 1) for x in sec["ConnectionStrings:SchedulerDb"].split(";") if "=" in x)
     r = subprocess.run(["sqlcmd", "-S", kv.get("Server") or kv.get("Data Source"), "-U", kv.get("User ID"), "-P", kv.get("Password"), "-d", kv.get("Database") or kv.get("Initial Catalog"), "-C", "-b", "-W", "-Q", query], capture_output=True, text=True)

@@ -92,6 +92,8 @@ public class AzureSqlSyntaxTests
 {
     [LocalDbTheory]
     [InlineData(nameof(AzureSql.ManagedInstance))] [InlineData(nameof(AzureSql.Objectives))] [InlineData(nameof(AzureSql.ResourceStats))] [InlineData(nameof(AzureSql.PoolStats))] [InlineData(nameof(AzureSql.DbResourceStats))] [InlineData(nameof(AzureSql.DbStorage))]
+    [InlineData(nameof(AzureSql.Backups))] [InlineData(nameof(AzureSql.BackupsProbe))] [InlineData(nameof(AzureSql.DbSpace))] [InlineData(nameof(AzureSql.DbCpuNow))] [InlineData(nameof(AzureSql.DbFileIo))]
+    [InlineData(nameof(AzureSql.DbLogSpace))] [InlineData(nameof(AzureSql.DbScopedConfig))] [InlineData(nameof(AzureSql.DeadlockTelemetry))] [InlineData(nameof(AzureSql.DbXeRingBuffers))]
     public async Task Every_azure_statement_is_valid_transact_sql(string name)
     {
         var sql = (string)typeof(AzureSql).GetField(name)!.GetValue(null)!;

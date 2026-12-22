@@ -18,6 +18,8 @@ public sealed partial class DbaCollectionService
         "THREADPOOL", "RESOURCE_SEMAPHORE", "PAGEIOLATCH_SH", "PAGEIOLATCH_EX", "WRITELOG", "LCK_M_X", "LCK_M_U", "LCK_M_S", "LCK_M_IX", "CXPACKET", "CXCONSUMER", "ASYNC_NETWORK_IO",
         "SOS_SCHEDULER_YIELD", "IO_COMPLETION", "HADR_SYNC_COMMIT", "LOGBUFFER"
     };
+    /// <summary>Azure SQL Database: the service's own governors show up as waits when a database hits its tier's limits.</summary>
+    private static readonly string[] AzureWaits = { "LOG_RATE_GOVERNOR", "POOL_LOG_RATE_GOVERNOR", "INSTANCE_LOG_RATE_GOVERNOR", "RESMGR_THROTTLED", "SE_REPL_SLOW_SECONDARY_THROTTLE" };
 
     private static double D(object? v) => v is null or DBNull ? 0 : Convert.ToDouble(v, CultureInfo.InvariantCulture);
     private static int I(SqlDataReader r, int i) => Convert.ToInt32(r.GetValue(i), CultureInfo.InvariantCulture);
@@ -34,16 +36,21 @@ public sealed partial class DbaCollectionService
     private async Task<CollectorOutcome> PerfAsync(DbaCollectContext ctx, CancellationToken ct)
     {
         var tid = ctx.Target.Id; var now = DateTime.UtcNow;
-        await using var conn = await OpenAsync(ctx, null, ct);
-        var start = await SqlStartAsync(ctx, conn, ct);
         var raw = new Dictionary<string, double>();
         var m = new List<DbaMetricSample>();
         var problems = new List<string>();
         void Add(string metric, string scope, double v, double? v2 = null, string? extra = null) => m.Add(new DbaMetricSample { TargetId = tid, Metric = metric, Scope = scope, Value = Math.Round(v, 3), Value2 = v2, Extra = extra, CollectedUtc = now });
+        DateTime? start = null;
+        var gotCounters = false;
+        var azureDenied = false;
+        if (IsAzureDb(ctx)) (gotCounters, azureDenied) = await AzurePerfAsync(ctx, raw, Add, problems, ct);
+        else
+        {
+        await using var conn = await OpenAsync(ctx, null, ct);
+        start = await SqlStartAsync(ctx, conn, ct);
 
         // --- performance counters
         var logUsed = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var gotCounters = false;
         try
         {
             await using var cmd = new SqlCommand(@"SELECT RTRIM(counter_name), RTRIM(instance_name), cntr_value FROM sys.dm_os_performance_counters
@@ -144,6 +151,7 @@ public sealed partial class DbaCollectionService
             }
         }
         catch (SqlException ex) { problems.Add("tempdb: " + MonitorService.FriendlyError(ex)); }
+        }
 
         // --- turn cumulative counters into rates against the previous reading
         var state = await _db.DbaCounterStates.FirstOrDefaultAsync(s => s.TargetId == tid, ct);
@@ -157,7 +165,7 @@ public sealed partial class DbaCollectionService
         if (RateOf("ctr:batch") is { Status: RateStatus.Ok } b) Add("perf.batch_requests_per_sec", "", b.PerSecond!.Value);
         if (RateOf("ctr:compiles") is { Status: RateStatus.Ok } cp) Add("perf.compilations_per_sec", "", cp.PerSecond!.Value);
         if (RateOf("ctr:recompiles") is { Status: RateStatus.Ok } rc) Add("perf.recompilations_per_sec", "", rc.PerSecond!.Value);
-        foreach (var w in WatchedWaits)
+        foreach (var w in WatchedWaits.Concat(AzureWaits))
             if (RateOf("wait:" + w) is { Status: RateStatus.Ok } wr && wr.Delta > 0) Add("wait.delta_ms", w, wr.Delta!.Value, (now - state!.CollectedUtc).TotalSeconds);
         foreach (var key in raw.Keys.Where(k => k.StartsWith("io:") && k.EndsWith("|r")).Select(k => k[3..^2]).ToList())
         {
@@ -175,7 +183,86 @@ public sealed partial class DbaCollectionService
         _db.DbaMetricSamples.AddRange(m);
         await _db.SaveChangesAsync(ct);
         var ok = m.Any(x => x.Metric == "cpu.sql_pct") || gotCounters;
+        if (!ok && azureDenied) return CollectorOutcome.Permission(AzureStateGrant + " " + problems.FirstOrDefault());
         return !ok ? CollectorOutcome.Failed(string.Join(" ", problems)) : problems.Count > 0 ? new CollectorOutcome("Partial", m.Count, "Partial", string.Join(" ", problems), now) : CollectorOutcome.Ok(m.Count, now);
+    }
+
+    /// <summary>
+    /// Azure SQL Database: CPU from the database's own resource statistics, waits from sys.dm_db_wait_stats, file latency from the database's files, log use from
+    /// sys.dm_db_log_space_usage. On a logical server every database is read and the readings are combined: counters and waits are summed (rates still work, a
+    /// database that restarted shows as a reset), CPU is the busiest database's.
+    /// </summary>
+    private async Task<(bool Counters, bool PermissionDenied)> AzurePerfAsync(DbaCollectContext ctx, Dictionary<string, double> raw, Action<string, string, double, double?, string?> add, List<string> problems, CancellationToken ct)
+    {
+        var gotCounters = false; var denied = false; double? cpu = null; double grants = 0, conns = 0; bool anyGrants = false, anyConns = false;
+        var logs = new List<(string Db, double Pct, string? Reuse)>();
+        void Sum(string k, double v) => raw[k] = raw.GetValueOrDefault(k) + v;
+        async Task Try(string label, string what, Func<Task> read)
+        {
+            try { await read(); }
+            catch (SqlException ex) { if (MonitorService.IsPermissionError(ex)) denied = true; problems.Add($"{label} {what}: {MonitorService.FriendlyError(ex)}"); }
+        }
+        var (done, failed, perm) = await ForEachAzureDbAsync(ctx, async (c, label) =>
+        {
+            await Try(label, "counters", async () =>
+            {
+                await using var cmd = new SqlCommand(@"SELECT RTRIM(counter_name), cntr_value FROM sys.dm_os_performance_counters
+                    WHERE counter_name IN (N'Batch Requests/sec', N'Memory Grants Pending', N'User Connections', N'SQL Compilations/sec', N'SQL Re-Compilations/sec')", c) { CommandTimeout = _opt.CollectorTimeoutSeconds };
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    gotCounters = true; var v = D(r.GetValue(1));
+                    switch (r.GetString(0))
+                    {
+                        case "Batch Requests/sec": Sum("ctr:batch", v); break;
+                        case "SQL Compilations/sec": Sum("ctr:compiles", v); break;
+                        case "SQL Re-Compilations/sec": Sum("ctr:recompiles", v); break;
+                        case "Memory Grants Pending": grants += v; anyGrants = true; break;
+                        case "User Connections": conns += v; anyConns = true; break;
+                    }
+                }
+            });
+            await Try(label, "cpu", async () =>
+            {
+                await using var cmd = new SqlCommand(AzureSql.DbCpuNow, c) { CommandTimeout = _opt.CollectorTimeoutSeconds };
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                if (await r.ReadAsync(ct) && !r.IsDBNull(0)) cpu = Math.Max(cpu ?? 0, D(r.GetValue(0)));
+            });
+            await Try(label, "waits", async () =>
+            {
+                await using var cmd = new SqlCommand($"SELECT wait_type, wait_time_ms FROM sys.dm_db_wait_stats WHERE wait_type IN ({string.Join(",", WatchedWaits.Concat(AzureWaits).Select(w => "N'" + w + "'"))})", c) { CommandTimeout = _opt.CollectorTimeoutSeconds };
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct)) Sum("wait:" + r.GetString(0), D(r.GetValue(1)));
+            });
+            await Try(label, "file I/O", async () =>
+            {
+                await using var cmd = new SqlCommand(AzureSql.DbFileIo, c) { CommandTimeout = _opt.CollectorTimeoutSeconds };
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    if (r.IsDBNull(0)) continue;
+                    var key = r.GetString(0) + "|" + r.GetString(1);
+                    Sum("io:" + key + "|r", D(r.GetValue(2))); Sum("io:" + key + "|rs", D(r.GetValue(3))); Sum("io:" + key + "|w", D(r.GetValue(4))); Sum("io:" + key + "|ws", D(r.GetValue(5)));
+                }
+            });
+            await Try(label, "log", async () =>
+            {
+                await using var cmd = new SqlCommand(AzureSql.DbLogSpace, c) { CommandTimeout = _opt.CollectorTimeoutSeconds };
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                if (await r.ReadAsync(ct) && !r.IsDBNull(1)) logs.Add((S(r, 0) ?? label, D(r.GetValue(1)), S(r, 2)));
+            });
+        }, ct);
+        problems.AddRange(failed);
+        if (perm) denied = true;
+        if (cpu is { } x) add("cpu.sql_pct", "", x, null, null);
+        if (anyGrants) add("mem.grants_pending", "", grants, null, null);
+        if (anyConns) add("conn.user", "", conns, null, null);
+        if (logs.Count > 0)
+        {
+            add("log.max_used_pct", "", logs.Max(l => l.Pct), logs.Count, null);
+            foreach (var l in logs.Where(l => l.Pct >= 50)) add("log.used_pct", l.Db, l.Pct, null, l.Reuse);
+        }
+        return (gotCounters, denied);
     }
 
     // ================================================================================================================ blocking
@@ -183,7 +270,35 @@ public sealed partial class DbaCollectionService
     private async Task<CollectorOutcome> BlockingAsync(DbaCollectContext ctx, CancellationToken ct)
     {
         var tid = ctx.Target.Id; var now = DateTime.UtcNow;
-        await using var conn = await OpenAsync(ctx, null, ct);
+        var chains = new List<BlockingChain>(); var trans = new List<(int Secs, object Row)>(); double oldest = 0;
+        async Task Read(SqlConnection conn)
+        {
+            var (c, t, o) = await ReadBlockingAsync(conn, ct);
+            chains.AddRange(c); trans.AddRange(t); oldest = Math.Max(oldest, o);
+        }
+        (int Done, List<string> Failed, bool Perm) azure = (1, new List<string>(), false);
+        if (IsAzureDb(ctx)) azure = await ForEachAzureDbAsync(ctx, (c, _) => Read(c), ct);       // sessions and locks are per database on Azure SQL Database
+        else { await using var conn = await OpenAsync(ctx, null, ct); await Read(conn); }
+        if (azure.Done == 0 && azure.Failed.Count > 0) return AzureOutcome(0, azure.Failed, azure.Perm, 0, now, AzureStateGrant);
+
+        var maxWait = chains.Count == 0 ? 0 : chains.Max(c => c.MaxWaitMs) / 1000.0;
+        _db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "blocking.max_wait_s", Scope = "", Value = Math.Round(maxWait, 1), Value2 = chains.Count, CollectedUtc = now });
+        foreach (var c in chains.Take(20))
+            _db.DbaBlockingSnapshots.Add(new DbaBlockingSnapshot
+            {
+                TargetId = tid, CollectedUtc = now, HeadSessionId = c.Head.SessionId, HeadLogin = c.Head.Login, HeadHost = c.Head.Host, HeadProgram = c.Head.Program, HeadDatabase = c.Head.Database, HeadStatus = c.Head.Status, HeadOpenTranSeconds = c.Head.OpenTranSeconds,
+                HeadStatement = c.Head.Statement, BlockedCount = c.BlockedCount, MaxWaitSeconds = (int)(c.MaxWaitMs / 1000), TotalWaitSeconds = c.TotalWaitMs / 1000, WaitTypes = Trunc(string.Join(", ", c.Blocked.Select(b => b.WaitType).Where(x => !string.IsNullOrEmpty(x)).Distinct().Take(8)), 300),
+                WaitResources = Trunc(string.Join("; ", c.Blocked.Select(b => b.WaitResource).Where(x => !string.IsNullOrEmpty(x)).Distinct().Take(5)), 600), ChainJson = JsonSerializer.Serialize(c.Blocked.Take(50))
+            });
+
+        _db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "tran.oldest_seconds", Scope = "", Value = oldest, Value2 = trans.Count, Extra = trans.Count == 0 ? null : JsonSerializer.Serialize(trans.OrderByDescending(t => t.Secs).Take(10).Select(t => t.Row)), CollectedUtc = now });
+        await _db.SaveChangesAsync(ct);
+        return AzureOutcome(azure.Done, azure.Failed, azure.Perm, chains.Count, now, AzureStateGrant);
+    }
+
+    /// <summary>Blocking chains and long open transactions seen on one connection (the instance, or one Azure SQL database).</summary>
+    private async Task<(List<BlockingChain> Chains, List<(int Secs, object Row)> Trans, double Oldest)> ReadBlockingAsync(SqlConnection conn, CancellationToken ct)
+    {
         var rows = new List<BlockRow>();
         await using (var cmd = new SqlCommand(@"SELECT r.session_id, r.blocking_session_id, r.wait_time, r.wait_type, r.wait_resource, DB_NAME(r.database_id), s.login_name, s.host_name, s.program_name, s.status, LEFT(t.text, 3000)
             FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.blocking_session_id <> 0 AND r.session_id <> @@SPID", conn) { CommandTimeout = _opt.CollectorTimeoutSeconds })
@@ -216,30 +331,18 @@ public sealed partial class DbaCollectionService
             }
             chains = BlockingAnalyzer.Analyze(all);
         }
-        var maxWait = chains.Count == 0 ? 0 : chains.Max(c => c.MaxWaitMs) / 1000.0;
-        _db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "blocking.max_wait_s", Scope = "", Value = Math.Round(maxWait, 1), Value2 = chains.Count, CollectedUtc = now });
-        foreach (var c in chains.Take(20))
-            _db.DbaBlockingSnapshots.Add(new DbaBlockingSnapshot
-            {
-                TargetId = tid, CollectedUtc = now, HeadSessionId = c.Head.SessionId, HeadLogin = c.Head.Login, HeadHost = c.Head.Host, HeadProgram = c.Head.Program, HeadDatabase = c.Head.Database, HeadStatus = c.Head.Status, HeadOpenTranSeconds = c.Head.OpenTranSeconds,
-                HeadStatement = c.Head.Statement, BlockedCount = c.BlockedCount, MaxWaitSeconds = (int)(c.MaxWaitMs / 1000), TotalWaitSeconds = c.TotalWaitMs / 1000, WaitTypes = Trunc(string.Join(", ", c.Blocked.Select(b => b.WaitType).Where(x => !string.IsNullOrEmpty(x)).Distinct().Take(8)), 300),
-                WaitResources = Trunc(string.Join("; ", c.Blocked.Select(b => b.WaitResource).Where(x => !string.IsNullOrEmpty(x)).Distinct().Take(5)), 600), ChainJson = JsonSerializer.Serialize(c.Blocked.Take(50))
-            });
-
         // long-running open transactions: they hold locks and stop log reuse even when idle
-        var trans = new List<object>(); double oldest = 0;
+        var trans = new List<(int Secs, object Row)>(); double oldest = 0;
         try
         {
             await using var cmd = new SqlCommand(@"SELECT TOP (10) s.session_id, s.login_name, DB_NAME(s.database_id), s.status, DATEDIFF(SECOND, MIN(at.transaction_begin_time), SYSDATETIME())
                 FROM sys.dm_tran_session_transactions st JOIN sys.dm_tran_active_transactions at ON at.transaction_id = st.transaction_id JOIN sys.dm_exec_sessions s ON s.session_id = st.session_id
                 WHERE s.is_user_process = 1 AND s.session_id <> @@SPID AND ISNULL(s.program_name, N'') <> N'VishAi Monitor' GROUP BY s.session_id, s.login_name, s.database_id, s.status ORDER BY 5 DESC", conn) { CommandTimeout = _opt.CollectorTimeoutSeconds };
             await using var r = await cmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct)) { var secs = (int)D(r.GetValue(4)); oldest = Math.Max(oldest, secs); trans.Add(new { session = I(r, 0), login = S(r, 1), database = S(r, 2), status = S(r, 3), seconds = secs }); }
+            while (await r.ReadAsync(ct)) { var secs = (int)D(r.GetValue(4)); oldest = Math.Max(oldest, secs); trans.Add((secs, new { session = I(r, 0), login = S(r, 1), database = S(r, 2), status = S(r, 3), seconds = secs })); }
         }
         catch (SqlException) { /* the blocking part still stands */ }
-        _db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "tran.oldest_seconds", Scope = "", Value = oldest, Value2 = trans.Count, Extra = trans.Count == 0 ? null : JsonSerializer.Serialize(trans), CollectedUtc = now });
-        await _db.SaveChangesAsync(ct);
-        return CollectorOutcome.Ok(chains.Count, now);
+        return (chains, trans, oldest);
     }
 
     private static string Trunc(string s, int n) => s.Length <= n ? s : s[..n];
@@ -248,6 +351,7 @@ public sealed partial class DbaCollectionService
 
     private async Task<CollectorOutcome> DeadlocksAsync(DbaCollectContext ctx, CancellationToken ct)
     {
+        if (IsAzureDb(ctx)) return await AzureDeadlocksAsync(ctx, ct);
         var tid = ctx.Target.Id; var now = DateTime.UtcNow;
         await using var conn = await OpenAsync(ctx, null, ct);
         string? xml;
@@ -255,6 +359,13 @@ public sealed partial class DbaCollectionService
             xml = await cmd.ExecuteScalarAsync(ct) as string;
         if (xml is null) return CollectorOutcome.Unsupported("The system_health Extended Events session is not running on this instance.");
         var parsed = ParseRingBufferDeadlocks(xml);
+        var added = await StoreDeadlocksAsync(tid, parsed, now, ct);
+        return CollectorOutcome.Ok(added, now);
+    }
+
+    /// <summary>Stores deadlocks not seen before (sources keep old events) and records how many were read.</summary>
+    private async Task<int> StoreDeadlocksAsync(int tid, List<ParsedDeadlock> parsed, DateTime now, CancellationToken ct)
+    {
         var known = (await _db.DbaDeadlockEvents.Where(d => d.TargetId == tid && d.OccurredUtc >= now.AddDays(-14)).Select(d => d.DeadlockKey).ToListAsync(ct)).ToHashSet();
         var added = 0;
         foreach (var d in parsed)
@@ -265,7 +376,58 @@ public sealed partial class DbaCollectionService
         }
         _db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "deadlock.read", Scope = "", Value = parsed.Count, Value2 = added, CollectedUtc = now });
         await _db.SaveChangesAsync(ct);
-        return CollectorOutcome.Ok(added, now);
+        return added;
+    }
+
+    /// <summary>
+    /// Azure SQL Database has no system_health session. Deadlocks come from Azure's built-in capture (master, whole logical server; needs a server-level login)
+    /// and from any running database-scoped session with a ring buffer. Nothing is created: when neither is readable the DBA gets the script to start a session.
+    /// </summary>
+    private async Task<CollectorOutcome> AzureDeadlocksAsync(DbaCollectContext ctx, CancellationToken ct)
+    {
+        var tid = ctx.Target.Id; var now = DateTime.UtcNow;
+        var parsed = new List<ParsedDeadlock>(); var sources = new List<string>(); var notes = new List<string>();
+        var logicalServer = string.Equals(ctx.Info?.ConnectedDatabase, "master", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            await using var m = await OpenAsync(ctx, "master", ct);
+            var events = new List<string>();
+            await using (var cmd = new SqlCommand(AzureSql.DeadlockTelemetry, m) { CommandTimeout = _opt.CollectorTimeoutSeconds * 2 })
+            await using (var r = await cmd.ExecuteReaderAsync(ct))
+                while (await r.ReadAsync(ct)) if (!r.IsDBNull(0)) events.Add(r.GetString(0));
+            var all = ParseRingBufferDeadlocks("<events>" + string.Concat(events) + "</events>");
+            // Connected to one database: only the deadlocks that involve it (the capture covers the whole logical server).
+            var mine = ctx.Info?.ConnectedDatabase;
+            parsed.AddRange(logicalServer || string.IsNullOrEmpty(mine) ? all : all.Where(d => string.IsNullOrEmpty(d.Databases) || d.Databases.Contains(mine, StringComparison.OrdinalIgnoreCase)));
+            sources.Add("Azure's built-in deadlock capture (master)");
+        }
+        catch (SqlException ex) { notes.Add("built-in capture in master: " + MonitorService.FriendlyError(ex)); }
+
+        var (done, failed, perm) = await ForEachAzureDbAsync(ctx, async (c, label) =>
+        {
+            await using var cmd = new SqlCommand(AzureSql.DbXeRingBuffers, c) { CommandTimeout = _opt.CollectorTimeoutSeconds };
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                if (r.IsDBNull(1)) continue;
+                var data = r.GetString(1);
+                if (!data.Contains("deadlock_report", StringComparison.OrdinalIgnoreCase)) continue;     // a session that does not capture deadlocks
+                parsed.AddRange(ParseRingBufferDeadlocks(data));
+                sources.Add($"session {r.GetString(0)} in {label}");
+            }
+        }, ct);
+        notes.AddRange(failed.Select(f => "database sessions: " + f));
+
+        if (sources.Count == 0 && done == 0 && failed.Count > 0 && !perm) return CollectorOutcome.Failed(failed[0]);     // unreachable: not a permission question
+        if (sources.Count == 0)
+            return CollectorOutcome.Permission("No deadlock source is readable on this Azure SQL Database. Azure's built-in capture is read in master and needs a server-level login (server admin or ##MS_ServerStateReader##); " +
+                "otherwise a DBA can start a database-scoped Extended Events session (script on the capability matrix). " + string.Join(" ", notes.Take(2)));
+        var unique = parsed.GroupBy(d => d.Key).Select(g => g.First()).ToList();
+        var added = await StoreDeadlocksAsync(tid, unique, now, ct);
+        _db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "deadlock.source", Scope = "", Value = sources.Count, Extra = Trunc(string.Join("; ", sources.Distinct()), 1000), CollectedUtc = now });
+        await _db.SaveChangesAsync(ct);
+        // master being unreadable is normal for a contained user with a database session; a database that could not be read is not.
+        return failed.Count > 0 ? new CollectorOutcome("Partial", added, "Partial", "Some databases could not be read: " + string.Join("; ", failed.Take(3)), now) : CollectorOutcome.Ok(added, now);
     }
 
     public static List<ParsedDeadlock> ParseRingBufferDeadlocks(string targetData)
@@ -273,7 +435,7 @@ public sealed partial class DbaCollectionService
         var list = new List<ParsedDeadlock>();
         XDocument doc;
         try { doc = XDocument.Parse(targetData); } catch (System.Xml.XmlException) { return list; }
-        foreach (var ev in doc.Descendants("event").Where(e => (string?)e.Attribute("name") == "xml_deadlock_report"))
+        foreach (var ev in doc.Descendants("event").Where(e => (string?)e.Attribute("name") is "xml_deadlock_report" or "database_xml_deadlock_report"))
             if (DeadlockParser.Parse(ev.ToString()) is { } d) list.Add(d);
         return list;
     }
@@ -283,11 +445,29 @@ public sealed partial class DbaCollectionService
     private async Task<CollectorOutcome> QueriesAsync(DbaCollectContext ctx, CancellationToken ct)
     {
         var tid = ctx.Target.Id; var now = DateTime.UtcNow;
-        await using var conn = await OpenAsync(ctx, null, ct);
-        var start = await SqlStartAsync(ctx, conn, ct);
         var list = new List<DbaQuerySample>();
+        if (IsAzureDb(ctx))
+        {
+            // Azure SQL Database: the plan cache is per database, so each database is read on its own connection.
+            var (done, failed, perm) = await ForEachAzureDbAsync(ctx, (c, _) => ReadQueriesAsync(ctx, c, list, now, ct), ct);
+            _db.DbaQuerySamples.AddRange(list);
+            await _db.SaveChangesAsync(ct);
+            return AzureOutcome(done, failed, perm, list.Count, now, AzureStateGrant);
+        }
+        await using (var conn = await OpenAsync(ctx, null, ct)) await ReadQueriesAsync(ctx, conn, list, now, ct);
+        _db.DbaQuerySamples.AddRange(list);
+        await _db.SaveChangesAsync(ct);
+        return CollectorOutcome.Ok(list.Count, now);
+    }
+
+    private async Task ReadQueriesAsync(DbaCollectContext ctx, SqlConnection conn, List<DbaQuerySample> list, DateTime now, CancellationToken ct)
+    {
+        var tid = ctx.Target.Id;
+        var start = await SqlStartAsync(ctx, conn, ct);
+        // Azure SQL Database: everything in this plan cache belongs to the connection's database.
+        var dbExpr = IsAzureDb(ctx) ? "DB_NAME()" : "MAX(DB_NAME(TRY_CONVERT(int, pa.value)))";
         // The monitor's own statements (they read sys.dm_) are left out of the picture.
-        await using (var cmd = new SqlCommand(@"SELECT TOP (50) CONVERT(varchar(40), qs.query_hash, 1), MAX(DB_NAME(TRY_CONVERT(int, pa.value))), SUM(qs.execution_count), SUM(qs.total_worker_time) / 1000, SUM(qs.total_elapsed_time) / 1000,
+        await using (var cmd = new SqlCommand($@"SELECT TOP (50) CONVERT(varchar(40), qs.query_hash, 1), {dbExpr}, SUM(qs.execution_count), SUM(qs.total_worker_time) / 1000, SUM(qs.total_elapsed_time) / 1000,
                 SUM(qs.total_logical_reads), SUM(qs.total_logical_writes), SUM(qs.total_rows), MIN(qs.creation_time),
                 MAX(LEFT(SUBSTRING(st.text, qs.statement_start_offset / 2 + 1, ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END) - qs.statement_start_offset) / 2 + 1), 3000))
             FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st OUTER APPLY (SELECT value FROM sys.dm_exec_plan_attributes(qs.plan_handle) WHERE attribute = N'dbid') pa
@@ -300,9 +480,6 @@ public sealed partial class DbaCollectionService
                     TotalLogicalReads = (long)D(r.GetValue(5)), TotalLogicalWrites = (long)D(r.GetValue(6)), TotalRows = (long)D(r.GetValue(7)), PlanCreatedUtc = r.IsDBNull(8) ? null : ctx.ServerToUtc(r.GetDateTime(8)), SqlStartUtc = start,
                     StatementText = SqlSanitizer.Normalize(S(r, 9), 500)
                 });
-        _db.DbaQuerySamples.AddRange(list);
-        await _db.SaveChangesAsync(ct);
-        return CollectorOutcome.Ok(list.Count, now);
     }
 
     // ================================================================================================================ indexes + statistics
@@ -414,13 +591,18 @@ public sealed partial class DbaCollectionService
 
     // ================================================================================================================ configuration
 
+    /// <summary>The newest compatibility level Azure SQL Database offers to every database (170 is still rolling out).</summary>
+    internal const int AzureNewestCompatLevel = 160;
+
     private async Task<CollectorOutcome> ConfigAsync(DbaCollectContext ctx, CancellationToken ct)
     {
         var tid = ctx.Target.Id; var now = DateTime.UtcNow;
         var info = ctx.Info!;
         var policy = (await _policies.ResolverAsync<PerformancePolicy>(PolicyKeys.Performance, tid, ctx.Profile.Environment, ct))(null);
+        var azure = IsAzureDb(ctx);     // Azure SQL Database: no server settings to judge (memory, MAXDOP are the service's or database-scoped)
         await using var conn = await OpenAsync(ctx, null, ct);
         var cfg = new SortedDictionary<string, long>(StringComparer.Ordinal);
+        if (!azure)
         await using (var cmd = new SqlCommand("SELECT name, CAST(value_in_use AS bigint) FROM sys.configurations WHERE name IN (N'max server memory (MB)', N'min server memory (MB)', N'max degree of parallelism', N'cost threshold for parallelism', N'optimize for ad hoc workloads', N'backup compression default', N'remote admin connections', N'max worker threads')", conn) { CommandTimeout = _opt.CollectorTimeoutSeconds })
         await using (var r = await cmd.ExecuteReaderAsync(ct))
             while (await r.ReadAsync(ct)) cfg[r.GetString(0)] = (long)D(r.GetValue(1));
@@ -428,7 +610,7 @@ public sealed partial class DbaCollectionService
         await using (var cmd = new SqlCommand("SELECT name, database_id, is_auto_close_on, is_auto_shrink_on, page_verify_option_desc, is_auto_create_stats_on, is_auto_update_stats_on, compatibility_level, is_read_committed_snapshot_on, is_query_store_on, state_desc, is_read_only FROM sys.databases", conn) { CommandTimeout = _opt.CollectorTimeoutSeconds })
         await using (var r = await cmd.ExecuteReaderAsync(ct))
             while (await r.ReadAsync(ct))
-                dbOptions.Add(new DatabaseOptions(r.GetString(0), r.GetInt32(1) <= 4, S(r, 10) ?? "", r.GetBoolean(2), r.GetBoolean(3), S(r, 4) ?? "", r.GetBoolean(5), r.GetBoolean(6), Convert.ToInt32(r.GetValue(7), CultureInfo.InvariantCulture), r.GetBoolean(8), r.GetBoolean(9), r.GetBoolean(11)));
+                dbOptions.Add(new DatabaseOptions(r.GetString(0), azure ? string.Equals(r.GetString(0), "master", StringComparison.OrdinalIgnoreCase) : r.GetInt32(1) <= 4, S(r, 10) ?? "", r.GetBoolean(2), r.GetBoolean(3), S(r, 4) ?? "", r.GetBoolean(5), r.GetBoolean(6), Convert.ToInt32(r.GetValue(7), CultureInfo.InvariantCulture), r.GetBoolean(8), r.GetBoolean(9), r.GetBoolean(11)));
 
         // change history: a snapshot is stored only when something differs from the last one
         async Task Snapshot(string kind, string scope, object value)
@@ -437,7 +619,26 @@ public sealed partial class DbaCollectionService
             var last = await _db.DbaConfigSnapshots.AsNoTracking().Where(x => x.TargetId == tid && x.Kind == kind && x.ScopeName == scope).OrderByDescending(x => x.CollectedUtc).Select(x => x.Hash).FirstOrDefaultAsync(ct);
             if (last != hash) _db.DbaConfigSnapshots.Add(new DbaConfigSnapshot { TargetId = tid, CollectedUtc = now, Kind = kind, ScopeName = scope, Hash = hash, Json = json });
         }
-        await Snapshot("Server", "server", cfg);
+        var failed = new List<string>();
+        if (!azure) await Snapshot("Server", "server", cfg);
+        else
+        {
+            // Each database's scoped configuration (MAXDOP, cardinality estimation, parameter sniffing ...): changes are kept as history.
+            var scoped = new List<(string Db, SortedDictionary<string, string> Values)>();
+            var res = await ForEachAzureDbAsync(ctx, async (c, label) =>
+            {
+                var v = new SortedDictionary<string, string>(StringComparer.Ordinal); var name = label;
+                await using (var cmd = new SqlCommand(AzureSql.DbScopedConfig + "; SELECT DB_NAME()", c) { CommandTimeout = _opt.CollectorTimeoutSeconds })
+                await using (var r = await cmd.ExecuteReaderAsync(ct))
+                {
+                    while (await r.ReadAsync(ct)) v[r.GetString(0)] = S(r, 1) ?? "";
+                    if (await r.NextResultAsync(ct) && await r.ReadAsync(ct)) name = S(r, 0) ?? label;
+                }
+                scoped.Add((name, v));
+            }, ct);
+            failed = res.Failed;
+            foreach (var (db, v) in scoped) await Snapshot("DatabaseScoped", db, v);
+        }
         foreach (var d in dbOptions.Where(d => !d.IsSystem)) await Snapshot("Database", d.Name, new { d.AutoClose, d.AutoShrink, d.PageVerify, d.AutoCreateStats, d.AutoUpdateStats, d.CompatLevel, d.Rcsi, d.QueryStoreOn, d.State, d.IsReadOnly });
 
         var advice = new List<Advice>();
@@ -445,12 +646,13 @@ public sealed partial class DbaCollectionService
         {
             var sc = new ServerConfig(cfg.GetValueOrDefault("max server memory (MB)", 2147483647), cfg.GetValueOrDefault("min server memory (MB)"), (int)cfg.GetValueOrDefault("max degree of parallelism"), (int)cfg.GetValueOrDefault("cost threshold for parallelism", 5),
                 cfg.GetValueOrDefault("optimize for ad hoc workloads") == 1, info.CpuCount ?? 0, info.SchedulerCount ?? 0, info.NumaNodes ?? 1, info.MemoryMb ?? 0);
-            advice.AddRange(ConfigAdvisor.Server(sc, info.PlatformClass == PlatformClass.ManagedInstance));
+            if (!azure) advice.AddRange(ConfigAdvisor.Server(sc, info.PlatformClass == PlatformClass.ManagedInstance));
             var included = (await _db.DbaDatabases.AsNoTracking().Where(d => d.TargetId == tid && d.Included).Select(d => d.Name).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            advice.AddRange(ConfigAdvisor.Databases(dbOptions.Where(d => included.Contains(d.Name)), (info.ProductMajor ?? 0) * 10));
+            // Azure SQL Database reports engine version 12 but runs the newest engine: compare with the newest level it offers.
+            advice.AddRange(ConfigAdvisor.Databases(dbOptions.Where(d => included.Contains(d.Name)), azure ? AzureNewestCompatLevel : (info.ProductMajor ?? 0) * 10));
         }
         var ruleIds = new[] { RuleIds.ConfigMemory, RuleIds.ConfigMaxDop, RuleIds.ConfigCostThreshold, RuleIds.ConfigDatabase };
-        await DbaRecommendationStore.SyncAsync(_db, tid, _ => true, ruleIds, advice, "sys.configurations, sys.databases", "current settings", "Full", now, ct);
-        return CollectorOutcome.Ok(advice.Count, now);
+        await DbaRecommendationStore.SyncAsync(_db, tid, _ => true, ruleIds, advice, azure ? "sys.databases, sys.database_scoped_configurations" : "sys.configurations, sys.databases", "current settings", failed.Count > 0 ? "Partial" : "Full", now, ct);
+        return failed.Count > 0 ? new CollectorOutcome("Partial", advice.Count, "Partial", "Some databases could not be read: " + string.Join("; ", failed.Take(3)), now) : CollectorOutcome.Ok(advice.Count, now);
     }
 }

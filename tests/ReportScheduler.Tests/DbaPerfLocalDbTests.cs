@@ -57,18 +57,15 @@ public class DbaPerfLocalDbTests : IAsyncLifetime
 
     // ---------------------------------------------------------------- platform gating
     [LocalDbFact]
-    public async Task Phase_two_collectors_apply_to_hosted_and_managed_instance_only()
+    public async Task Phase_two_collectors_apply_to_every_sql_server_platform_including_azure_sql_database()
     {
         foreach (var c in Collectors.Phase2)
-        {
-            Assert.True(DbaCapabilityMatrix.Applies(c, PlatformClass.OnPrem)); Assert.True(DbaCapabilityMatrix.Applies(c, PlatformClass.AzureVm)); Assert.True(DbaCapabilityMatrix.Applies(c, PlatformClass.ManagedInstance));
-            foreach (var azure in new[] { PlatformClass.AzureSqlDatabase, PlatformClass.Hyperscale, PlatformClass.ElasticPool }) { Assert.False(DbaCapabilityMatrix.Applies(c, azure)); Assert.NotNull(DbaCapabilityMatrix.NotApplicableReason(c, azure)); }
-        }
-        // and a target classified as Azure SQL Database never runs them, whatever its connection string says
+            foreach (var p in new[] { PlatformClass.OnPrem, PlatformClass.AzureVm, PlatformClass.ManagedInstance, PlatformClass.AzureSqlDatabase, PlatformClass.Hyperscale, PlatformClass.ElasticPool })
+            { Assert.True(DbaCapabilityMatrix.Applies(c, p)); Assert.Null(DbaCapabilityMatrix.NotApplicableReason(c, p)); }
+        // an Azure SQL Database target now really runs them: one that cannot be reached fails (it is never "Unsupported", and never a permission problem)
         var azId = await _k.SeedTargetAsync(PlatformClass.AzureSqlDatabase, name: "az");
         using var scope = _k.Scope(); var svc = scope.ServiceProvider.GetRequiredService<DbaCollectionService>();
-        foreach (var c in Collectors.Phase2) Assert.Equal("Unsupported", (await svc.RunAsync(azId, c, default)).Status);
-        await Task.CompletedTask;
+        foreach (var c in Collectors.Phase2) Assert.Equal("Failed", (await svc.RunAsync(azId, c, default)).Status);
     }
 
     // ---------------------------------------------------------------- perf

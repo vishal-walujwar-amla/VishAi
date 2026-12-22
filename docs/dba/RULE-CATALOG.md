@@ -123,7 +123,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### BKP-FRESH-001 - Latest backup older than policy
 
 - **Default severity:** Critical
-- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance.
+- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance. Azure SQL Database: the newest automated backup Azure lists (log older than 1 h, full older than 8 days).
 - **What it checks:** Independent of the schedule's anchor times: the most recent usable backup of this type is older than the interval plus the grace period.
 - **Impact:** The recovery point is older than the policy promises. This check also catches a schedule that does not match the policy's anchors.
 - **Suggested action:** Check whether the backup job runs at all, and whether the policy's schedule matches the real one.
@@ -219,7 +219,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### BKP-HIST-001 - Backup status cannot be determined
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance.
+- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance. Azure SQL Database: no automated backup is listed for the database.
 - **What it checks:** Backup history does not reach back far enough (msdb may have been cleaned up), could not be read completely, or the database is in an availability group and this replica is not the preferred backup replica.
 - **Impact:** No conclusion is drawn: this is Unknown, not a failure and not healthy.
 - **Suggested action:** For availability groups, check the preferred backup replica and monitor the replica where backups run. For purged history, keep msdb history for at least as long as the look-back window.
@@ -269,7 +269,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### DISK-001 - Volume usage high
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance.
+- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance. Azure SQL Database: data space against the database's maximum size (percentages only).
 - **What it checks:** The used percentage of a volume that holds database files is above a threshold (Warning above 70%, Critical above 85%, Emergency above 95% by default).
 - **Impact:** A full volume stops database growth and can stop log backups, taking databases offline for writes.
 - **Suggested action:** Find what is using the space (data, log, tempdb, backups) and free or add space. Do not shrink data files as a routine fix.
@@ -301,7 +301,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### DISK-003 - Volume forecast to fill soon
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance.
+- **Applies to:** SQL Server on-premises and SQL Server on an Azure VM. Not evaluated on Azure SQL Database, Hyperscale, elastic pools or Managed Instance. Azure SQL Database: growth of data space towards the maximum size.
 - **What it checks:** A linear trend over the collected history predicts the volume will fill within the configured number of days. This is a trend estimate, not a guarantee.
 - **Impact:** If growth continues, the volume fills and database writes fail.
 - **Suggested action:** Plan capacity or reduce growth before the predicted date.
@@ -335,7 +335,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-CPU-001 - SQL Server CPU high
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** The CPU used by the SQL Server process stayed at or above the threshold (Warning 85%, Critical 95%) for the configured number of samples.
 - **Impact:** Queries slow down and queue; at the top end the server cannot accept more work.
 - **Suggested action:** Find out what is using CPU: the Queries tab shows the heaviest statements of the last hour. Check for a new release, a missing index, or a runaway query.
@@ -351,7 +351,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-MEM-001 - Queries waiting for memory
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** Memory Grants Pending was above zero in each of the last samples: queries are queued because workspace memory for sorts and hashes is exhausted.
 - **Impact:** Those queries do not start until memory frees up, so they appear to hang.
 - **Suggested action:** Find the queries asking for very large grants (often missing indexes, bad estimates or a huge sort) and fix them. Check max server memory.
@@ -367,7 +367,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-PLE-001 - Page life expectancy low
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** Page life expectancy stayed below a guideline derived from the buffer pool size (300 seconds per 4 GB, at least 300). This is a weak signal on its own.
 - **Impact:** Data pages are leaving memory quickly, so more reads go to disk.
 - **Suggested action:** Look at what is reading so much data: scans from missing indexes, large reports, or a recent change in workload. Compare with I/O latency before concluding memory is too small.
@@ -383,7 +383,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-IO-001 - Disk latency high
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** Average data-read or log-write latency stayed above the threshold (data read 20/50 ms, log write 10/30 ms) in intervals with enough I/O to mean something.
 - **Impact:** Every query that touches disk waits; slow log writes slow down every commit.
 - **Suggested action:** Check the storage path (SAN queue, throttling, noisy neighbour), then what is generating the I/O (the Queries tab).
@@ -399,7 +399,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-LOG-001 - Transaction log nearly full
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** The transaction log of a database is above 80% (Critical 90%) used. The finding names what the log is waiting for (log_reuse_wait_desc).
 - **Impact:** A full log stops all writes to the database.
 - **Suggested action:** Fix what holds the log: a missing log backup (LOG_BACKUP), an open transaction (ACTIVE_TRANSACTION), replication or availability group lag. Only then consider growing the log.
@@ -415,7 +415,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-TEMPDB-001 - tempdb nearly full
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). Only judged when every tempdb data file has a size limit.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). Only judged when every tempdb data file has a size limit.
 - **What it checks:** tempdb data files are above 80% (Critical 90%) of their allowed size.
 - **Impact:** Queries that need tempdb space fail when it is exhausted.
 - **Suggested action:** Find the sessions using tempdb (sorts, hash spills, temporary tables, version store) and fix them, or raise the limit.
@@ -431,7 +431,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### PERF-THREAD-001 - Out of worker threads
 
 - **Default severity:** Critical
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** THREADPOOL waits occurred in each of the last samples: the server ran out of worker threads.
 - **Impact:** New requests, including logins, wait for a thread. The server can look frozen.
 - **Suggested action:** Usually blocking or a flood of concurrent requests. Find the head blocker first (Blocking tab). Raising max worker threads rarely fixes the cause.
@@ -449,7 +449,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### BLK-001 - Sustained blocking
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** A head blocker has held others waiting for at least the threshold (Warning 30 s, Critical 120 s) at two snapshots in a row. The chain, wait types and the blocker's normalized statement are on the Blocking tab.
 - **Impact:** Everything behind the head blocker waits, and worker threads and connections pile up.
 - **Suggested action:** Look at the head blocker: an idle session with an open transaction usually means an application that did not commit. Fix the application; as a last resort kill the session (rolls its work back).
@@ -465,7 +465,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### BLK-002 - Long-open transaction
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** A session has had a transaction open for over 30 minutes (Critical 2 hours), even if it is idle.
 - **Impact:** It holds locks and stops the transaction log from being reused.
 - **Suggested action:** Ask the owner why it is open. A transaction that is never committed is an application bug.
@@ -481,7 +481,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### DLK-001 - Deadlocks
 
 - **Default severity:** Warning
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** Deadlocks were recorded by the system_health Extended Events session at or above the threshold (Warning 3 per hour, Critical 10 per hour). Each is stored once with its sessions, objects and normalized statements.
 - **Impact:** One of the competing sessions is killed and its work fails.
 - **Suggested action:** Open the Deadlocks tab: the objects and statements involved usually point to inconsistent access order or a missing index. Fix the code or add the index; retry logic in the application hides the symptom.
@@ -499,7 +499,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### QRY-001 - One query dominates CPU
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server).
 - **What it checks:** One query (grouped by query hash) used a large share of all CPU measured in the last hour (default at least 30% and at least 60 s). Measured from deltas of query statistics, with counter resets handled.
 - **Impact:** Tuning this one query would free a large part of the CPU.
 - **Suggested action:** Open it on the Queries tab. Check its plan for scans, missing indexes and estimate errors. Statement text is normalized: literals are masked.
@@ -515,7 +515,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### QRY-002 - Query reads many pages per execution
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** A query that runs often averages a very high number of logical reads per execution (default at least 100,000).
 - **Impact:** Large reads usually mean scans that cost CPU and push other data out of memory.
 - **Suggested action:** Look at the plan for scans and consider an index or a more selective predicate.
@@ -531,7 +531,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### QRY-003 - Query is slow per execution
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** A query that runs often averages several seconds per execution. The finding says whether the time is spent computing or waiting.
 - **Impact:** Users wait for it, or it holds locks longer than needed.
 - **Suggested action:** If elapsed time far exceeds CPU time, look for blocking, I/O or memory-grant waits; otherwise tune the plan.
@@ -549,7 +549,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### IDX-MISS-001 - Missing index
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** The optimizer repeatedly wanted an index that does not exist. Ranked by estimated cost times estimated improvement times uses. Source: the missing-index DMVs (cleared at restart, at most 500 groups).
 - **Impact:** Queries scan instead of seeking, using more CPU and I/O.
 - **Suggested action:** Review the suggested index against the existing ones on the table; extend an existing index if it already starts with the same columns, then test.
@@ -565,7 +565,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### IDX-UNUSED-001 - Index not read
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert. Only offered after the configured observation time (14 days by default).
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert. Only offered after the configured observation time (14 days by default).
 - **What it checks:** A non-key index has had no seeks, scans or lookups since the server started, yet takes writes. Counters reset at restart, so rare reports may use it.
 - **Impact:** It costs every insert, update and delete, and storage.
 - **Suggested action:** Disable it first (bring it back with a rebuild), watch for a full business cycle, then drop it.
@@ -581,7 +581,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### IDX-DUP-001 - Duplicate or covered index
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** Two indexes have the same keys, includes and filter (duplicate), or one is the leading part of another (covered).
 - **Impact:** The extra index adds write cost and space for no read benefit.
 - **Suggested action:** Check for index hints that name the redundant index, then disable it.
@@ -597,7 +597,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### IDX-FRAG-001 - Index fragmented
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert. Off by default because measuring it reads index pages.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert. Off by default because measuring it reads index pages.
 - **What it checks:** A large index has high logical fragmentation. Guidance: reorganize at 10% to 30%, rebuild above 30%. On flash storage it often matters little.
 - **Impact:** Range scans read more pages.
 - **Suggested action:** Reorganize or rebuild in a quiet period, or accept it on fast storage.
@@ -613,7 +613,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### STAT-001 - Statistics out of date
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** Many rows changed since statistics were last updated and they are old. Automatic update normally handles this when a query needs them.
 - **Impact:** The optimizer may choose a poor plan.
 - **Suggested action:** Update the statistics (default sampling is usually enough), or enable automatic update.
@@ -647,7 +647,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### CFG-MAXDOP-001 - Max degree of parallelism is 0
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** MAXDOP is 0 on a machine with more than 8 logical processors. Microsoft recommends no more than 8 and no more than one NUMA node's processors.
 - **Impact:** One query can occupy every processor.
 - **Suggested action:** Set MAXDOP to the suggested value, or set it per database.
@@ -663,7 +663,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### CFG-CTFP-001 - Cost threshold at default
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** Cost threshold for parallelism is still 5, so even small queries get parallel plans. Many administrators start at 25-50 and measure.
 - **Impact:** Needless parallelism wastes CPU on small queries.
 - **Suggested action:** Test a higher value and compare CPU and response time.
@@ -679,7 +679,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### CFG-DB-001 - Risky database option
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). An advisory: it does not alert.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). An advisory: it does not alert.
 - **What it checks:** A database has an option that is rarely wanted (AUTO_SHRINK, AUTO_CLOSE), a weaker page-verify setting than CHECKSUM, automatic statistics switched off, or an old compatibility level.
 - **Impact:** Depending on the option: wasted I/O, undetected corruption, or poor plans.
 - **Suggested action:** Apply the suggested ALTER DATABASE after review. Raising the compatibility level changes plans, so test first.
@@ -795,7 +795,7 @@ Generated from the code (`DbaRuleCatalog`); do not edit by hand. Rules are deter
 ### BASE-001 - Unusual for this time
 
 - **Default severity:** Info
-- **Applies to:** SQL Server on-premises, on an Azure VM, and Azure SQL Managed Instance. Not Azure SQL Database (a later phase). Also Azure SQL once its resource statistics have history. Info by default: it never pages anyone unless the policy raises it.
+- **Applies to:** SQL Server on-premises, on an Azure VM, Azure SQL Managed Instance and Azure SQL Database (database-scoped views, per database on a logical server). Also Azure SQL once its resource statistics have history. Info by default: it never pages anyone unless the policy raises it.
 - **What it checks:** A metric (CPU, batch requests, connections) is well above, or for batch requests far below, what it was at the same time of day or week in the past. Needs at least three days of history.
 - **Impact:** Often the first sign that something changed: a runaway query, a release, a stuck application.
 - **Suggested action:** Compare with what changed: a deployment, a new report, a job that moved. Unusual is not the same as wrong, so check before acting.

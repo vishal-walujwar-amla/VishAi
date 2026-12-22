@@ -72,6 +72,7 @@ public static class Performance
     {
         var types = new FileExtensionContentTypeProvider();
         types.Mappings[".webmanifest"] = "application/manifest+json";
+        types.Mappings[".mjs"] = "text/javascript";   // ES modules (the map library of the Database traffic globe)
         return new StaticFileOptions
         {
             ContentTypeProvider = types,
@@ -84,6 +85,10 @@ public static class Performance
                     h.CacheControl = "no-cache";
                 else if (c.Context.Request.Query.ContainsKey("v"))
                     h.CacheControl = "public, max-age=31536000, immutable";   // the URL changes when the file does
+                else if (path.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase))
+                    h.CacheControl = "public, max-age=31536000, immutable";   // third-party libraries live in folders named with their version
+                else if (path.StartsWith("/data/globe/", StringComparison.OrdinalIgnoreCase))
+                    h.CacheControl = "public, max-age=2592000";   // the built-in NASA globe tiles
                 else if (path.StartsWith("/img/", StringComparison.OrdinalIgnoreCase))
                     h.CacheControl = "public, max-age=86400";
                 else

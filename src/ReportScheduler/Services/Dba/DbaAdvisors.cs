@@ -38,7 +38,7 @@ public static class QueryAnalyzer
     public static List<QueryDelta> Deltas(IEnumerable<QuerySnap> samples)
     {
         var result = new List<QueryDelta>();
-        foreach (var g in samples.GroupBy(s => s.Hash))
+        foreach (var g in samples.GroupBy(s => (s.Hash, s.Database)))     // one statement in two databases (an Azure logical server) is two series
         {
             var ordered = g.OrderBy(s => s.CollectedUtc).ToList();
             long exec = 0, cpu = 0, ela = 0, reads = 0, writes = 0; var skipped = 0;
@@ -55,7 +55,7 @@ public static class QueryAnalyzer
                 }
                 exec += cur.Exec - prev.Exec; cpu += cur.CpuMs - prev.CpuMs; ela += cur.ElapsedMs - prev.ElapsedMs; reads += cur.Reads - prev.Reads; writes += cur.Writes - prev.Writes;
             }
-            if (exec > 0 || cpu > 0 || reads > 0) { var last = ordered[^1]; result.Add(new QueryDelta(g.Key, last.Database, exec, cpu, ela, reads, writes, last.Text, skipped)); }
+            if (exec > 0 || cpu > 0 || reads > 0) { var last = ordered[^1]; result.Add(new QueryDelta(g.Key.Hash, last.Database, exec, cpu, ela, reads, writes, last.Text, skipped)); }
         }
         return result;
     }

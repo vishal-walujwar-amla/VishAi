@@ -98,6 +98,26 @@ internal static class AzureSql
     /// <summary>One database: 15-second readings of its own resource use (the last hour is kept).</summary>
     public const string DbResourceStats = "SELECT end_time, avg_cpu_percent, avg_data_io_percent, avg_log_write_percent, max_worker_percent, max_session_percent FROM sys.dm_db_resource_stats WHERE end_time > @since";
     public const string DbStorage = "SELECT DB_NAME(), SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS bigint)) * 8 / 1024.0, CAST(DATABASEPROPERTYEX(DB_NAME(), 'MaxSizeInBytes') AS bigint) / 1048576.0 FROM sys.database_files WHERE type = 0";
+
+    // ---- Azure SQL Database, run inside each database (the DBA checks: backups, space, performance, blocking, deadlocks, configuration)
+
+    /// <summary>Azure's automated backups of this database (full weekly, differential every 12-24 h, log every 5-10 min).</summary>
+    public const string Backups = "SELECT ISNULL(logical_database_name, DB_NAME()), backup_type, backup_start_date, backup_finish_date FROM sys.dm_database_backups WHERE backup_finish_date >= @since AND ISNULL(logical_database_name, DB_NAME()) = DB_NAME()";
+    public const string BackupsProbe = "SELECT COUNT_BIG(*) FROM (SELECT TOP (1) backup_type FROM sys.dm_database_backups) x";
+    /// <summary>Data allocated and used, log allocated, maximum size (MB). Hyperscale reports no fixed maximum.</summary>
+    public const string DbSpace = @"SELECT DB_NAME(), SUM(CASE WHEN type = 0 THEN CAST(size AS bigint) ELSE 0 END) * 8 / 1024.0, SUM(CASE WHEN type = 0 THEN CAST(FILEPROPERTY(name, 'SpaceUsed') AS bigint) ELSE 0 END) * 8 / 1024.0,
+        SUM(CASE WHEN type = 1 THEN CAST(size AS bigint) ELSE 0 END) * 8 / 1024.0, CAST(DATABASEPROPERTYEX(DB_NAME(), 'MaxSizeInBytes') AS bigint) / 1048576.0 FROM sys.database_files";
+    /// <summary>The latest 15-second reading of the database's own resource use.</summary>
+    public const string DbCpuNow = "SELECT TOP (1) avg_cpu_percent, avg_data_io_percent, avg_log_write_percent, avg_memory_usage_percent, max_worker_percent FROM sys.dm_db_resource_stats ORDER BY end_time DESC";
+    public const string DbFileIo = @"SELECT DB_NAME(), df.type_desc, SUM(CAST(vfs.num_of_reads AS bigint)), SUM(CAST(vfs.io_stall_read_ms AS bigint)), SUM(CAST(vfs.num_of_writes AS bigint)), SUM(CAST(vfs.io_stall_write_ms AS bigint))
+        FROM sys.dm_io_virtual_file_stats(DB_ID(), NULL) vfs JOIN sys.database_files df ON df.file_id = vfs.file_id GROUP BY df.type_desc";
+    public const string DbLogSpace = "SELECT DB_NAME(), used_log_space_in_percent, (SELECT log_reuse_wait_desc FROM sys.databases WHERE database_id = DB_ID()) FROM sys.dm_db_log_space_usage";
+    public const string DbScopedConfig = "SELECT name, CONVERT(nvarchar(200), value) FROM sys.database_scoped_configurations WHERE name IN (N'MAXDOP', N'LEGACY_CARDINALITY_ESTIMATION', N'PARAMETER_SNIFFING', N'QUERY_OPTIMIZER_HOTFIXES', N'OPTIMIZE_FOR_AD_HOC_WORKLOADS', N'LAST_QUERY_PLAN_STATS')";
+    /// <summary>Azure's built-in deadlock capture for the whole logical server; readable in master by a server-level login.</summary>
+    public const string DeadlockTelemetry = "SELECT CAST(event_data AS nvarchar(max)) FROM sys.fn_xe_telemetry_blob_target_read_file('dl', NULL, NULL, NULL) WHERE object_name = N'database_xml_deadlock_report'";
+    /// <summary>Ring buffers of the database-scoped Extended Events sessions that are running.</summary>
+    public const string DbXeRingBuffers = "SELECT s.name, CAST(t.target_data AS nvarchar(max)) FROM sys.dm_xe_database_session_targets t JOIN sys.dm_xe_database_sessions s ON s.address = t.event_session_address WHERE t.target_name = N'ring_buffer'";
+    /// <summary>For the DBA, never run by this tool: a database-scoped session that keeps deadlock graphs in memory.</summary>
 }
 
 public sealed partial class DbaCollectionService
@@ -220,9 +240,16 @@ public sealed partial class DbaEvaluationService
             var series = g.Select(r => AzureEvaluator.FromJson(r.Scope, r.CollectedUtc, r.Extra)).Where(x => x is not null).Select(x => x!).ToList();
             if (series.Count == 0 || (now - series.Max(s => s.EndUtc)).TotalMinutes > 45) continue;       // a database that stopped reporting is not judged on old numbers
             var kind = g.Key.Metric == "az.pool" ? "Pool" : g.Key.Metric == "az.mi" ? "Instance" : "Database";
-            foreach (var issue in AzureEvaluator.Evaluate(series, kind, p))
+            // A database's storage is judged by the space check (with a forecast), so it is not reported twice here.
+            foreach (var issue in AzureEvaluator.Evaluate(series, kind, p).Where(i => !(kind == "Database" && i.RuleId == RuleIds.AzureStorage)))
                 list.Add(ToCandidate(issue, issue.Scope, 1, profile, a, $"Azure resource statistics (collected {lastOk!.StartedUtc:yyyy-MM-dd HH:mm}Z; readings are about five minutes behind)", "last two hours", "Full"));
         }
         return list;
     }
+}
+
+/// <summary>Scripts shown to the DBA as remediation, never run by a collector (so <see cref="AzureSql"/> stays read-only).</summary>
+public static class AzureSqlAdvice
+{
+    public const string DeadlockSetup = "-- Azure SQL Database: keep deadlock graphs in a database-scoped session (run once in each database, by a DBA)\nCREATE EVENT SESSION [VishAi_deadlocks] ON DATABASE ADD EVENT sqlserver.database_xml_deadlock_report ADD TARGET package0.ring_buffer;\nALTER EVENT SESSION [VishAi_deadlocks] ON DATABASE STATE = START;\n-- or read Azure's built-in capture: connect the monitor to master with a login in ##MS_ServerStateReader##";
 }

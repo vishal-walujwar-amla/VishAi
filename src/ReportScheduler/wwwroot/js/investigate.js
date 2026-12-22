@@ -53,16 +53,82 @@
     var kws = $('iv-kw').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
     if (!dbSel.value) return ($('iv-msg').textContent = 'Choose a database.');
     if (!$('iv-from').value || !$('iv-to').value) return ($('iv-msg').textContent = 'Choose the time range.');
-    $('iv-run').disabled = true; $('iv-msg').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Investigating… this reads the catalog, statement history, trace and error log and can take a minute.';
+    $('iv-run').disabled = true; $('iv-msg').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Investigating… this reads the catalog, the whole statement history, open sessions, trace, error log' + ($('iv-deep') && $('iv-deep').checked ? ' and a sample of table data' : '') + ' and can take a minute or two.';
     $('iv-out').innerHTML = '';
-    post('/changes/investigate', { targetId: Number(sel.value), database: dbSel.value, from: $('iv-from').value, to: $('iv-to').value, keywords: kws, includeDataAudit: $('iv-data').checked }, { vaLabel: 'Security investigation of ' + dbSel.value, vaKey: 'investigate' })
+    post('/changes/investigate', { targetId: Number(sel.value), database: dbSel.value, from: $('iv-from').value, to: $('iv-to').value, keywords: kws, includeDataAudit: $('iv-data').checked, scanData: !$('iv-deep') || $('iv-deep').checked }, { vaLabel: 'Security investigation of ' + dbSel.value, vaKey: 'investigate' })
       .then(function (r) { report = r; $('iv-msg').textContent = ''; draw(); })
       .catch(function (e) { $('iv-msg').innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; })
       .then(function () { $('iv-run').disabled = false; });
   });
 
   // ------------------------------------------------------------------ rendering (used on the page and in the downloaded file)
-  function badge(sev) { return '<span class="iv-sev" style="background:' + (COLORS[sev] || COLORS.Info) + '">' + esc(sev) + '</span>'; }
+  function badge(sev) { sev = sevName(sev); return '<span class="iv-sev" style="background:' + (COLORS[sev] || COLORS.Info) + '">' + esc(sev) + '</span>'; }
+
+  // ------------------------------------------------------------------ SQL-injection incidents: where it starts, where it came from, who sent it, what it reached
+  var SEVN = ['Info', 'Low', 'Medium', 'High', 'Critical'];
+  function sevName(s) { return typeof s === 'number' ? (SEVN[s] || 'Info') : (s || 'Info'); }
+  function num(n) { return n === null || n === undefined ? '' : Number(n).toLocaleString(); }
+
+  function allIncidents(r) {
+    var seen = {}, out = [];
+    r.findings.forEach(function (f) { f.rows.forEach(function (row) { var i = row.incident; if (i && !seen[i.id]) { seen[i.id] = 1; out.push(i); } }); });
+    var rank = { Critical: 0, High: 1, Medium: 2, Low: 3, Info: 4 };
+    return out.sort(function (a, b) { return (rank[a.severity] - rank[b.severity]) || String((b.execution || {}).last || '').localeCompare(String((a.execution || {}).last || '')); });
+  }
+  function findIncident(id) { return report ? allIncidents(report).filter(function (i) { return i.id === id; })[0] : null; }
+  function senderText(i) {
+    var s = (i.sources || [])[0];
+    if (!s) return 'not recorded';
+    var who = (s.host || '?') + ' (' + (s.address || '?') + (s.place ? ', ' + s.place : '') + ') · ' + (s.login || '?') + ' · ' + (s.program || '?');
+    return (s.match === 'exact' ? 'SENT BY session ' + s.session + ': ' : '≈ ') + who;
+  }
+  function kindLabel(k) { return { procedure: 'Inside a stored procedure', prepared: 'Client: prepared statement', adhoc: 'Client: ad hoc SQL' }[k] || 'Unknown'; }
+
+  function incidentHtml(i) {
+    var e = i.execution || {};
+    var h = '<div class="iv-inc"><div class="iv-inc-head"><span class="iv-inc-id">' + esc(i.id) + '</span> ' + badge(i.severity) + ' <span class="iv-inc-cls">' + esc(i.classification) + '</span>' +
+      '<span class="iv-btns ms-auto"><button type="button" class="btn btn-sm btn-primary no-busy" data-iv-copy="' + esc(i.id) + '">Copy report</button> <button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-txt="' + esc(i.id) + '">Download .txt</button></span></div>';
+    if ((i.techniques || []).length) h += '<div class="iv-chips2">' + i.techniques.map(function (t) { return '<span class="iv-tech">' + esc(t) + '</span>'; }).join('') + '</div>';
+    // where in the statement the attack starts
+    if (i.payload) {
+      h += '<div class="iv-inc-sec"><div class="iv-inc-t">Where the injection starts' + (i.startsAt >= 0 ? ' <small>(character ' + (i.startsAt + 1) + ')</small>' : '') + '</div>' +
+        '<pre class="iv-split"><span class="iv-app">' + esc(i.appPart || '') + '</span><mark class="iv-pay" title="Injected text">' + esc(i.payload) + '</mark></pre>' +
+        '<div class="iv-legend"><span class="iv-app-k"></span> the application\'s own query <span class="iv-pay-k"></span> the injected text</div>' +
+        (i.searchHint ? '<div class="small mt-1">Search the application code for: <code class="iv-hint">' + esc(i.searchHint) + '</code></div>' : '') + '</div>';
+    }
+    h += '<div class="iv-inc-grid">';
+    h += '<div class="iv-card"><div class="iv-inc-t">Where it comes from</div><div class="iv-kind">' + esc(kindLabel(i.kind)) + (i.procedure ? ': <b>' + esc(i.procedure) + '</b>' : '') + '</div><p class="small mb-1">' + esc(i.origin) + '</p>' +
+      '<div class="small text-muted">Database ' + esc(i.database || '') + ' · evidence: ' + esc(i.evidence || '') + '</div></div>';
+    var src = i.sources || [];
+    h += '<div class="iv-card iv-wide"><div class="iv-inc-t">Who sent it</div>';
+    if (src.length) {
+      h += '<div class="iv-scroll"><table class="iv-table iv-mini"><thead><tr><th></th><th>Host</th><th>Address</th><th>Place</th><th>Login</th><th>Program</th><th>Requests</th></tr></thead><tbody>' + src.map(function (s) {
+        return '<tr class="' + (s.match === 'exact' ? 'iv-exact' : '') + '"><td>' + (s.match === 'exact' ? '<span class="iv-sev" style="background:#b91c1c">sent it</span>' : '<span class="iv-sev" style="background:#64748b">connected then</span>') + '</td><td>' + esc(s.host || '—') + '</td><td>' + esc(s.address || '—') + '</td><td>' + esc(s.place || '—') + '</td><td>' + esc(s.login || '—') + '</td><td>' + esc(s.program || '—') + '</td><td>' + (s.match === 'exact' ? 'session ' + esc(s.session) : esc(num(s.requests))) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    }
+    h += '<p class="small text-muted mb-0">' + esc(i.sourceNote || '') + '</p></div>';
+    h += '<div class="iv-card"><div class="iv-inc-t">How it ran</div><div class="small"><b>First</b> ' + esc(fmt(e.first) || 'not recorded') + ' · <b>last</b> ' + esc(fmt(e.last) || 'not recorded') + '</div><div class="small">' + esc(i.result || '') + '</div>' +
+      ((e.failed && e.failed === e.runs) ? '<div class="small text-danger">Every run failed: someone was probing; the input is still injectable.</div>' : '') +
+      (e.avgReads ? '<div class="small text-muted">' + num(Math.round(e.avgReads)) + ' logical reads and ' + num(Math.round(e.avgCpuMs || 0)) + ' ms CPU per run on average</div>' : '') + '</div>';
+    var tb = i.tables || [];
+    h += '<div class="iv-card"><div class="iv-inc-t">Data at risk</div>' + (tb.length ? '<ul class="iv-tables">' + tb.map(function (t) {
+      return '<li><b>' + esc(t.name) + '</b>' + (t.system ? ' <span class="text-muted">(system catalog: mapping the database)</span>' : '') + (t.rows !== null && t.rows !== undefined ? ' · ' + num(t.rows) + ' rows' : '') +
+        (t.written ? ' · <span class="text-danger fw-semibold">written / dropped</span>' : '') + ((t.sensitive || []).length ? '<div>' + t.sensitive.map(function (c) { return '<span class="iv-sens">' + esc(c) + '</span>'; }).join('') + '</div>' : '') + '</li>';
+    }).join('') + '</ul>' : '<p class="small text-muted mb-0">No table named in the statement.</p>') + '</div>';
+    h += '</div>';
+    if ((i.steps || []).length) h += '<div class="iv-inc-sec"><div class="iv-inc-t">What to do</div><ol class="small mb-0">' + i.steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol></div>';
+    return h + '</div>';
+  }
+
+  function registerHtml(r) {
+    var list = allIncidents(r);
+    if (!list.length) return '';
+    return '<h5 class="iv-h">SQL injection incidents <small>(' + list.length + ')</small></h5><div class="iv-btns mb-2"><button type="button" class="btn btn-sm btn-outline-secondary no-busy" id="iv-inc-csv">Incidents (CSV)</button> <button type="button" class="btn btn-sm btn-outline-secondary no-busy" id="iv-inc-all">Copy all incident reports</button></div>' +
+      '<div class="iv-scroll"><table class="iv-table"><thead><tr><th></th><th>Incident</th><th>Last seen</th><th>Runs / result</th><th>Where it comes from</th><th>Likely sender</th><th>Techniques</th></tr></thead><tbody>' + list.map(function (i) {
+        var e = i.execution || {};
+        return '<tr><td>' + badge(i.severity) + '</td><td><a href="#inc-' + esc(i.id) + '" data-iv-goto="' + esc(i.id) + '">' + esc(i.id) + '</a></td><td>' + esc(fmt(e.last) || '—') + '</td><td>' + esc(i.result || '') + '</td><td>' + esc(kindLabel(i.kind)) + (i.procedure ? ': ' + esc(i.procedure) : '') + ' · ' + esc(i.database || '') + '</td><td>' + esc(senderText(i)) + '</td><td>' + esc((i.techniques || []).join('; ')) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
 
   function highlight(script, hits) {
     var out = esc(script);
@@ -77,6 +143,11 @@
     var cells = r.cells.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('');
     var hits = (r.hits || []).length ? '<div class="iv-hits">' + r.hits.map(function (h) { return '<div>' + badge(h.severity) + ' <b>' + esc(h.label) + '</b> — ' + esc(h.why) + (h.snippet ? ' <code>' + esc(h.snippet) + '</code>' : '') + '</div>'; }).join('') + '</div>' : '';
     var detail = '';
+    if (r.incident) {
+      detail = '<details class="iv-det iv-det-inc" id="inc-' + esc(r.incident.id) + '"' + (openInc-- > 0 ? ' open' : '') + '><summary>🔎 Incident ' + esc(r.incident.id) + ': where it starts, who sent it</summary>' + incidentHtml(r.incident) +
+        '<details class="iv-det mt-2"><summary>Why flagged, and the whole statement</summary>' + hits + '<pre class="iv-pre">' + highlight(r.script, r.hits) + '</pre></details></details>';
+      return '<tr class="iv-r-' + esc(r.severity) + '"><td>' + badge(r.severity) + '</td>' + cells + '<td></td></tr><tr class="iv-inc-row"><td></td><td colspan="' + (r.cells.length + 1) + '">' + detail + '</td></tr>';
+    }
     if (r.script || hits) detail = '<details class="iv-det"><summary>' + (r.script ? 'Read the script' : 'Why flagged') + '</summary>' + hits + (r.script ? '<pre class="iv-pre">' + highlight(r.script, r.hits) + '</pre>' : '') + '</details>';
     return '<tr class="iv-r-' + esc(r.severity) + '"><td>' + badge(r.severity) + '</td>' + cells + '<td class="iv-detcell">' + detail + '</td></tr>';
   }
@@ -117,8 +188,10 @@
       '<p class="iv-msg"><b>Limits</b></p><ul>' + r.limits.map(function (l) { return '<li class="iv-msg">' + esc(l) + '</li>'; }).join('') + '</ul>';
   }
 
+  var openInc = 0;
   function fullHtml(r, forFile) {
-    var s = summaryHtml(r);
+    openInc = forFile ? 999 : 2;   // the two worst incidents open on the page; all of them in the downloaded file
+    var s = summaryHtml(r) + registerHtml(r);
     if (r.dataAuditRunId) s += '<p class="iv-msg">The data audit (deleted / inserted rows) was started as audit #' + r.dataAuditRunId + ' — open <b>Change &amp; delete audit → Data changes &amp; deletes</b> to read it when it finishes.</p>';
     s += '<h5 class="iv-h">Findings</h5>' + r.findings.map(findingHtml).join('');
     s += '<h5 class="iv-h">Timeline <small>(who did what, from where)</small></h5>' + (forFile ? timelineHtml(r, 'Info', '') : '<div class="iv-tlbar"><label class="small">Show <select id="iv-tl-sev" class="form-select form-select-sm d-inline-block w-auto">' + ['High', 'Medium', 'Low', 'Info'].map(function (x) { return '<option' + (x === tlFilter ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select> and above</label> <input id="iv-tl-q" class="form-control form-control-sm d-inline-block w-auto" placeholder="Search who / host / object…" value="' + esc(tlText) + '"></div><div id="iv-tl">' + timelineHtml(r, tlFilter, tlText) + '</div>');
@@ -133,14 +206,34 @@
   root.addEventListener('input', function (e) { if (e.target.id === 'iv-tl-q') { tlText = e.target.value; $('iv-tl').innerHTML = timelineHtml(report, tlFilter, tlText); } });
   root.addEventListener('change', function (e) { if (e.target.id === 'iv-tl-sev') { tlFilter = e.target.value; $('iv-tl').innerHTML = timelineHtml(report, tlFilter, tlText); } });
 
+  function copyText(text, btn) {
+    var done = function () { var o = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(function () { btn.textContent = o; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+    else fallback();
+    function fallback() { var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (x) { /* nothing */ } t.remove(); }
+  }
   function save(name, type, text) { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
   function baseName() { return 'security-investigation-' + String(report.database).replace(/[^A-Za-z0-9_-]/g, '') + '-' + String(report.from).slice(0, 10); }
   root.addEventListener('click', function (e) {
     if (!report) return;
     if (e.target.closest('#iv-print')) return window.print();
     if (e.target.closest('#iv-dl')) {
-      var css = 'body{font:14px/1.45 Segoe UI,Arial,sans-serif;margin:24px;color:#0f172a}' + CSS;
+      var css = 'body{font:14px/1.45 Segoe UI,Arial,sans-serif;margin:24px;color:#0f172a}' + CSS + '.iv-btns{display:none}';
       save(baseName() + '.html', 'text/html', '<!doctype html><html><head><meta charset="utf-8"><title>Security investigation — ' + esc(report.database) + '</title><style>' + css + '</style></head><body><h2>Security investigation</h2><div class="iv-report">' + fullHtml(report, true) + '</div></body></html>');
+    }
+    var cp = e.target.closest('[data-iv-copy]'), tx = e.target.closest('[data-iv-txt]'), go = e.target.closest('[data-iv-goto]');
+    if (cp) { var ic = findIncident(cp.getAttribute('data-iv-copy')); if (ic) copyText(ic.reportText, cp); return; }
+    if (tx) { var it = findIncident(tx.getAttribute('data-iv-txt')); if (it) save(it.id + '.txt', 'text/plain', it.reportText); return; }
+    if (go) { e.preventDefault(); var d = document.getElementById('inc-' + go.getAttribute('data-iv-goto')); if (d) { d.open = true; var p = d.closest('details.iv-finding'); if (p) p.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
+    if (e.target.closest('#iv-inc-all')) { copyText(allIncidents(report).map(function (i) { return i.reportText; }).join('\n----------------------------------------\n\n'), e.target.closest('#iv-inc-all')); return; }
+    if (e.target.closest('#iv-inc-csv')) {
+      var qq = function (v) { var t = v === null || v === undefined ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+      var rows2 = [['Incident', 'Severity', 'First seen', 'Last seen', 'Result', 'Where it comes from', 'Procedure', 'Database', 'Likely sender', 'Techniques', 'Tables', 'Injected text', 'Search the code for']].concat(allIncidents(report).map(function (i) {
+        var ex = i.execution || {};
+        return [i.id, i.severity, fmt(ex.first), fmt(ex.last), i.result, kindLabel(i.kind), i.procedure, i.database, senderText(i), (i.techniques || []).join('; '), (i.tables || []).map(function (t) { return t.name; }).join('; '), i.payload, i.searchHint];
+      }));
+      save(baseName() + '-incidents.csv', 'text/csv', '\ufeff' + rows2.map(function (r) { return r.map(qq).join(','); }).join('\r\n'));
+      return;
     }
     if (e.target.closest('#iv-csv')) {
       var q = function (v) { var t = v === null || v === undefined ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };   // never let a cell start a spreadsheet formula
@@ -152,6 +245,8 @@
   var CSS = '.iv-sev{color:#fff;border-radius:4px;padding:1px 7px;font-size:.75rem;font-weight:600;white-space:nowrap}.iv-verdict{border-left:6px solid;padding:10px 14px;background:#f8fafc;margin-bottom:12px;border-radius:4px}.iv-meta{color:#475569;font-size:.85rem;margin:4px 0}.iv-chip{display:inline-block;border:1px solid #cbd5e1;border-radius:99px;padding:1px 10px;margin:2px 6px 2px 0;font-size:.85rem}.iv-chip-warn{border-color:#ca8a04}' +
     '.iv-finding{border:1px solid #e2e8f0;border-radius:6px;margin:8px 0}.iv-finding summary{padding:8px 12px;cursor:pointer}.iv-fbody{padding:0 12px 10px}.iv-count{color:#64748b;font-size:.85rem;margin-left:6px}.iv-what{color:#334155}.iv-msg{color:#64748b;font-size:.85rem}.iv-warn{color:#b45309}.iv-act{background:#f1f5f9;padding:6px 10px;border-radius:4px}' +
     '.iv-scroll{overflow:auto;max-width:100%}.iv-table{border-collapse:collapse;width:100%;font-size:.82rem}.iv-table th,.iv-table td{border-bottom:1px solid #e2e8f0;padding:4px 8px;text-align:left;vertical-align:top}.iv-table th{background:#f1f5f9;white-space:nowrap}.iv-pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:4px;overflow:auto;max-height:420px;white-space:pre-wrap;word-break:break-word}.iv-pre mark{background:#facc15;color:#000;padding:0 2px;border-radius:2px}' +
+    '.iv-inc-row>td{border-bottom:2px solid #e2e8f0}.iv-det-inc>summary{font-weight:600;color:#b91c1c}.iv-inc{border:1px solid #fecaca;background:#fffafa;border-radius:6px;padding:10px 12px;margin-top:6px}.iv-inc-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}.iv-inc-id{font:600 1rem ui-monospace,Consolas,monospace}.iv-inc-cls{color:#475569;font-size:.8rem}.iv-chips2{margin:2px 0 8px}.iv-tech{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:99px;padding:1px 9px;margin:2px 4px 2px 0;font-size:.78rem}.iv-inc-t{font-weight:600;font-size:.85rem;margin-bottom:4px;color:#0f172a}.iv-inc-sec{margin:8px 0}.iv-inc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px;margin:8px 0}.iv-scroll{overflow-x:auto;margin-bottom:4px}@media (min-width:1200px){.iv-wide{grid-column:span 2}}.iv-card{background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;min-width:0}.iv-kind{font-size:.9rem;margin-bottom:4px}.iv-split{background:#0f172a;color:#cbd5e1;padding:10px;border-radius:4px;white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;margin:0}.iv-split .iv-pay{background:#dc2626;color:#fff;padding:0 2px;border-radius:2px}.iv-legend{font-size:.75rem;color:#64748b;margin-top:3px}.iv-app-k,.iv-pay-k{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 8px;vertical-align:middle}.iv-app-k{background:#0f172a}.iv-pay-k{background:#dc2626}.iv-hint{background:#f1f5f9;padding:1px 6px;border-radius:3px}.iv-mini{font-size:.76rem}.iv-exact td{background:#fef2f2;font-weight:600}.iv-tables{padding-left:16px;margin:0;font-size:.82rem}.iv-sens{display:inline-block;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;border-radius:3px;padding:0 5px;margin:2px 3px 0 0;font-size:.72rem}' +
+    '[data-bs-theme=dark] .iv-inc{background:transparent;border-color:#7f1d1d}[data-bs-theme=dark] .iv-card{background:rgba(255,255,255,.03);border-color:#334155}[data-bs-theme=dark] .iv-inc-t{color:inherit}[data-bs-theme=dark] .iv-exact td{background:rgba(220,38,38,.15)}[data-bs-theme=dark] .iv-tech{background:#312e81;color:#e0e7ff}[data-bs-theme=dark] .iv-sens{background:#431407;color:#fed7aa;border-color:#7c2d12}[data-bs-theme=dark] .iv-hint{background:#1e293b}' +
     '.iv-hits div{margin:3px 0}.iv-h{margin:18px 0 6px}.iv-steps{background:#fffbeb;border:1px solid #fde68a;padding:8px 14px;border-radius:4px;margin-bottom:10px}.iv-cov{list-style:none;padding-left:0}';
   var st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
 

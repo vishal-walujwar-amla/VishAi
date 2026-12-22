@@ -285,13 +285,10 @@ public class DbaPipelineScenarios : IAsyncLifetime
         Assert.Empty(await _k.Q(db => db.DbaFindings.ToListAsync()));
     }
 
-    // ---------------------------------------------------------------- #12 / #13 Azure never runs on-prem collectors
+    // ---------------------------------------------------------------- #12 / #13 Managed Instance never runs the backup schedule or disk collectors
     [LocalDbTheory]
-    [InlineData(PlatformClass.AzureSqlDatabase)]
-    [InlineData(PlatformClass.Hyperscale)]
-    [InlineData(PlatformClass.ElasticPool)]
     [InlineData(PlatformClass.ManagedInstance)]
-    public async Task Azure_targets_never_run_backup_or_disk_collectors_and_produce_no_backup_findings(string platform)
+    public async Task Managed_instance_never_runs_backup_or_disk_collectors_and_produces_no_backup_findings(string platform)
     {
         var tid = await _k.SeedTargetAsync(platform);    // the connection string points nowhere: an attempt to connect would surface as Failed, not Unsupported
         using (var scope = _k.Scope())
@@ -308,18 +305,61 @@ public class DbaPipelineScenarios : IAsyncLifetime
     }
 
     [Fact]
-    public void Capability_matrix_applies_instance_collectors_only_to_hosted_sql_server()
+    public void Capability_matrix_applies_backup_and_space_to_hosted_sql_server_and_azure_sql_database()
     {
-        foreach (var p in new[] { PlatformClass.OnPrem, PlatformClass.AzureVm })
+        // Azure SQL Database: its automated backups and its database space are checked
+        foreach (var p in new[] { PlatformClass.OnPrem, PlatformClass.AzureVm, PlatformClass.AzureSqlDatabase, PlatformClass.Hyperscale, PlatformClass.ElasticPool })
         { Assert.True(DbaCapabilityMatrix.Applies(Collectors.BackupHistory, p)); Assert.True(DbaCapabilityMatrix.Applies(Collectors.Disk, p)); }
-        foreach (var p in new[] { PlatformClass.AzureSqlDatabase, PlatformClass.Hyperscale, PlatformClass.ElasticPool, PlatformClass.ManagedInstance, PlatformClass.Unknown })
+        foreach (var p in new[] { PlatformClass.ManagedInstance, PlatformClass.Unknown })
         {
             Assert.False(DbaCapabilityMatrix.Applies(Collectors.BackupHistory, p));
             Assert.False(DbaCapabilityMatrix.Applies(Collectors.Disk, p));
             Assert.True(DbaCapabilityMatrix.Applies(Collectors.Availability, p));
             Assert.NotNull(DbaCapabilityMatrix.NotApplicableReason(Collectors.BackupHistory, p));
         }
-        Assert.Contains("Hyperscale", DbaCapabilityMatrix.NotApplicableReason(Collectors.BackupHistory, PlatformClass.Hyperscale)!);
+    }
+
+    [LocalDbFact]
+    public async Task Azure_sql_database_backups_are_judged_on_recency_not_on_a_schedule()
+    {
+        var tid = await _k.SeedTargetAsync(PlatformClass.AzureSqlDatabase);
+        await _k.SeedDatabaseAsync(tid, "Sales");
+        using (var scope = _k.Scope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var id = -1;
+            void B(string type, DateTime finish) => db.DbaBackupObservations.Add(new DbaBackupObservation { TargetId = tid, BackupSetId = id--, DatabaseName = "Sales", Type = type, StartUtc = finish.AddMinutes(-1), FinishUtc = finish, StartLocal = finish, FinishLocal = finish, RecoveryModel = "FULL", DeviceType = "Azure automated backup", CollectedUtc = Now });
+            B("D", Now.AddDays(-3)); B("I", Now.AddHours(-10));
+            for (var m = 180; m < 600; m += 10) B("L", Now.AddMinutes(-m));     // the newest log backup is 3 hours old
+            await db.SaveChangesAsync();
+        }
+        await _k.SeedRunAsync(tid, Collectors.BackupHistory, Now);
+        await _k.Eval(tid, "backup", Now);
+        var f = await _k.Q(db => db.DbaFindings.Where(x => x.TargetId == tid && x.Active).ToListAsync());
+        var stale = Assert.Single(f, x => x.RuleId.StartsWith("BKP-"));
+        Assert.Equal(RuleIds.BackupFreshness, stale.RuleId);
+        Assert.Contains("log backup", stale.Title);
+        Assert.Empty(await _k.Q(db => db.DbaBackupGaps.ToListAsync()));      // no Sunday-schedule "missed" backups for a service that sets its own schedule
+    }
+
+    [LocalDbFact]
+    public async Task Azure_sql_database_space_is_judged_by_percent_of_its_maximum_size_only()
+    {
+        var tid = await _k.SeedTargetAsync(PlatformClass.AzureSqlDatabase);
+        using (var scope = _k.Scope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            // a 2 GB database half full has "less than 20 GB free" but is fine; a 10 GB one at 96% is not
+            db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "disk.volume", Scope = "Small", Value = 2, Value2 = 1, CollectedUtc = Now.AddMinutes(-1) });
+            foreach (var m in new[] { 20, 10, 1 }) db.DbaMetricSamples.Add(new DbaMetricSample { TargetId = tid, Metric = "disk.volume", Scope = "Full", Value = 10, Value2 = 0.4, CollectedUtc = Now.AddMinutes(-m) });
+            await db.SaveChangesAsync();
+        }
+        await _k.SeedRunAsync(tid, Collectors.Disk, Now);
+        await _k.Eval(tid, "disk", Now);
+        var f = await _k.Q(db => db.DbaFindings.Where(x => x.TargetId == tid && x.Active).ToListAsync());
+        Assert.DoesNotContain(f, x => x.ObjectName == "Small");
+        var full = Assert.Single(f, x => x.ObjectName == "Full");
+        Assert.StartsWith("Database Full", full.Title);
     }
 
     // ---------------------------------------------------------------- #14 missing permissions are actionable

@@ -125,6 +125,20 @@ Full suite at the end of Phase 3: **917 passed, 0 failed**.
 - Baselines need days of history and flag the unusual, not the wrong.
 - A remote collector needs a route to the application database.
 
+## Azure SQL Database compatibility (2026-12-22): DONE, not verified on a live Azure server
+
+The instance page showed "Unsupported" for backups, disk, performance, blocking, deadlocks, queries, indexes and configuration on Azure SQL Database. Every collector now applies there (Managed Instance: all but Disk, whose storage is the Azure resources collector's).
+
+| Collector | Azure SQL Database source | Judged by |
+|---|---|---|
+| Backups | `sys.dm_database_backups` (last 9 days) | `AzureBackupEngine`: recency of log (warn 60 min, critical 6 h) and full (warn 8 days); Azure schedules them, so no occurrence table; Hyperscale = snapshots |
+| Disk | `sys.database_files` + `DATABASEPROPERTYEX(MaxSizeInBytes)` | percent of the maximum size only (`AzureSpacePolicy`); the "Azure storage" rule is skipped for databases to avoid a duplicate |
+| Performance | `dm_db_resource_stats`, `dm_db_wait_stats` (+ log rate governor waits), `dm_io_virtual_file_stats`, `dm_db_log_space_usage`, counters when readable | same engines as SQL Server |
+| Blocking, queries, indexes, configuration | the same DMVs, per database; database scoped configuration; newest compatibility level 160 | same engines; query deltas are kept per database |
+| Deadlocks | master telemetry `fn_xe_telemetry_blob_target_read_file('dl')` and database XE ring buffers | same parser (`database_xml_deadlock_report`); without either source: Permission with `AzureSqlAdvice.DeadlockSetup` |
+
+Connected to master = the logical server: each included online database is read on its own connection (`ForEachAzureDbAsync`); some failing = Partial. Tests: `DbaAzureDbTests` (pure), Azure LocalDB scenarios in `DbaPipelineScenarios`, `AzureSqlSyntaxTests` (every `AzureSql` statement is a SELECT and parses).
+
 ## Decisions to remember
 - Monitoring is **off per connection** until an administrator enables it (`DbaTargetProfile.MonitoringEnabled`). Never enable it on the user's production servers without their say-so.
 - The Sunday full-backup time (02:00) is an **unconfirmed default**; `BackupPolicy.FullTimeConfirmed` stays false until the user confirms it.
