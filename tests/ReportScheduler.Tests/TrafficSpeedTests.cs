@@ -46,7 +46,8 @@ public class TrafficSpeedTests
     [Fact]
     public async Task Shared_cache_runs_one_calculation_for_callers_that_arrive_together()
     {
-        var cache = new SharedResultCache<string>(TimeSpan.FromMinutes(1));
+        var now = H0;
+        var cache = new SharedResultCache<string>(TimeSpan.FromMinutes(1), () => now);
         var runs = 0; var gate = new TaskCompletionSource();
         async Task<string> Work() { Interlocked.Increment(ref runs); await gate.Task; return "r"; }
         var a = cache.GetAsync("k", false, Work, CancellationToken.None);
@@ -56,7 +57,10 @@ public class TrafficSpeedTests
         Assert.Equal("r", (await b).Value);
         await cache.GetAsync("k", false, Work, CancellationToken.None);
         Assert.Equal(1, runs);
-        // "Refresh now" asks for a new calculation.
+        // "Refresh now" asks for a new calculation, but not more often than every few seconds.
+        await cache.GetAsync("k", true, Work, CancellationToken.None);
+        Assert.Equal(1, runs);
+        now = now + SharedResultCache<string>.MinFresh;
         await cache.GetAsync("k", true, Work, CancellationToken.None);
         Assert.Equal(2, runs);
     }
@@ -109,6 +113,49 @@ public class TrafficSpeedTests
         Assert.False(hide.HidesServer(1));
         Assert.True(hide.Hides(4, ""));
         Assert.Same(rows, TrafficReport.Without(rows, TrafficHide.Parse(null)));
+    }
+
+    [Fact]
+    public void A_long_view_reads_at_most_a_day_of_five_minute_rows_beyond_the_hourly_sums()
+    {
+        var now = H0.AddDays(30);
+        var from = TrafficRollup.HourOf(now.AddDays(-30));
+        // Just upgraded: nothing summed yet, so only the last day is read and the view says so.
+        var p = TrafficRollup.Plan(from, 1440, new TrafficRollup.Span(now, now), now);
+        Assert.Null(p.Hourly);
+        Assert.Equal(TrafficRollup.HourOf(now - TrafficRollup.MaxRawCatchUp), p.PartialFromUtc);
+        Assert.Equal(p.PartialFromUtc, p.Raw.Single().From);
+        // Summed back 3 days: hourly for those, one more day of 5-minute rows before them.
+        var covered = new TrafficRollup.Span(TrafficRollup.HourOf(now).AddDays(-3), TrafficRollup.HourOf(now));
+        p = TrafficRollup.Plan(from, 1440, covered, now);
+        Assert.Equal(covered.From, p.Hourly!.From);
+        Assert.Equal(covered.From - TrafficRollup.MaxRawCatchUp, p.Raw[0].From);
+        Assert.Equal(p.Raw[0].From, p.PartialFromUtc);
+        // Everything summed: nothing left out.
+        Assert.Null(TrafficRollup.Plan(from, 1440, new TrafficRollup.Span(from.AddDays(-1), covered.To), now).PartialFromUtc);
+        // Short views are never cut.
+        Assert.Null(TrafficRollup.Plan(now.AddHours(-6), 15, null, now).PartialFromUtc);
+    }
+
+    [Fact]
+    public void An_ip_table_that_unpacks_to_an_endless_line_is_refused()
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+        {
+            var chunk = System.Text.Encoding.ASCII.GetBytes(new string('1', 1 << 16));
+            for (var i = 0; i < 8; i++) gz.Write(chunk);
+        }
+        var ex = Assert.Throws<InvalidDataException>(() => GeoIpTable.Load(ms.ToArray()));
+        Assert.Contains("longer than", ex.Message);
+    }
+
+    [Fact]
+    public void Csv_cells_starting_with_tab_or_return_cannot_become_formulas()
+    {
+        Assert.StartsWith("'", TrafficApi.Csv("\t=HYPERLINK(\"http://x\")").TrimStart('"'));
+        Assert.StartsWith("'", TrafficApi.Csv("\r=1+1").TrimStart('"'));
+        Assert.Equal("-5", TrafficApi.Csv("-5"));
     }
 
     [Fact]

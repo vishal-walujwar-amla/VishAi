@@ -3,6 +3,13 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-22 (evening): traffic page never stalls; security fixes; DBA metric index
+- Asked: the traffic page still said "too busy" and was not usable; check the code for vulnerabilities; fresh build to Docker and git.
+- Live log: most loads took 1-6 s after the roll-up, one 30-day view timed out (older days not yet summed: 6 h per poll). Fixes: backfill repeats within an 8 s budget per poll; long views read at most 24 h of 5-minute rows beyond the hourly sums and say so (`PartialFromUtc`); at most 3 reports at once; refresh reuses a result younger than 5 s; a busy database keeps the last figures and retries once by itself; the closed checklist no longer draws a bar under its button.
+- DBA Intelligence: "latest blocking / open transaction / backup horizon" queries scanned every sample (30 s timeouts in the log): new index `IX_DbaMetricSample_Latest` (migration `dba-006-metric-latest`).
+- Security review of eb2f70e..HEAD (no critical/high; no vulnerable packages): fixed GeoIP gzip-bomb memory exhaustion (1.5 GB unpack cap, 4096-char lines, 20 M ranges), unbounded concurrent report calculations (gate of 3, database name ≤ 128, refresh limit), CSV formula guard for tab/CR, regex-timeout fallback in injection forensics keeps the tables found.
+- Tests: traffic/security/DBA subset 285/286 (the 1 LocalDB perf test passed alone); browser `qa_traffic.py` 67/67.
+
 ## Completed 2026-12-22 (last): Database traffic servers & databases checklist (deployed `vishai:2026-12-22-traffic-filter`)
 - Asked: checkboxes per server to filter traffic out, and database-level requests shown when an instance has many databases, in a simpler way.
 - One "Servers & databases" checklist replaced the Server and Database drop-downs: a box per server and per database with requests ↑ / responses ↓, Only / Show all / Untick all; the API takes `hide=<id>` / `hide=<id>:<db>` (`TrafficHide`, `TrafficReport.Without`) and returns `allDatabases` for the checklist. The Databases tab shows requests and responses per database.
@@ -304,19 +311,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-22 15:24 build: Build succeeded. | 0 Error(s)
-- 2026-12-22 15:24 tests: Passed!  - Failed:     0, Passed:  1903, Skipped:     0, Total:  1903, Duration: 18 m 17 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-22 16:46 build: Build succeeded. | 0 Error(s)
+- 2026-12-22 16:46 tests: Passed!  - Failed:     0, Passed:  1906, Skipped:     0, Total:  1906, Duration: 19 m 44 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
+  - tests\qa\qa_traffic.py (2026-12-22 16:07)
+  - src\ReportScheduler\wwwroot\css\traffic.css (2026-12-22 15:57)
+  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-22 15:57)
+  - tests\ReportScheduler.Tests\TrafficSpeedTests.cs (2026-12-22 15:47)
+  - src\ReportScheduler\Services\Monitoring\Traffic\SharedResultCache.cs (2026-12-22 15:47)
+  - src\ReportScheduler\Services\Monitoring\Audit\InjectionForensics.cs (2026-12-22 15:47)
+  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficApi.cs (2026-12-22 15:46)
+  - src\ReportScheduler\Services\Monitoring\Traffic\IpGeo.cs (2026-12-22 15:46)
+  - src\ReportScheduler\Data\DbaMigrations.cs (2026-12-22 15:43)
+  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficReport.cs (2026-12-22 15:43)
+  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficRollup.cs (2026-12-22 15:43)
   - docs\traffic\README.md (2026-12-22 14:53)
-  - tests\qa\qa_traffic.py (2026-12-22 14:51)
-  - tests\ReportScheduler.Tests\TrafficSpeedTests.cs (2026-12-22 14:50)
-  - src\ReportScheduler\wwwroot\css\traffic.css (2026-12-22 14:49)
-  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-22 14:49)
-  - src\ReportScheduler\Pages\Monitor\Traffic.cshtml (2026-12-22 14:48)
-  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficReport.cs (2026-12-22 14:48)
-  - src\ReportScheduler\Services\Monitoring\Traffic\TrafficApi.cs (2026-12-22 14:47)
-  - docs\dba\RULE-CATALOG.md (2026-12-22 12:59)
-  - docs\dba\IMPLEMENTATION-STATUS.md (2026-12-22 12:39)
-  - src\ReportScheduler\Services\Dba\DbaCollection.cs (2026-12-22 12:39)
-  - src\ReportScheduler\Services\Dba\DbaAzure.cs (2026-12-22 12:39)
 <!-- HANDOFF:VERIFY:END -->

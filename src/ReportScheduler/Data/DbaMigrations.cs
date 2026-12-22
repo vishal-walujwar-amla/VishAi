@@ -727,6 +727,12 @@ public static class DbaMigrations
             "CREATE CLUSTERED INDEX CX_TrafficHourly ON rpt.TrafficHourly(HourUtc, TargetId);",
             "CREATE TABLE rpt.TrafficRollup (Id INT NOT NULL CONSTRAINT PK_TrafficRollup PRIMARY KEY, FromUtc DATETIME2(0) NOT NULL, ToUtc DATETIME2(0) NOT NULL, UpdatedUtc DATETIME2(0) NOT NULL);",
         }),
+        // "Latest value of a metric" (blocking, open transactions, backup horizon) has no Scope filter: IX_DbaMetricSample puts Scope before the time,
+        // so SQL Server read and sorted every sample of the metric, and on a busy application database that ran past 30 seconds.
+        new("dba-006-metric-latest", "DBA Intelligence speed: index for the newest sample of a metric on a server", new[]
+        {
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_DbaMetricSample_Latest' AND object_id = OBJECT_ID('rpt.DbaMetricSample')) CREATE INDEX IX_DbaMetricSample_Latest ON rpt.DbaMetricSample (TargetId, Metric, CollectedUtc DESC) INCLUDE (Scope, Value, Value2);",
+        }),
     };
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>

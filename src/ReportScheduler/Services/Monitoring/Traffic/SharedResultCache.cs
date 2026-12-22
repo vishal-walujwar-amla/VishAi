@@ -13,6 +13,9 @@ public sealed class SharedResultCache<T> where T : class
     private readonly Func<DateTime> _clock;
     private sealed record Entry(Task<T> Task, DateTime StartedUtc) { public DateTime? DoneUtc { get; set; } }
 
+    /// <summary>A "fresh" request reuses a value younger than this, so a refresh loop cannot keep the database busy.</summary>
+    public static readonly TimeSpan MinFresh = TimeSpan.FromSeconds(5);
+
     public SharedResultCache(TimeSpan ttl, Func<DateTime>? clock = null) { _ttl = ttl; _clock = clock ?? (() => DateTime.UtcNow); }
 
     public int Count => _items.Count;
@@ -26,7 +29,8 @@ public sealed class SharedResultCache<T> where T : class
             if (_items.TryGetValue(key, out e))
             {
                 var running = !e.Task.IsCompleted;
-                var usable = running || (e.Task.IsCompletedSuccessfully && !fresh && now - (e.DoneUtc ?? e.StartedUtc) < _ttl);
+                var age = now - (e.DoneUtc ?? e.StartedUtc);
+                var usable = running || (e.Task.IsCompletedSuccessfully && age < (fresh ? MinFresh : _ttl));
                 if (usable) break;
                 _items.TryRemove(new KeyValuePair<string, Entry>(key, e));
             }

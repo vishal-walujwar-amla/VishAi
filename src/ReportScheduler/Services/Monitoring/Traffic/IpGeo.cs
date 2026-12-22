@@ -149,10 +149,53 @@ public sealed class GeoIpTable
 
     public static bool IsGzip(ReadOnlySpan<byte> b) => b.Length > 2 && b[0] == 0x1F && b[1] == 0x8B;
 
+    /// <summary>Most bytes a compressed table may expand to (the DB-IP city table is well under 1 GB): a gzip bomb stops here, not at the server's memory.</summary>
+    internal const long MaxExpandedBytes = 1_500_000_000;
+    /// <summary>Longest CSV line accepted, and most ranges in a table (the city table has about 7.5 million).</summary>
+    internal const int MaxLineChars = 4096, MaxRanges = 20_000_000;
+
     private static Stream Open(byte[] content)
     {
         var raw = new MemoryStream(content, writable: false);
-        return IsGzip(content) ? new GZipStream(raw, CompressionMode.Decompress) : raw;
+        return IsGzip(content) ? new CappedStream(new GZipStream(raw, CompressionMode.Decompress), MaxExpandedBytes) : raw;
+    }
+
+    /// <summary>Read-only stream that refuses to give more than a fixed number of bytes.</summary>
+    private sealed class CappedStream(Stream inner, long max) : Stream
+    {
+        private long _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = inner.Read(buffer, offset, count);
+            _read += n;
+            if (_read > max) throw new InvalidDataException("The IP table expands to more than " + (max / 1_000_000) + " MB when unpacked, which is not a real IP table.");
+            return n;
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// <summary>ReadLine that refuses a line longer than <see cref="MaxLineChars"/> (one huge line would otherwise be built in memory first).</summary>
+    internal static string? ReadLineCapped(TextReader r)
+    {
+        var sb = new StringBuilder(128);
+        int c;
+        while ((c = r.Read()) >= 0)
+        {
+            if (c == '\n') return sb.ToString();
+            if (c == '\r') { if (r.Peek() == '\n') r.Read(); return sb.ToString(); }
+            if (sb.Length >= MaxLineChars) throw new InvalidDataException("A line of the IP table is longer than " + MaxLineChars + " characters, which is not a real IP table.");
+            sb.Append((char)c);
+        }
+        return sb.Length > 0 ? sb.ToString() : null;
     }
 
     /// <summary>Reads a stored table (<see cref="ToBinary"/>) or a CSV, plain or gzip-compressed.</summary>
@@ -191,9 +234,10 @@ public sealed class GeoIpTable
         var cities = false;
         var count = 0;
         string? line;
-        while ((line = reader.ReadLine()) is not null)
+        while ((line = ReadLineCapped(reader)) is not null)
         {
             if (line.Length == 0) continue;
+            if (v4.Count + v6.Count >= MaxRanges) throw new InvalidDataException("The IP table has more than " + MaxRanges + " ranges, which is not a real IP table.");
             var cols = SplitCsv(line, 8);
             if (cols.Count < 3 || !TryAddress(cols[0], out var f) || !TryAddress(cols[1], out var l) || l < f) continue;   // header or junk
             string cc; string? city = null, region = null; double? lat = null, lon = null;
@@ -348,7 +392,7 @@ public sealed class GeoIpTable
         return new GeoIpTable(v4, p4, v6, p6, pl, count, cities);
     }
 
-    private static int Len(BinaryReader r) { var n = r.ReadInt32(); return n is < 0 or > 50_000_000 ? throw new InvalidDataException("The stored IP table is damaged.") : n; }
+    private static int Len(BinaryReader r) { var n = r.ReadInt32(); return n is < 0 or > MaxRanges ? throw new InvalidDataException("The stored IP table is damaged.") : n; }
 
     private static void Fill(BinaryReader r, Span<byte> buffer)
     {

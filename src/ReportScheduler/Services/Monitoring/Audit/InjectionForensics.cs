@@ -197,6 +197,9 @@ public static class InjectionForensics
             }
         }
         catch (Exception) { /* fall back to the regex */ }
+        // A timeout keeps the tables found so far instead of failing the whole check.
+        try
+        {
         foreach (Match m in Regex.Matches(text, @"\b(FROM|JOIN|INTO|UPDATE|DELETE\s+FROM|TRUNCATE\s+TABLE|DROP\s+TABLE)\s+((?:\[[^\]]+\]|\w+)(?:\.(?:\[[^\]]+\]|\w+)){0,2})", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(300)))
         {
             var parts = m.Groups[2].Value.Split('.').Select(p => p.Trim('[', ']')).ToArray();
@@ -207,6 +210,8 @@ public static class InjectionForensics
             var kw = m.Groups[1].Value.ToUpperInvariant();
             Add(id, !kw.StartsWith("FROM") && !kw.StartsWith("JOIN"), new HashSet<string>());
         }
+        }
+        catch (RegexMatchTimeoutException) { }
         return found.Values.ToList();
     }
 

@@ -73,7 +73,7 @@
     return fetch(url, init).then(function (r) {
       return r.text().then(function (t) {
         var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { /* not JSON */ }
-        if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+        if (!r.ok) { var err = new Error((j && j.error) || ('HTTP ' + r.status)); err.status = r.status; throw err; }
         return j;
       });
     });
@@ -269,6 +269,7 @@
       // The server shares one calculation per view for a minute: the time shown is when the numbers were added up.
       var body = res[1] || {}; S.data = body.report || body; S.loadedAt = Date.now();
       $('trf-notices').querySelectorAll('.trf-load-error').forEach(function (n) { n.remove(); });
+      S.retried = false;
       renderPick();
       render();
       var at = body.generatedUtc ? new Date(body.generatedUtc) : new Date();
@@ -277,7 +278,13 @@
       if (seq !== S.seq) return;
       $('trf-updated').textContent = '';
       $('trf-notices').querySelectorAll('.trf-load-error').forEach(function (n) { n.remove(); });
-      $('trf-notices').insertAdjacentHTML('afterbegin', '<div class="alert alert-warning small trf-load-error">Could not load the traffic: ' + esc(e.message) + ' <button type="button" class="btn btn-sm btn-outline-secondary ms-2" data-act="retry-load">Try again</button></div>');
+      // A busy database (503) is retried on its own once; the numbers already on the page stay usable meanwhile.
+      var auto = e.status === 503 && !S.retried;
+      S.retried = auto;
+      $('trf-notices').insertAdjacentHTML('afterbegin', '<div class="alert alert-warning small trf-load-error">' + (S.data ? 'Could not refresh the traffic (the figures below are from the last load): ' : 'Could not load the traffic: ') + esc(e.message) +
+        (auto ? ' Trying again in 20 seconds.' : '') + ' <button type="button" class="btn btn-sm btn-outline-secondary ms-2" data-act="retry-load">Try again now</button>' +
+        (S.range !== '6h' && S.range !== '1h' ? ' <button type="button" class="btn btn-sm btn-outline-secondary ms-1" data-act="short-range">Show the last 6 hours</button>' : '') + '</div>');
+      if (auto) { clearTimeout(S.retryTimer); S.retryTimer = setTimeout(function () { if (seq === S.seq) load(); }, 20000); }
     }).then(schedule);
   }
   function schedule() {
@@ -369,6 +376,7 @@
 
   function renderNotices() {
     var c = S.cfg, d = S.data, h = '';
+    if (d && d.partialFromUtc) h += '<div class="alert alert-info small">Showing traffic from ' + esc(new Date(d.partialFromUtc).toLocaleString()) + ' on: the older days of this period are still being added up after the upgrade (a few minutes). They appear on their own.</div>';
     if (c && !c.enabled) h += '<div class="alert alert-secondary small">Traffic collection is switched off (setting <code>Traffic:Enabled</code>).</div>';
     else if (c && !c.collecting) h += '<div class="alert alert-secondary small">This app instance is not collecting traffic: another instance holds the collector lock, or it is starting. The numbers below are what has been stored.</div>';
     if (c && !c.geo) {
@@ -1276,6 +1284,7 @@
     var act = b.getAttribute('data-act');
     if (act === 'open-settings') openSettings();
     if (act === 'retry-load') load(true);
+    if (act === 'short-range') { S.range = '6h'; S.autoFit = true; save(); buildFilters(); load(); }
     if (act === 'geo-download') geoDownload(b);
     if (act === 'auto') openAuto();
     if (act === 'hide-auto') { S.autoHint = true; renderNotices(); }

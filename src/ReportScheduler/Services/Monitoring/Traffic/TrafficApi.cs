@@ -48,6 +48,7 @@ public static class TrafficApi
         api.MapGet("", async (string? range, int? targetId, string? database, bool? external, bool? fresh, string[]? hide, IServiceScopeFactory scopes, CancellationToken ct) =>
         {
             var r = TrafficRange.Of(range);
+            if (database is { Length: > 128 }) return Results.BadRequest(new { error = "A database name has at most 128 characters." });
             var hidden = TrafficHide.Parse(hide);
             var key = $"{r.Key}|{targetId}|{NullIfEmpty(database)}|{external == true}|{hidden.Key}";
             try
@@ -349,11 +350,22 @@ public static class TrafficApi
     {
         using var scope = scopes.CreateScope();
         var sp = scope.ServiceProvider;
-        var db = sp.GetRequiredService<AppDbContext>(); var collector = sp.GetRequiredService<TrafficCollector>(); var geo = sp.GetRequiredService<TrafficGeo>(); var opt = sp.GetRequiredService<IOptions<TrafficOptions>>();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         var ct = cts.Token;
+        // At most a few reports at once, whatever the callers vary (period, filters): each one is a large read of the application database.
+        await ReportGate.WaitAsync(ct);
+        try { return await BuildReportCoreAsync(sp, r, targetId, database, external, hidden, ct); }
+        finally { ReportGate.Release(); }
+    }
+
+    private static readonly SemaphoreSlim ReportGate = new(3, 3);
+
+    private static async Task<object> BuildReportCoreAsync(IServiceProvider sp, TrafficRange r, int? targetId, string? database, bool external, TrafficHide hidden, CancellationToken ct)
+    {
+        var db = sp.GetRequiredService<AppDbContext>(); var collector = sp.GetRequiredService<TrafficCollector>(); var geo = sp.GetRequiredService<TrafficGeo>(); var opt = sp.GetRequiredService<IOptions<TrafficOptions>>();
         var (from, to) = Window(r);
-        var all = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, database, ct);
+        var info = new TrafficReport.ReadInfo();
+        var all = await TrafficReport.ReadAsync(db, collector.Accumulator.Snapshot(), from, r.StepMinutes, targetId, database, ct, info);
         // Unticked servers and databases are left out after reading, so the checklist still sees every database of the period.
         var rows = TrafficReport.Without(all, hidden);
         var (table, nets, _) = await geo.GetAsync(ct);
@@ -361,6 +373,7 @@ public static class TrafficApi
         var report = TrafficReport.Build(rows, Place, r, from, to, external);
         report.AllDatabases = TrafficReport.DatabasesOf(all);
         report.Hidden = hidden.Items;
+        report.PartialFromUtc = info.PartialFromUtc;
         (report.Threats, report.Security) = await SecurityAsync(db, rows, Place, from, r, targetId, hidden, opt.Value, ct);
         return report;
     }
@@ -399,7 +412,7 @@ public static class TrafficApi
     internal static string Csv(string? s)
     {
         s ??= "";
-        if (s.Length > 0 && "=+-@".Contains(s[0]) && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) s = "'" + s;
+        if (s.Length > 0 && "=+-@\t\r".Contains(s[0]) && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) s = "'" + s;
         return s.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
     }
 

@@ -78,8 +78,11 @@ qa.check(data and "security" in data and "threats" in data and data["security"][
 _g1 = api("GET", "/api/monitor/traffic?range=24h").json().get("generatedUtc")
 _g2 = api("GET", "/api/monitor/traffic?range=24h").json().get("generatedUtc")
 qa.check(_g1 and _g1 == _g2, "the 24 h view is calculated once and shared")
-p.wait_for_timeout(1100)
-qa.check(api("GET", "/api/monitor/traffic?range=24h&fresh=true").json().get("generatedUtc") != _g1, "Refresh asks for a new calculation")
+p.wait_for_timeout(5200)
+_g3 = api("GET", "/api/monitor/traffic?range=24h&fresh=true").json().get("generatedUtc")
+qa.check(_g3 != _g1, "Refresh asks for a new calculation")
+qa.check(api("GET", "/api/monitor/traffic?range=24h&fresh=true").json().get("generatedUtc") == _g3, "a second refresh within 5 s reuses the figures (no refresh loop on the database)")
+qa.check(api("GET", "/api/monitor/traffic?range=24h&database=" + "x" * 129).status == 400, "an over-long database name is refused")
 client.kill()
 before = api("GET", "/api/monitor/traffic/config?tz=Asia/Kolkata").json()
 plan = api("POST", "/api/monitor/traffic/autoconfigure", {"tz": "Asia/Kolkata", "apply": False, "ids": None}).json()
@@ -116,7 +119,9 @@ qa.check(p.locator("#trf-security .trf-sec-table, #trf-security .trf-clear").cou
 qa.check(p.locator("#trf-side-dbs .trf-dbrow").count() >= 1, "databases are listed beside the map")
 qa.check(p.locator("#trf-side-dbs .trf-io .rq").count() >= 1, "each database shows its requests and responses")
 # ---- Servers & databases checklist
+qa.check(not p.locator("#trf-pick-panel").is_visible(), "the closed checklist draws nothing under its button")
 p.click("#trf-pick-btn"); p.wait_for_timeout(300)
+qa.check(p.locator("#trf-pick-panel").is_visible(), "the checklist opens")
 qa.check(p.locator("#trf-pick-panel .trf-pick-row.srv input[type=checkbox]").count() == len(cfg.get("servers", [])), "the checklist has a box per server")
 _dbboxes = p.locator("#trf-pick-panel .trf-pick-row.db input[type=checkbox]")
 qa.check(_dbboxes.count() >= 1, f"the checklist lists the databases ({_dbboxes.count()})")
@@ -133,6 +138,28 @@ qa.check("Showing" in p.inner_text("#trf-pick-btn"), f"the filter button says wh
 p.click("#trf-pick-panel [data-pick=all]"); p.wait_for_timeout(1500)
 qa.check(p.inner_text("#trf-pick-btn").strip() == "Servers & databases: All", "Show all ticks everything again")
 p.keyboard.press("Escape"); p.mouse.click(5, 5); p.wait_for_timeout(300)
+# ---- a busy application database (503) leaves the page usable and retries on its own
+_busy = {"n": 0}
+def _fail_once(route):
+    if _busy["n"] == 0:
+        _busy["n"] += 1
+        route.fulfill(status=503, content_type="application/json", body=json.dumps({"error": "The application database is too busy (QA)."}))
+    else:
+        route.continue_()
+p.route("**/api/monitor/traffic?*", _fail_once)
+p.click("#trf-refresh"); p.wait_for_selector(".trf-load-error", timeout=15000)
+_msg = p.inner_text(".trf-load-error")
+qa.check("last load" in _msg and "20 seconds" in _msg, f"a busy database keeps the last figures and says it retries ({_msg[:80]!r})")
+qa.check(p.locator("#trf-kpis .trf-kpi").count() >= 1, "the figures stay on the page")
+p.click("#trf-pick-btn"); p.wait_for_timeout(300)
+qa.check(p.locator("#trf-pick-panel").is_visible(), "the page stays interactive while the database is busy")
+p.mouse.click(5, 5)
+_t0 = time.time()
+while p.locator(".trf-load-error").count() and time.time() - _t0 < 45:
+    p.wait_for_timeout(1000)
+qa.check(p.locator(".trf-load-error").count() == 0, f"the page recovers on its own after the retry ({time.time() - _t0:.0f} s)")
+p.unroute("**/api/monitor/traffic?*")
+qa.take_errors()   # the 503 above was injected on purpose
 qa.check(p.locator("#trf-status tbody tr").count() >= 1, "collection status per server")
 qa.check(p.locator("#trf-sankey svg, #trf-sankey .trf-empty").count() == 1, "source -> server -> database diagram (or its empty state)")
 p.select_option("#trf-metric", "cpuMs")

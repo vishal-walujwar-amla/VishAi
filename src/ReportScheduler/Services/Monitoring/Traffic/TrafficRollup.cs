@@ -17,6 +17,9 @@ public static class TrafficRollup
     public static readonly TimeSpan Settle = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan Redo = TimeSpan.FromHours(2);
     public const int BackfillHoursPerStep = 6;
+    /// <summary>At most a week of history per poll, and only while the poll has time left.</summary>
+    public const int MaxBackfillStepsPerPoll = 28;
+    public static readonly TimeSpan BackfillBudget = TimeSpan.FromSeconds(8);
 
     public sealed record Span(DateTime From, DateTime To)
     {
@@ -32,16 +35,43 @@ public static class TrafficRollup
     /// Splits [from, ∞) into the part read from the hourly table and the parts read from the 5-minute buckets.
     /// The hourly part is only used when the steps are whole hours and the period starts on an hour (else every step would not line up).
     /// </summary>
-    public static (Span? Hourly, List<Span> Raw) Plan(DateTime fromUtc, int stepMinutes, Span? covered)
+    /// <summary>At most this much 5-minute history is read beyond the hourly sums: older days wait for the roll-up (a long raw read timed out on a busy database).</summary>
+    public static readonly TimeSpan MaxRawCatchUp = TimeSpan.FromHours(24);
+
+    public static (Span? Hourly, List<Span> Raw) Plan(DateTime fromUtc, int stepMinutes, Span? covered) => Plan(fromUtc, stepMinutes, covered, null).ToPair();
+
+    public sealed record ReadPlan(Span? Hourly, List<Span> Raw, DateTime? PartialFromUtc)
+    {
+        public (Span? Hourly, List<Span> Raw) ToPair() => (Hourly, Raw);
+    }
+
+    /// <summary>Which hours come from the hourly sums and which from 5-minute rows. With <paramref name="nowUtc"/> a long view whose older
+    /// days are not summed yet reads only <see cref="MaxRawCatchUp"/> of 5-minute rows, and says from when (<c>PartialFromUtc</c>).</summary>
+    public static ReadPlan Plan(DateTime fromUtc, int stepMinutes, Span? covered, DateTime? nowUtc)
     {
         var open = new Span(fromUtc, DateTime.MaxValue);
-        if (covered is null || covered.Empty || stepMinutes < 60 || stepMinutes % 60 != 0 || fromUtc != HourOf(fromUtc)) return (null, new() { open });
-        var hFrom = fromUtc > covered.From ? fromUtc : covered.From;
-        if (hFrom >= covered.To) return (null, new() { open });
+        // Short views (5 and 15-minute steps) are small: always the 5-minute rows.
+        if (stepMinutes < 60 || stepMinutes % 60 != 0 || fromUtc != HourOf(fromUtc)) return new(null, new() { open }, null);
+        var hFrom = covered is null || covered.Empty ? DateTime.MaxValue : fromUtc > covered.From ? fromUtc : covered.From;
+        if (covered is null || covered.Empty || hFrom >= covered.To)
+        {
+            if (nowUtc is { } now && now - fromUtc > MaxRawCatchUp)
+            {
+                var start = HourOf(now - MaxRawCatchUp);
+                return new(null, new() { new Span(start, DateTime.MaxValue) }, start);
+            }
+            return new(null, new() { open }, null);
+        }
         var raw = new List<Span>();
-        if (fromUtc < hFrom) raw.Add(new Span(fromUtc, hFrom));
+        DateTime? partial = null;
+        if (fromUtc < hFrom)
+        {
+            var start = fromUtc;
+            if (nowUtc is not null && hFrom - fromUtc > MaxRawCatchUp) { start = hFrom - MaxRawCatchUp; partial = start; }
+            raw.Add(new Span(start, hFrom));
+        }
         raw.Add(new Span(covered.To, DateTime.MaxValue));
-        return (new Span(hFrom, covered.To), raw);
+        return new(new Span(hFrom, covered.To), raw, partial);
     }
 
     public static async Task<Span?> CoveredAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
@@ -87,13 +117,16 @@ public static class TrafficRollup
                 await SumAsync(conn, a, until, covered.From, until, ct);
                 covered = covered with { To = until };
             }
-            // Backward: older history, newest first, a few hours per step.
+            // Backward: older history, newest first, a few hours per step, repeated while the poll's time budget lasts.
+            // One step per poll took about an hour to cover 30 days after an upgrade, and long views timed out meanwhile.
             var oldest = await ScalarDateAsync(conn, "SELECT MIN(BucketUtc) FROM rpt.TrafficBuckets", ct);
-            if (oldest is { } o && HourOf(o) < covered.From)
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (var step = 0; step < MaxBackfillStepsPerPoll && oldest is { } o && HourOf(o) < covered.From && clock.Elapsed < BackfillBudget; step++)
             {
                 var a = covered.From - TimeSpan.FromHours(BackfillHoursPerStep);
                 if (a < HourOf(o)) a = HourOf(o);
                 await SumAsync(conn, a, covered.From, a, covered.To, ct);
+                covered = covered with { From = a };
             }
         }
         finally { if (opened) await conn.CloseAsync(); }

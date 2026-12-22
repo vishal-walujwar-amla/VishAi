@@ -103,6 +103,8 @@ public sealed class TrafficReportDto
     public List<ServerDbDto> AllDatabases { get; set; } = new();
     /// <summary>What was left out, as sent ("3" = a whole server, "3:Sales" = one database).</summary>
     public List<string> Hidden { get; set; } = new();
+    /// <summary>Set when the view starts later than asked: older days are still being added up into hourly sums after an upgrade.</summary>
+    public DateTime? PartialFromUtc { get; set; }
     public List<GroupDto> Apps { get; set; } = new();
     public List<GroupDto> Logins { get; set; } = new();
     public List<TimePointDto> Timeline { get; set; } = new();
@@ -182,7 +184,10 @@ public static class TrafficReport
     public static List<ServerDbDto> DatabasesOf(IEnumerable<TrafficRow> rows) =>
         rows.GroupBy(r => (r.TargetId, r.Database)).Select(g => new ServerDbDto(g.Key.TargetId, g.Key.Database, Sum(g))).OrderByDescending(g => g.Totals.Req).ToList();
 
-    public static async Task<List<TrafficRow>> ReadAsync(AppDbContext db, IEnumerable<TrafficBucket> open, DateTime fromUtc, int stepMinutes, int? targetId, string? database, CancellationToken ct)
+    /// <summary>Set by <see cref="ReadAsync"/> when older days of the view were left out because the hourly sums do not reach them yet.</summary>
+    public sealed class ReadInfo { public DateTime? PartialFromUtc { get; set; } }
+
+    public static async Task<List<TrafficRow>> ReadAsync(AppDbContext db, IEnumerable<TrafficBucket> open, DateTime fromUtc, int stepMinutes, int? targetId, string? database, CancellationToken ct, ReadInfo? info = null)
     {
         var rows = new List<TrafficRow>();
         var conn = db.Database.GetDbConnection();
@@ -190,7 +195,9 @@ public static class TrafficReport
         if (opened) await conn.OpenAsync(ct);
         try
         {
-            var (hourly, raw) = TrafficRollup.Plan(fromUtc, stepMinutes, await TrafficRollup.CoveredAsync(conn, ct));
+            var plan = TrafficRollup.Plan(fromUtc, stepMinutes, await TrafficRollup.CoveredAsync(conn, ct), DateTime.UtcNow);
+            var (hourly, raw) = (plan.Hourly, plan.Raw);
+            if (info is not null) info.PartialFromUtc = plan.PartialFromUtc;
             var filter = (targetId is null ? "" : " AND TargetId = @t") + (string.IsNullOrEmpty(database) ? "" : " AND DatabaseName = @db");
             var parts = new List<string>();
             await using var cmd = conn.CreateCommand();
