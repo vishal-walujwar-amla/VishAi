@@ -138,6 +138,7 @@ public static class NavCatalog
         new("DBA policies", "Backup schedule, disk thresholds and alert rules, with overrides per environment, server and database.", "📐", "/Dba/Policies", Settings, AdminOnly: true),
         new("DBA notifications", "Email channels, routing rules and the delivery queue with retries.", "📨", "/Dba/Notifications", Settings, AdminOnly: true, OperatorOk: true),
         new("Downloads & mobile app", "Install the VishAi mobile app on your phone: alerts, one-click fixes and VishAI. Scan a QR code or tap install.", "📱", "/Downloads", Settings),
+        new("About VishAi", "What the console does, the technologies it is built with, how it keeps your databases safe and what happens to your data.", "ℹ️", "/About", Settings),
         new("My account", "Change your password and see your role.", "🙋", "/Account", Settings, Sidebar: false),
     };
 

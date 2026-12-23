@@ -76,6 +76,7 @@ make the entry visible to a custom role (any = every role).
 | Settings | DBA policies | `/Dba/Policies` | Admin | `view.dba`, `dba.operate` |
 | Settings | DBA notifications | `/Dba/Notifications` | Admin, Operator | `dba.operate` |
 | Settings | Downloads & mobile app | `/Downloads` | Every signed-in role | any |
+| Settings | About VishAi | `/About` | Every signed-in role | any |
 | Settings | My account (header account menu) | `/Account` | Every signed-in role | any |
 
 Header (every signed-in user): page title and breadcrumbs, alerts bell (opens the alert drawer on the current page; Ctrl+click opens `/Monitor/Alerts`; buttons and data stay permission-checked), theme switch, account menu with **My profile** (`/Account`), **Change password** (`/Account#password`) and **Sign out** (`POST /Logout`).

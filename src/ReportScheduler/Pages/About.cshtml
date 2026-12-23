@@ -1,0 +1,99 @@
+@page
+@{ ViewData["Title"] = "About VishAi"; }
+@* A plain read-only page for every signed-in person. The same text lives in docs/ABOUT.md; keep the two in step. *@
+
+<div class="va-about">
+    <div class="mb-3">
+        <h3 class="mb-0">ℹ️ About VishAi</h3>
+        <div class="text-muted small">What this console does, what it is built with, and how it keeps your databases safe.</div>
+    </div>
+
+    <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="On this page">
+        <a class="btn btn-sm btn-outline-secondary" href="#what">What it does</a>
+        <a class="btn btn-sm btn-outline-secondary" href="#tech">Technologies</a>
+        <a class="btn btn-sm btn-outline-secondary" href="#safety">Safety</a>
+        <a class="btn btn-sm btn-outline-secondary" href="#data">Your data</a>
+        <a class="btn btn-sm btn-outline-secondary" href="#tips">Tips</a>
+    </nav>
+
+    <section class="card p-3 mb-3" id="what">
+        <h5>What VishAi does</h5>
+        <p class="mb-2">VishAi is a web console for SQL Server, Azure SQL Managed Instance and Azure SQL Database. It runs the jobs Azure SQL has no SQL Agent for, watches every registered server, and gives DBAs and developers one guarded place to investigate and fix problems.</p>
+        <div class="row g-3 small">
+            <div class="col-md-6 col-xl-4"><b>📊 Reports</b><br>Scheduled read-only queries e-mailed as HTML, Excel or CSV.</div>
+            <div class="col-md-6 col-xl-4"><b>💾 Backups</b><br>Scheduled backups to Azure Blob Storage (.bacpac or copy-only .bak) with a time-limited download link.</div>
+            <div class="col-md-6 col-xl-4"><b>🖥️ Monitoring</b><br>Health of every server, alerts with evidence, DBA panels, SQL Agent jobs, database health, users and roles.</div>
+            <div class="col-md-6 col-xl-4"><b>🌍 Database traffic</b><br>Who connects to which database and from where, on a 3D globe, with attack detection.</div>
+            <div class="col-md-6 col-xl-4"><b>🩺 DBA Intelligence</b><br>Backup compliance, disk, performance, deadlocks and incidents, with notifications.</div>
+            <div class="col-md-6 col-xl-4"><b>🔬 SQL Profiler</b><br>Trace stored procedures, review proposed fixes, apply and roll back with approval.</div>
+            <div class="col-md-6 col-xl-4"><b>🔐 Security investigation</b><br>One click: SQL injection, changed objects, risky permissions, failed sign-ins, with a report to download.</div>
+            <div class="col-md-6 col-xl-4"><b>⬆️ ZnodeUpgrade &amp; migration</b><br>Znode 9x to 10x upgrade scripts, post-migration scripts, scheduled script jobs and the DB Migration wizard.</div>
+            <div class="col-md-6 col-xl-4"><b>☁️ Azure Storage</b><br>Browse containers, retention policies, dry-run cleanups and audited deletes.</div>
+            <div class="col-md-6 col-xl-4"><b>🧰 Query Toolkit &amp; console</b><br>A library of read-only DBA queries and a guarded query window for one or many servers.</div>
+            <div class="col-md-6 col-xl-4"><b>✨ AI &amp; Insights</b><br>The VishAI assistant, plain-English to SQL, data quality checks and performance advice.</div>
+            <div class="col-md-6 col-xl-4"><b>📱 Mobile app</b><br>Alerts, server health and one-click fixes on your phone (Downloads &amp; mobile app).</div>
+        </div>
+    </section>
+
+    <section class="card p-3 mb-3" id="tech">
+        <h5>Technologies</h5>
+        <p class="small text-muted mb-2">Everything runs on one server you control. Only the items marked <span class="badge text-bg-secondary">external</span> reach outside it, and only when that feature is used.</p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Area</th><th>Technology</th><th>Used for</th></tr></thead>
+                <tbody>
+                    <tr><td>Application</td><td>.NET 10, ASP.NET Core Razor Pages, C#</td><td>The web console and its APIs</td></tr>
+                    <tr><td>Own database</td><td>SQL Server, Entity Framework Core 10</td><td>Settings, history, alerts, audit trail (schema <code>rpt</code>)</td></tr>
+                    <tr><td>Database access</td><td>Microsoft.Data.SqlClient 6</td><td>Connecting to the servers you register</td></tr>
+                    <tr><td>Background jobs</td><td>Hangfire 1.8 (SQL Server storage)</td><td>Schedules, backups, upgrades, scans; safe across restarts</td></tr>
+                    <tr><td>Schedules</td><td>Cronos</td><td>Cron expressions with time zones</td></tr>
+                    <tr><td>SQL understanding</td><td>Microsoft SqlServer ScriptDom (DacFx)</td><td>Reading T-SQL to check it is safe, find injection and risky statements</td></tr>
+                    <tr><td>Monitoring data</td><td>SQL Server DMVs, Extended Events, Query Store</td><td>Health, performance, deadlocks, traces (read-only)</td></tr>
+                    <tr><td>Excel files</td><td>ClosedXML</td><td>Report and export workbooks</td></tr>
+                    <tr><td>E-mail</td><td>MailKit (SMTP) or SendGrid <span class="badge text-bg-secondary">external</span></td><td>Reports, alerts, invitations</td></tr>
+                    <tr><td>Azure</td><td>Azure.Storage.Blobs, Azure.Identity <span class="badge text-bg-secondary">external</span></td><td>Backups and the Storage Command Center</td></tr>
+                    <tr><td>AI</td><td>Anthropic Claude API <span class="badge text-bg-secondary">external</span></td><td>VishAI assistant, query assistant, tuning advice (optional)</td></tr>
+                    <tr><td>Secrets</td><td>ASP.NET Core Data Protection</td><td>Encrypting stored passwords, keys and connection strings</td></tr>
+                    <tr><td>Interface</td><td>Bootstrap 5.3, plain JavaScript and CSS (no bundler)</td><td>Pages, six colour themes, phone layout</td></tr>
+                    <tr><td>Maps</td><td>MapLibre GL 6, NASA GIBS imagery, OpenStreetMap <span class="badge text-bg-secondary">external</span></td><td>The traffic globe (map pictures load in your browser)</td></tr>
+                    <tr><td>IP places</td><td>DB-IP Lite table, stored offline</td><td>Country or city of client addresses; no address is looked up online</td></tr>
+                    <tr><td>Hosting</td><td>Docker (Linux), IIS or Azure App Service</td><td>Running the console</td></tr>
+                    <tr><td>Quality</td><td>xUnit (about 2,000 tests), Playwright browser checks</td><td>Every change is tested, including against a real SQL Server</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card p-3 mb-3" id="safety">
+        <h5>How your databases are kept safe</h5>
+        <ul class="small mb-0">
+            <li><b>Read-only unless you say otherwise.</b> Reports, monitoring, investigations and the query window only read. A server can only be changed after an administrator ticks <i>Allow changes</i> for it (Admin › Guardrails).</li>
+            <li><b>One gate for every change.</b> Upgrades, scripts, migrations, imports, fixes and console writes all pass the same checks: the server must allow changes, VishAi's own database is never a target, and commands such as <code>SHUTDOWN</code>, <code>DROP DATABASE</code> and <code>xp_cmdshell</code> are always refused.</li>
+            <li><b>You confirm what matters.</b> Production servers and destructive statements (drop, truncate, delete without a filter) need the server or database name typed first.</li>
+            <li><b>Everything is recorded.</b> Every change and every refusal is written to a sealed audit trail; rows cannot be edited or deleted, and any tampering is detected.</li>
+            <li><b>Your sign-in is protected.</b> Accounts lock after repeated wrong passwords, sessions are re-checked every 30 seconds, and the app only works over HTTPS.</li>
+            <li><b>Roles.</b> Administrators can do everything; Viewers only look; custom roles get exactly the features they need.</li>
+        </ul>
+    </section>
+
+    <section class="card p-3 mb-3" id="data">
+        <h5>Your data</h5>
+        <ul class="small mb-0">
+            <li>VishAi keeps its own settings and history in its own database. Your table data is never copied there.</li>
+            <li>Passwords, keys and connection strings are stored encrypted and are never shown in lists.</li>
+            <li>When you use the AI features, only questions, schema names and SQL with every value replaced by <code>?</code> are sent. Table data is never sent, and secrets are removed first.</li>
+            <li>The traffic page shows who opens connections to your databases (usually your app servers), never your end users.</li>
+        </ul>
+    </section>
+
+    <section class="card p-3 mb-3" id="tips">
+        <h5>Tips</h5>
+        <ul class="small mb-0">
+            <li><b>Themes:</b> the 🌙 / ☀️ button at the top right offers Light, Dark, Midnight blue, Dim grey, Sepia and High contrast.</li>
+            <li><b>Find any page:</b> the 🧭 Nexus button, or the search box in the menu.</li>
+            <li><b>Ask VishAI:</b> the assistant button explains alerts, writes queries and finds the right page.</li>
+            <li><b>Layout:</b> many tile pages have <i>Customize layout</i>; your layout follows you to any browser.</li>
+            <li><b>Phone:</b> install the mobile app from Downloads &amp; mobile app.</li>
+        </ul>
+    </section>
+</div>
