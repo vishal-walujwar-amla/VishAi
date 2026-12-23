@@ -81,7 +81,9 @@
     $('#am-foot', modalEl).innerHTML = '<div class="me-auto small" id="am-status"></div><button class="btn btn-outline-secondary no-busy" data-bs-dismiss="modal" type="button">Close</button><button class="btn btn-warning no-busy" id="am-run" type="button" disabled>Run now</button>';
 
     var gate = $('#am-gate', modalEl);
-    if (!cat.allowChanges) gate.innerHTML = M.alertBox('warning', '<b>Changes are off for this server.</b> You can still preview and copy the SQL. To run it from here, an admin can tick <b>Allow changes from the DBA tools</b> for this connection on the <a href="/Databases">Databases</a> page.');
+    // Backups and verifying a backup change no data: they run on every server, Allow changes or not.
+    var canRun = cat.allowChanges || def.changesData === false;
+    if (!canRun) gate.innerHTML = M.alertBox('warning', '<b>Changes are off for this server.</b> You can still preview and copy the SQL. To run it from here, an administrator turns on <b>Allow changes</b> for this server on <a href="/Admin/Guardrails">Admin › Guardrails</a>.');
     else gate.innerHTML = '<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="am-reviewed"><label class="form-check-label small" for="am-reviewed">I reviewed the SQL above and want to run it on <b>' + esc(cat.serverName) + '</b></label></div>' +
       (disrupt ? '<div class="mb-2"><label class="form-label small mb-1">This action is disruptive. Type the server name to confirm: <code>' + esc(cat.serverName) + '</code></label><input class="form-control form-control-sm" id="am-typed" autocomplete="off"></div>' : '');
 
@@ -92,7 +94,7 @@
     }
     function updateRun() {
       var run = $('#am-run', modalEl); if (!run) return;
-      var ok = lastPreview && !lastPreview.error && cat.allowChanges && !running;
+      var ok = lastPreview && !lastPreview.error && canRun && !running;
       if (ok && !$('#am-reviewed', modalEl).checked) ok = false;
       if (ok && disrupt && ($('#am-typed', modalEl).value || '').trim() !== cat.serverName) ok = false;
       run.disabled = !ok;
@@ -185,7 +187,7 @@
         if (cat.error) { $('#at-head', box).innerHTML = M.alertBox('danger', esc(cat.error)); return; }
         $('#at-head', box).innerHTML = cat.allowChanges
           ? '<div class="alert alert-warning py-2 small mb-0"><b>Changes are allowed on ' + esc(cat.serverName) + '.</b> Every action shows its T-SQL first, needs your confirmation, runs in the background (closing the browser does not stop it) and is written to the audit log.</div>'
-          : '<div class="alert alert-info py-2 small mb-0"><b>Read-only.</b> You can preview and copy the SQL of any action. To run actions from here, an admin ticks <b>Allow changes from the DBA tools</b> for this connection on the <a href="/Databases">Databases</a> page.</div>';
+          : '<div class="alert alert-info py-2 small mb-0"><b>Changes are off for ' + esc(cat.serverName) + '.</b> <b>Backups</b> and <b>backup checks</b> can still be run (they change no data). Other actions can be previewed and copied; to run them here, an administrator turns on <b>Allow changes</b> for this server on <a href="/Admin/Guardrails">Admin › Guardrails</a>.</div>';
         draw(); history();
       } catch (e) { $('#at-head', box).innerHTML = M.alertBox('danger', esc(e.message)); }
     })();

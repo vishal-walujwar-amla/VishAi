@@ -51,7 +51,7 @@ public sealed class DbaActionService
             platform = platform.Label(), allowChanges = t.AllowChanges, serverName = t.Name,
             actions = DbaActions.Catalog.Where(a => a.Supports(platform)).Select(a => new
             {
-                a.Key, a.Label, a.Category, a.Description, a.NeedsDatabase, a.Destructive,
+                a.Key, a.Label, a.Category, a.Description, a.NeedsDatabase, a.Destructive, a.ChangesData,
                 @params = a.Params.Select(p => new { p.Key, p.Label, type = p.Type.ToString().ToLowerInvariant(), p.Required, p.Default, p.Options, p.Help, p.Min, p.Max })
             }),
             unavailable = DbaActions.Catalog.Where(a => !a.Supports(platform)).Select(a => new { a.Key, a.Label, a.Category })
@@ -93,9 +93,9 @@ public sealed class DbaActionService
         var (t, def, plan, error) = await BuildAsync(r, ct);
         if (error is not null || t is null || def is null || plan is null) return (null, error ?? "Could not prepare the action.", null);
 
-        if (!t.AllowChanges)
+        if (!t.AllowChanges && def.ChangesData)
         {
-            var msg = $"Changes are switched off for '{t.Name}'. An admin can allow them on the Databases page (Allow changes).";
+            var msg = $"Changes are switched off for '{t.Name}'. An administrator can allow them on Admin › Guardrails (Allow changes). Backups can always be taken.";
             await _audit.WriteAsync(user, t, plan.Database, "DbaAction", plan.Sql, false, 0, "Refused: " + msg);
             return (null, null, msg);
         }
@@ -110,7 +110,7 @@ public sealed class DbaActionService
         {
             // The action dialog is the confirmation (reviewed SQL, server name typed for disruptive ones); the gate adds the lock switch,
             // the application-database rule and the forbidden-command check.
-            var d = await _gate.CheckAsync(new("DbaAction:" + def.Key, ReportScheduler.Services.Guardrails.WriteGate.RefOf(t), plan.Database, plan.Sql, null, user, Confirmed: true, Summary: plan.Summary), ct);
+            var d = await _gate.CheckAsync(new("DbaAction:" + def.Key, ReportScheduler.Services.Guardrails.WriteGate.RefOf(t), plan.Database, plan.Sql, null, user, Confirmed: true, Summary: plan.Summary, NoDataChange: !def.ChangesData), ct);
             if (!d.Allowed) return (null, null, d.Message);
         }
 
@@ -168,10 +168,10 @@ public sealed class DbaActionService
             var (t, def, plan, buildError) = await BuildAsync(new ActionRequest(run.TargetId, key, merged, database, true, null), ct);
             target = t;
             if (buildError is not null || t is null || plan is null) throw new InvalidOperationException(buildError ?? "Could not prepare the action.");
-            if (!t.AllowChanges) throw new InvalidOperationException("Changes were switched off for this server before the action started.");
+            if (!t.AllowChanges && (def?.ChangesData ?? true)) throw new InvalidOperationException("Changes were switched off for this server before the action started.");
             if (plan.Sql != run.Sql) throw new InvalidOperationException("The action changed since it was confirmed (the server's platform or settings differ). Nothing was run.");
             if (_gate is not null)
-                await _gate.EnsureAsync(new("DbaAction:" + key, ReportScheduler.Services.Guardrails.WriteGate.RefOf(t), plan.Database, plan.Sql, null, run.TriggeredBy, Confirmed: true, Summary: "run " + run.Id), ct);
+                await _gate.EnsureAsync(new("DbaAction:" + key, ReportScheduler.Services.Guardrails.WriteGate.RefOf(t), plan.Database, plan.Sql, null, run.TriggeredBy, Confirmed: true, Summary: "run " + run.Id, NoDataChange: !(def?.ChangesData ?? true)), ct);
 
             await using var conn = await _targets.OpenAsync(t, plan.Database, ct);
             conn.InfoMessage += (_, e) => { foreach (SqlError m in e.Errors) lock (messages) messages.Add(m.Message); };

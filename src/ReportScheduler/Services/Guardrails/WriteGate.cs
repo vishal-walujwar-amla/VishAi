@@ -15,8 +15,10 @@ namespace ReportScheduler.Services.Guardrails;
 /// itself already made the person type the target (approval of a script job, typed destination of a migration) or when a background job runs
 /// what was confirmed when it was queued; otherwise <paramref name="ConfirmText"/> must equal the gate's <see cref="GateDecision.ConfirmTarget"/>.
 /// </summary>
+/// <param name="NoDataChange">The statement changes no data or schema (a backup, verifying a backup file). It is still audited and
+/// checked for forbidden commands, but needs neither Allow changes nor an unlocked app, and may target VishAi's own database.</param>
 public sealed record WriteRequest(string Module, string Ref, string? Database, string? Sql, ClaimsPrincipal? Principal, string? UserName = null,
-    string? ConfirmText = null, bool Confirmed = false, string? Summary = null)
+    string? ConfirmText = null, bool Confirmed = false, string? Summary = null, bool NoDataChange = false)
 {
     public const string ConsoleModule = "Console";
 }
@@ -136,6 +138,16 @@ public sealed class WriteGate
     public static GateDecision Decide(WriteRequest req, GuardTarget target, SqlRiskReport risk, bool locked, string? lockReason, bool isApplicationDatabase)
     {
         GateDecision No(string code, string msg) => new(false, code, msg, false, null, risk);
+        if (req.NoDataChange)
+        {
+            // A backup protects data and changes none: DBAs can always take one. Only an unknown target, a missing vault grant,
+            // forbidden commands or a statement that does change something stop it.
+            if (!target.Exists) return No("unknown_target", "The server could not be found, or you may not use it.");
+            if (!target.Granted) return No("not_granted", $"You have not been granted run rights on \"{target.Name}\" in the Server Vault.");
+            if (risk.Forbidden) return No("forbidden", "Refused, never allowed from this tool: " + risk.Describe(SqlRiskKind.Forbidden) + ".");
+            if (risk.Destructive) return No("not_read_only", "This statement changes data, so it needs Allow changes like any other change: " + risk.Describe(SqlRiskKind.Destructive) + ".");
+            return new GateDecision(true, "ok", "Allowed (changes no data).", false, null, risk);
+        }
         if (locked) return No("locked", "All changes are locked by an administrator" + (string.IsNullOrWhiteSpace(lockReason) ? "." : ": " + lockReason) + " Nothing is written to any database until they are unlocked (Admin › Guardrails).");
         if (!target.Exists) return No("unknown_target", "The server could not be found, or you may not use it.");
         if (req.Ref == "m:0" || isApplicationDatabase) return No("app_db", "This is VishAi's own application database. The app never runs changes on it from a module: its audit trail and settings live there.");

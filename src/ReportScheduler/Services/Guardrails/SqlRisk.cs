@@ -210,7 +210,12 @@ public static class SqlRisk
         public override void Visit(DropDatabaseStatement node) => Add(SqlRiskKind.Forbidden, "drop_database", "DROP DATABASE deletes a whole database", node);
         public override void Visit(DropTableStatement node) => Add(SqlRiskKind.Destructive, "drop_table", "DROP TABLE removes a table and its rows", node);
         public override void Visit(TruncateTableStatement node) => Add(SqlRiskKind.Destructive, "truncate", "TRUNCATE TABLE removes every row", node);
-        public override void Visit(RestoreStatement node) => Add(SqlRiskKind.Destructive, "restore", "RESTORE overwrites a database", node);
+        // Only a real restore overwrites anything; VERIFYONLY / HEADERONLY / FILELISTONLY / LABELONLY just read a backup file.
+        public override void Visit(RestoreStatement node)
+        {
+            if (node.Kind is RestoreStatementKind.Database or RestoreStatementKind.TransactionLog)
+                Add(SqlRiskKind.Destructive, "restore", "RESTORE overwrites a database", node);
+        }
         public override void Visit(DropSchemaStatement node) => Add(SqlRiskKind.Destructive, "drop_schema", "DROP SCHEMA removes a schema", node);
         public override void Visit(AlterTableDropTableElementStatement node)
         {

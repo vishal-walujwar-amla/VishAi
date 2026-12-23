@@ -181,6 +181,24 @@ public class DbaActionsLocalDbTests : IClassFixture<DbaDbFixture>
     }
 
     [LocalDbFact]
+    public async Task A_backup_runs_even_when_the_server_does_not_allow_changes()
+    {
+        var r = Make(allowChanges: false);
+        var file = Path.Combine(Path.GetTempPath(), "VishAiBackupTest_" + Guid.NewGuid().ToString("N")[..8] + ".bak");
+        try
+        {
+            var run = await Do(r, "backup", V(("type", "Full"), ("target", file)));
+            Assert.True(run.Status == "Succeeded", run.Error);
+            Assert.True(File.Exists(file), "the backup file was written");
+            var verify = await Do(r, "restore_verify", V(("target", file)), db: "");
+            Assert.True(verify.Status == "Succeeded", verify.Error);
+            var (id, _, blocked) = await r.Svc.EnqueueAsync("tester", new ActionRequest(DbaDbFixture.TargetId, "update_stats_all", V(), _f.Db, true, null), default);
+            Assert.Null(id); Assert.Contains("switched off", blocked);                                   // anything that changes data is still refused
+        }
+        finally { try { File.Delete(file); } catch { /* LocalDB may still hold it */ } }
+    }
+
+    [LocalDbFact]
     public async Task The_gate_is_checked_again_when_the_job_starts_and_the_audit_records_every_run()
     {
         var r = Make();

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReportScheduler.Data;
 using ReportScheduler.Services.Guardrails;
+using ReportScheduler.Services.Monitoring.Actions;
 using Xunit;
 
 namespace ReportScheduler.Tests;
@@ -94,6 +95,33 @@ public class GuardrailsTests
         new("Console", reference, db, sql, null, "alice", confirm, confirmed);
     private static GateDecision Decide(WriteRequest r, GuardTarget t, bool locked = false, bool appDb = false) =>
         WriteGate.Decide(r, t, SqlRisk.Assess(r.Sql), locked, "maintenance", appDb);
+
+    [Fact]
+    public void A_backup_needs_neither_allow_changes_nor_an_unlocked_app_but_stays_checked()
+    {
+        var backup = Req("BACKUP DATABASE [Sales] TO DISK = N'D:\\Backups\\Sales.bak' WITH COPY_ONLY, CHECKSUM;") with { NoDataChange = true };
+        Assert.True(Decide(backup, Target(allow: false, prod: true)).Allowed);                       // changes off, production, no confirmation needed
+        Assert.True(Decide(backup, Target(allow: false), locked: true).Allowed);                     // the global lock is about changes
+        Assert.True(Decide(backup with { Ref = "m:0" }, Target(allow: false), appDb: true).Allowed); // backing up VishAi's own database is fine
+        Assert.Equal("not_granted", Decide(backup, Target(allow: false, granted: false)).Code);
+        Assert.Equal("unknown_target", Decide(backup, Target(exists: false)).Code);
+        Assert.Equal("forbidden", Decide(Req("BACKUP DATABASE [Sales] TO DISK = N'x.bak'; EXEC xp_cmdshell 'dir';") with { NoDataChange = true }, Target(allow: false)).Code);
+        Assert.Equal("not_read_only", Decide(Req("TRUNCATE TABLE dbo.T;") with { NoDataChange = true }, Target(allow: false)).Code);   // the flag cannot smuggle a change through
+        Assert.Equal("not_allowed", Decide(Req("BACKUP DATABASE [Sales] TO DISK = N'x.bak';"), Target(allow: false)).Code);           // without the flag nothing changes
+        var verified = Req("BACKUP DATABASE [Sales] TO DISK = N'x.bak' WITH CHECKSUM;\nRESTORE VERIFYONLY FROM DISK = N'x.bak' WITH CHECKSUM;") with { NoDataChange = true };
+        Assert.True(Decide(verified, Target(allow: false)).Allowed);                                   // verifying the file reads it, it restores nothing
+        Assert.False(SqlRisk.Assess("RESTORE HEADERONLY FROM DISK = N'x.bak';").Destructive);
+        Assert.True(SqlRisk.Assess("RESTORE DATABASE [Sales] FROM DISK = N'x.bak' WITH REPLACE;").Destructive);
+        Assert.True(SqlRisk.Assess("RESTORE LOG [Sales] FROM DISK = N'x.trn';").Destructive);
+    }
+
+    [Fact]
+    public void Only_backup_and_backup_verification_count_as_changing_no_data()
+    {
+        Assert.False(DbaActions.Find("backup")!.ChangesData);
+        Assert.False(DbaActions.Find("restore_verify")!.ChangesData);
+        Assert.All(DbaActions.Catalog.Where(a => a.Key is not ("backup" or "restore_verify")), a => Assert.True(a.ChangesData, a.Key));
+    }
 
     [Fact]
     public void Gate_allows_an_ordinary_change_on_an_allowed_non_production_server()

@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Fixed 2026-12-23: DBA backups from the server page
+
+- Guardrails (guard-001 locked every server) refused **Back up a database** with "Changes are switched off". Backups and backup verification change no data, so they now run on any server (`WriteRequest.NoDataChange`, `ActionDef.ChangesData`); still previewed, confirmed, checked for forbidden/destructive SQL and audited. Everything else still needs Allow changes.
+- Also fixed: the backup failed on SQL Server Express (COMPRESSION not supported): compression is now skipped on Express by the generated script; `RESTORE VERIFYONLY` is no longer classed as destructive.
+- Tests: Guardrails + DbaAction* 143/143 (incl. a real backup on LocalDB with changes off), `qa_backup_action.py` 9/9.
+
 ## Completed 2026-12-23: Traffic filter fix, measures tick list, colour themes
 
 - Database traffic: the filter card clipped the Servers & databases drop-down (the reported "filter not working"); fixed (`traffic.css` `.trf-filters`). Databases can be picked by hand after Untick all, half-ticked servers, search + Only matching. Measure is now a tick list with All measures and Size by; ticked measures show on the globe, flows and tooltips.

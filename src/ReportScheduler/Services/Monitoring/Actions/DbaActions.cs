@@ -138,6 +138,10 @@ public sealed record ActionDef(string Key, string Label, string Category, string
 {
     public bool Supports(SqlPlatform p) => Platforms.Contains(p);
 
+    /// <summary>Actions that change no data or schema: a DBA can run them on any server, even one without Allow changes (still previewed, confirmed and audited).</summary>
+    private static readonly HashSet<string> NoDataChangeKeys = new(StringComparer.OrdinalIgnoreCase) { "backup", "restore_verify" };
+    public bool ChangesData => !NoDataChangeKeys.Contains(Key);
+
     /// <summary>Builds the plan after filling every missing or empty field with the form's default, so the API, the health-check fixes and the UI behave the same.</summary>
     public ActionPlan Build(ActionInput input)
     {
@@ -301,9 +305,14 @@ PRINT CONCAT(N'Done: ', @done, N' index(es) maintained.');";
             i => { var db = i.Database(); var type = i.Choice("type", "Full", "Differential", "Log"); var target = i.BackupTarget(); var url = target.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
                 var copyOnly = i.Bool("copy_only", true); if (i.Platform == SqlPlatform.ManagedInstance && (!copyOnly || !url || type != "Full")) throw new ActionValidationException("Managed Instance only allows COPY_ONLY full backups to a URL.");
                 if (type == "Log" && copyOnly) { /* COPY_ONLY log backups are allowed and keep the chain */ }
-                var opts = new List<string> { "CHECKSUM", "STATS = 10" }; if (copyOnly) opts.Insert(0, "COPY_ONLY"); if (type == "Differential") opts.Insert(0, "DIFFERENTIAL"); if (i.Bool("compression", true)) opts.Add("COMPRESSION");
+                var opts = new List<string> { "CHECKSUM", "STATS = 10" }; if (copyOnly) opts.Insert(0, "COPY_ONLY"); if (type == "Differential") opts.Insert(0, "DIFFERENTIAL");
                 var dest = url ? $"URL = {Sql.Lit(target)}" : $"DISK = {Sql.Lit(target)}"; var verb = type == "Log" ? "BACKUP LOG" : "BACKUP DATABASE";
-                var sql = $"{verb} {Sql.Q(db)} TO {dest} WITH {string.Join(", ", opts)};" + (i.Bool("verify", true) ? $"\nRESTORE VERIFYONLY FROM {dest} WITH CHECKSUM;" : "");
+                var plain = $"{verb} {Sql.Q(db)} TO {dest} WITH {string.Join(", ", opts)};";
+                // SQL Server Express (engine edition 4) cannot compress a backup and refuses the whole statement, so it gets the same backup uncompressed.
+                var backup = i.Bool("compression", true)
+                    ? $"IF CAST(SERVERPROPERTY('EngineEdition') AS int) = 4   -- Express: backup compression is not available\n    {plain}\nELSE\n    {verb} {Sql.Q(db)} TO {dest} WITH {string.Join(", ", opts)}, COMPRESSION;"
+                    : plain;
+                var sql = backup + (i.Bool("verify", true) ? $"\nRESTORE VERIFYONLY FROM {dest} WITH CHECKSUM;" : "");
                 return new ActionPlan(sql, "master", 8 * 3600, $"{type} backup of {db} to {target}", type == "Differential" || type == "Log" ? new[] { "This must have a recent full backup behind it to be restorable." } : null); }),
 
         new("restore_verify", "Verify a backup file (RESTORE VERIFYONLY)", "Backup & restore", "Checks that a backup file is readable and complete without restoring it.",

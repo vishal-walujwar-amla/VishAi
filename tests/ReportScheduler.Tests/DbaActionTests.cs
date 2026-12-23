@@ -97,7 +97,9 @@ public class DbaActionPlanTests
     public void Backups_validate_the_target_enforce_managed_instance_rules_and_build_the_right_statement()
     {
         var full = Plan("backup", SqlPlatform.OnPrem, ("type", "Full"), ("target", @"D:\Backups\Sales.bak"), ("copy_only", "false"), ("compression", "true"), ("verify", "false"));
-        Assert.Equal(@"BACKUP DATABASE [Sales] TO DISK = N'D:\Backups\Sales.bak' WITH CHECKSUM, STATS = 10, COMPRESSION;", full.Sql);
+        Assert.Equal("IF CAST(SERVERPROPERTY('EngineEdition') AS int) = 4   -- Express: backup compression is not available\n" +
+                     @"    BACKUP DATABASE [Sales] TO DISK = N'D:\Backups\Sales.bak' WITH CHECKSUM, STATS = 10;" + "\nELSE\n" +
+                     @"    BACKUP DATABASE [Sales] TO DISK = N'D:\Backups\Sales.bak' WITH CHECKSUM, STATS = 10, COMPRESSION;", full.Sql);   // Express refuses COMPRESSION, so it gets the same backup uncompressed
         var log = Plan("backup", SqlPlatform.OnPrem, ("type", "Log"), ("target", @"\\fs\sql\Sales.trn"), ("copy_only", "false"), ("compression", "false"), ("verify", "true"));
         Assert.StartsWith(@"BACKUP LOG [Sales] TO DISK = N'\\fs\sql\Sales.trn' WITH CHECKSUM, STATS = 10;", log.Sql);
         Assert.Contains(@"RESTORE VERIFYONLY FROM DISK = N'\\fs\sql\Sales.trn' WITH CHECKSUM;", log.Sql);
