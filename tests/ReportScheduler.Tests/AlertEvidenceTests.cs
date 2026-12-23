@@ -24,16 +24,16 @@ public class BackupAlertTests
     {
         var c = AlertEvidenceRules.Backup(new[] { Gap("Sales", 60), Gap("Reporting", 30) }, T, Ctx())!;
         Assert.Equal("backup", c.Kind); Assert.Equal(1, c.Severity);
-        Assert.Equal("No recent full backup: Sales, Reporting", c.Title);                 // oldest first
+        Assert.Equal("No recent full or differential backup: Sales, Reporting", c.Title);                 // oldest first
         Assert.Contains("2 database(s)", c.Detail); Assert.Equal(2, c.Evidence!.Rows.Count); Assert.Equal(new[] { "db:Sales", "db:Reporting" }, c.Evidence.RowTargets);
     }
 
     [Fact]
     public void One_database_is_named_alone_and_many_are_shortened()
     {
-        Assert.Equal("No recent full backup of Sales", AlertEvidenceRules.Backup(new[] { Gap("Sales", 40) }, T, Ctx())!.Title);
+        Assert.Equal("No recent full or differential backup of Sales", AlertEvidenceRules.Backup(new[] { Gap("Sales", 40) }, T, Ctx())!.Title);
         var many = AlertEvidenceRules.Backup(Enumerable.Range(1, 5).Select(i => Gap("Db" + i, 30 + i)).ToList(), T, Ctx())!;
-        Assert.Equal("No recent full backup: Db5, Db4, Db3 (+2 more)", many.Title); Assert.Equal(5, many.Evidence!.Rows.Count);
+        Assert.Equal("No recent full or differential backup: Db5, Db4, Db3 (+2 more)", many.Title); Assert.Equal(5, many.Evidence!.Rows.Count);
     }
 
     [Fact]
@@ -49,7 +49,7 @@ public class BackupAlertTests
     public void The_system_databases_alone_are_a_warning_never_critical_and_the_note_explains_them()
     {
         var sysOnly = AlertEvidenceRules.Backup(new[] { Gap("master", null, createdDaysAgo: 3000), Gap("model", 24 * 30), Gap("msdb", null, createdDaysAgo: 3000) }, T, Ctx())!;
-        Assert.Equal(1, sysOnly.Severity); Assert.Equal("No recent full backup: master, msdb, model", sysOnly.Title);
+        Assert.Equal(1, sysOnly.Severity); Assert.Equal("No recent full or differential backup: master, msdb, model", sysOnly.Title);
         Assert.Contains("system databases", sysOnly.Evidence!.Note); Assert.Contains("Ignored databases", sysOnly.Evidence.Note);
         Assert.Equal(2, AlertEvidenceRules.Backup(new[] { Gap("master", 90), Gap("Sales", 24 * 9) }, T, Ctx())!.Severity);        // a user database a week without a backup is critical
         Assert.DoesNotContain("system database", AlertEvidenceRules.Backup(new[] { Gap("Sales", 40) }, T, Ctx())!.Evidence!.Note);
@@ -267,7 +267,7 @@ public class AlertEvidencePlumbingTests : IDisposable
 
         await engine.ProcessAsync(1, "Prod1", new[] { Cand("Reporting") }, true, default);        // the list changed: the stored evidence follows
         using (var s = _sp.CreateScope()) a = await s.ServiceProvider.GetRequiredService<AppDbContext>().MonitorAlerts.AsNoTracking().SingleAsync();
-        Assert.Contains("Reporting", a.EvidenceJson); Assert.DoesNotContain("\"Sales\"", a.EvidenceJson); Assert.Equal("No recent full backup of Reporting", a.Title);
+        Assert.Contains("Reporting", a.EvidenceJson); Assert.DoesNotContain("\"Sales\"", a.EvidenceJson); Assert.Equal("No recent full or differential backup of Reporting", a.Title);
 
         var html = AlertNotifier.EvidenceHtml(a);
         Assert.Contains("Reporting", html); Assert.Contains("What to do", html); Assert.Contains("<code>", html);

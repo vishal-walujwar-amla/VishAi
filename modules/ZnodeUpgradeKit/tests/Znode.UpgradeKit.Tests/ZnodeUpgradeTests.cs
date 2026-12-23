@@ -296,6 +296,12 @@ public class ZnodeUpgradeTests
         Assert.Contains(all, a => a.Text.Contains("about 45 min"));
         Assert.Contains(all, a => a.Text.Contains("Arrange by version"));
         Assert.Contains(ZupAdvice.For(new DbFacts(100, false, null, true, null), null, false, true), a => a.Text.Contains("no full backup"));
+        // weekly full, differential every 3 hours, log every 5 minutes: no warning on any day of the week, and the restore point is named
+        var weekly = ZupAdvice.For(new DbFacts(100, false, 6 * 24 * 60, true, 0, 120, 4), null, false, true);
+        Assert.DoesNotContain(weekly, a => a.Level == "warning");
+        Assert.Contains(weekly, a => a.Level == "info" && a.Text.Contains("Point-in-time restore is possible") && a.Text.Contains("differential 2 hours") && a.Text.Contains("log 4 min"));
+        // a differential from this morning is enough to start, with a hint to take one more
+        Assert.Contains(ZupAdvice.For(new DbFacts(100, false, 3 * 24 * 60, true, 0, 5 * 60, null), null, false, true), a => a.Level == "info" && a.Text.Contains("5 hours old"));
         Assert.Contains(ZupAdvice.For(new DbFacts(100, false, null, false, null), null, false, true), a => a.Level == "info" && a.Text.Contains("could not be read"));
         Assert.Contains(ZupAdvice.For(new DbFacts(100, true, null, true, null), null, true, false), a => a.Text.Contains("Ask an administrator"));
     }

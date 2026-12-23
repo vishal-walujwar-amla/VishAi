@@ -434,8 +434,8 @@ public class DatabaseHealthAssessTests
 
     [Theory]
     [InlineData(10, "ok")]
-    [InlineData(30, "warn")]     // older than 26 h
-    [InlineData(24 * 8, "crit")] // older than 7 days
+    [InlineData(30, "warn")]     // no full or differential for more than 26 h
+    [InlineData(24 * 9, "crit")] // the weekly full was missed and nothing came after it
     public void Backup_age_sets_the_verdict(int hours, string expected) => Assert.Equal(expected, Run(Db(tweak: d => d.LastFull = Now.AddHours(-hours))).Health);
 
     [Fact]
@@ -443,6 +443,30 @@ public class DatabaseHealthAssessTests
     {
         var d = Run(Db(tweak: x => { x.LastFull = Now.AddHours(-40); x.LastDiff = Now.AddHours(-2); }));
         Assert.Equal("ok", d.Health);
+    }
+
+    [Theory]                     // weekly full on Sunday, differential every 3 hours, log every 5 minutes: never a warning, whatever the day
+    [InlineData(1)] [InlineData(4)] [InlineData(7 * 24 + 5)] [InlineData(8 * 24 - 1)]
+    public void A_weekly_full_with_differentials_and_logs_is_healthy_all_week(int fullHoursAgo)
+    {
+        var d = Run(Db(tweak: x => { x.Recovery = "FULL"; x.LastFull = Now.AddHours(-fullHoursAgo); x.LastDiff = Now.AddHours(-Math.Min(fullHoursAgo, 2)); x.LastLog = Now.AddMinutes(-4); }));
+        Assert.Equal("ok", d.Health); Assert.Empty(d.Findings);
+    }
+
+    [Fact]
+    public void A_missed_weekly_full_with_current_differentials_is_a_warning_not_critical()
+    {
+        var d = Run(Db(tweak: x => { x.Recovery = "FULL"; x.LastFull = Now.AddDays(-10); x.LastDiff = Now.AddHours(-2); x.LastLog = Now.AddMinutes(-5); }));
+        Assert.Equal("warn", d.Health); Assert.Contains("weekly full backup (differential and log backups are current)", d.Findings[0]);
+    }
+
+    [Fact]
+    public void The_full_backup_interval_comes_from_the_settings()
+    {
+        var daily = new AlertThresholds { FullBackupDays = 1 }; daily.Normalize();
+        Assert.Equal("warn", Run(Db(tweak: x => { x.LastFull = Now.AddDays(-3); x.LastDiff = Now.AddHours(-1); }), t: daily).Health);
+        var monthly = new AlertThresholds { FullBackupDays = 30 }; monthly.Normalize();
+        Assert.Equal("ok", Run(Db(tweak: x => { x.LastFull = Now.AddDays(-20); x.LastDiff = Now.AddHours(-1); }), t: monthly).Health);
     }
 
     [Fact] public void Never_backed_up_is_critical() => Assert.Contains("No full backup", string.Join(";", Run(Db(tweak: d => d.LastFull = null)).Findings));

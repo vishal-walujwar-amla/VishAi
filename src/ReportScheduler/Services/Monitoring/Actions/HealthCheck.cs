@@ -29,7 +29,9 @@ public sealed class HealthCheckService
     private readonly MonitorTargets _targets;
     private readonly MonitorService _monitor;
 
-    public HealthCheckService(MonitorTargets targets, MonitorService monitor) { _targets = targets; _monitor = monitor; }
+    private readonly Alerts.MonitorSettingsService? _alerts;
+
+    public HealthCheckService(MonitorTargets targets, MonitorService monitor, Alerts.MonitorSettingsService? alerts = null) { _targets = targets; _monitor = monitor; _alerts = alerts; }
 
     // Every check returns: severity, area, title, detail, fix_key, p_database, k1, v1, k2, v2
     private const string Cols = "severity, area, title, detail, fix_key, p_database, k1, v1, k2, v2";
@@ -98,10 +100,22 @@ public sealed class HealthCheckService
               FROM sys.databases d OUTER APPLY (SELECT MAX(b.backup_finish_date) AS last_full FROM msdb.dbo.backupset b WHERE b.database_name = d.name AND b.type = 'D') f
               WHERE d.database_id > 4 AND d.state = 0 AND d.source_database_id IS NULL AND f.last_full IS NULL
               UNION ALL
-              SELECT CASE WHEN DATEDIFF(DAY, f.last_full, GETDATE()) > 7 THEN 3 ELSE 2 END, N'Backups', N'Last full backup of ' + d.name + N' is ' + CAST(DATEDIFF(DAY, f.last_full, GETDATE()) AS nvarchar(10)) + N' days old',
-                     N'Take a fresh full backup, and check the backup job.', N'backup', d.name, N'type', N'Full', NULL, NULL
-              FROM sys.databases d OUTER APPLY (SELECT MAX(b.backup_finish_date) AS last_full FROM msdb.dbo.backupset b WHERE b.database_name = d.name AND b.type = 'D') f
-              WHERE d.database_id > 4 AND d.state = 0 AND d.source_database_id IS NULL AND DATEDIFF(DAY, f.last_full, GETDATE()) >= 2
+              -- A full backup is judged against the full backup interval (Monitor & AI settings, weekly by default) plus a day, never against a day:
+              -- a weekly full with differentials and log backups in between restores to any minute. Missed with current differentials/logs = warning.
+              SELECT CASE WHEN f.last_chain >= DATEADD(HOUR, -__MAXHOURS__, GETDATE()) THEN 2 ELSE 3 END, N'Backups',
+                     N'Last full backup of ' + d.name + N' is ' + CAST(DATEDIFF(DAY, f.last_full, GETDATE()) AS nvarchar(10)) + N' days old (a full backup is expected every __FULLDAYS__ days)',
+                     CASE WHEN f.last_chain >= DATEADD(HOUR, -__MAXHOURS__, GETDATE()) THEN N'Differential and log backups are current, so the database can still be restored, but each restore needs a longer chain. Check why the scheduled full backup did not run.'
+                          ELSE N'Take a fresh full backup, and check the backup job.' END, N'backup', d.name, N'type', N'Full', NULL, NULL
+              FROM sys.databases d OUTER APPLY (SELECT MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) AS last_full, MAX(CASE WHEN b.type IN ('I', 'L') THEN b.backup_finish_date END) AS last_chain
+                                                FROM msdb.dbo.backupset b WHERE b.database_name = d.name AND b.type IN ('D', 'I', 'L')) f
+              WHERE d.database_id > 4 AND d.state = 0 AND d.source_database_id IS NULL AND f.last_full < DATEADD(HOUR, -__FULLHOURS__, GETDATE())
+              UNION ALL
+              -- the full is on time, but nothing (full or differential) for longer than allowed
+              SELECT 2, N'Backups', N'No full or differential backup of ' + d.name + N' for ' + CAST(DATEDIFF(HOUR, f.last_base, GETDATE()) AS nvarchar(10)) + N' hours',
+                     N'Differential backups keep the restore chain short. Check the differential backup job.', N'backup', d.name, N'type', N'Differential', NULL, NULL
+              FROM sys.databases d OUTER APPLY (SELECT MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) AS last_full, MAX(b.backup_finish_date) AS last_base
+                                                FROM msdb.dbo.backupset b WHERE b.database_name = d.name AND b.type IN ('D', 'I')) f
+              WHERE d.database_id > 4 AND d.state = 0 AND d.source_database_id IS NULL AND f.last_full >= DATEADD(HOUR, -__FULLHOURS__, GETDATE()) AND f.last_base < DATEADD(HOUR, -__MAXHOURS__, GETDATE())
               UNION ALL
               SELECT CASE WHEN l.last_log IS NULL THEN 3 ELSE 2 END, N'Backups', CASE WHEN l.last_log IS NULL THEN N'No log backup of ' + d.name + N' (recovery model ' + d.recovery_model_desc + N')'
                      ELSE N'Last log backup of ' + d.name + N' is ' + CAST(DATEDIFF(HOUR, l.last_log, GETDATE()) AS nvarchar(10)) + N' hours old' END,
@@ -275,7 +289,16 @@ public sealed class HealthCheckService
     /// UNIONing them fails with "Cannot resolve collation conflict". Pinning every such column to the current database's collation removes the problem on any server.
     /// </summary>
     /// <summary>The text that actually runs: shared fragments filled in and collations pinned.</summary>
-    internal static string Prepare(string sql) =>
+    internal static string Prepare(string sql, Alerts.AlertThresholds? t = null)
+    {
+        // the backup cadence from Monitor & AI settings (numbers only, so they cannot change the SQL)
+        var full = t?.FullBackupDays ?? 7; var max = t?.BackupMaxHours ?? 26;
+        sql = sql.Replace("__FULLDAYS__", full.ToString(CultureInfo.InvariantCulture)).Replace("__FULLHOURS__", ((int)BackupCadence.FullLimit(full).TotalHours).ToString(CultureInfo.InvariantCulture))
+                 .Replace("__MAXHOURS__", max.ToString(CultureInfo.InvariantCulture));
+        return PrepareCore(sql);
+    }
+
+    private static string PrepareCore(string sql) =>
         PinCollation(sql.Replace("__AZLATEST__", MonitorQueries.AzureLatest.Replace("__IGNORE__", MonitorQueries.IgnoreTable(null))));
 
     internal static string PinCollation(string sql) =>
@@ -295,7 +318,9 @@ public sealed class HealthCheckService
             if (onMaster) { report.Skipped.Add("Per-database checks: pick a database to run them (this connection points at master)."); return Finish(report); }
         }
         var checks = azure ? AzureChecks : ServerChecks;
-        await RunChecksAsync(report, checks, () => _targets.OpenAsync(t, azure ? database : null, ct), ct, null);
+        Alerts.AlertThresholds? thresholds = null;
+        if (_alerts is not null) { try { thresholds = await _alerts.GetAsync(ct); } catch (Exception ex) when (ex is not OperationCanceledException) { thresholds = null; } }
+        await RunChecksAsync(report, checks, () => _targets.OpenAsync(t, azure ? database : null, ct), ct, null, thresholds);
         return Finish(report);
     }
 
@@ -305,7 +330,7 @@ public sealed class HealthCheckService
         return report;
     }
 
-    private static async Task RunChecksAsync(HealthReport report, (string Name, string Sql)[] checks, Func<Task<Microsoft.Data.SqlClient.SqlConnection>> open, CancellationToken ct, string? scope)
+    private static async Task RunChecksAsync(HealthReport report, (string Name, string Sql)[] checks, Func<Task<Microsoft.Data.SqlClient.SqlConnection>> open, CancellationToken ct, string? scope, Alerts.AlertThresholds? thresholds = null)
     {
         Microsoft.Data.SqlClient.SqlConnection conn;
         try { conn = await open(); }
@@ -313,7 +338,7 @@ public sealed class HealthCheckService
         await using var _ = conn;
         foreach (var (name, sql0) in checks)
         {
-            var sql = Prepare(sql0);
+            var sql = Prepare(sql0, thresholds);
             try
             {
                 var sets = await SqlRunner.RunAsync(conn, sql, null, 60, 500, ct);

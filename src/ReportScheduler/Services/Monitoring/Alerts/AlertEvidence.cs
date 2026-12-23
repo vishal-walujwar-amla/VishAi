@@ -66,7 +66,7 @@ public static class AlertEvidenceRules
         var crit = userWorst >= t.BackupCritDays * 24;
         var names = gaps.OrderByDescending(Age).Select(g => g.Database).ToList();
         var shown = string.Join(", ", names.Take(3)) + (names.Count > 3 ? $" (+{names.Count - 3} more)" : "");
-        var title = gaps.Count == 1 ? $"No recent full backup of {names[0]}" : $"No recent full backup: {shown}";
+        var title = gaps.Count == 1 ? $"No recent full or differential backup of {names[0]}" : $"No recent full or differential backup: {shown}";
 
         var ev = new AlertEvidence
         {
@@ -91,7 +91,7 @@ public static class AlertEvidenceRules
         var sys = names.Where(IsSystemDb).ToList();
         ev.Note = "Databases created in the last " + ctx.BackupMaxHours + " h, read-only databases, snapshots, tempdb and availability-group databases whose backups are taken on another replica are not listed. Backup history is read for the last 400 days."
             + (sys.Count > 0 ? $" {string.Join(", ", sys)} {(sys.Count == 1 ? "is a system database" : "are system databases")}: master holds logins and server settings, msdb the jobs and backup history, model the template for new databases. They are cheap to back up and expensive to lose, but if a backup of them is deliberately not taken, add \"{string.Join(", ", sys)}\" to Ignored databases in Monitoring → Settings." : "");
-        return new AlertCandidate("backup", "backup", crit ? 2 : 1, title, $"{gaps.Count} database(s) without a full backup in {ctx.BackupMaxHours} h: {shown}. Open the alert for the list and what to do.", gaps.Count, ev);
+        return new AlertCandidate("backup", "backup", crit ? 2 : 1, title, $"{gaps.Count} database(s) without a full or differential backup in {ctx.BackupMaxHours} h: {shown}. Open the alert for the list and what to do.", gaps.Count, ev);
     }
 
     // ------------------------------------------------------------------ transaction log

@@ -572,7 +572,8 @@ public static class ZupEstimate
 }
 
 /// <summary>Facts about the target database read just before an upgrade; a null value means it could not be read.</summary>
-public sealed record DbFacts(long? SizeMb, bool Azure, int? LastFullBackupMinutesAgo, bool BackupHistoryReadable, int? OtherSessions);
+public sealed record DbFacts(long? SizeMb, bool Azure, int? LastFullBackupMinutesAgo, bool BackupHistoryReadable, int? OtherSessions,
+    int? LastDiffBackupMinutesAgo = null, int? LastLogBackupMinutesAgo = null);
 
 public static class ZupAdvice
 {
@@ -583,12 +584,24 @@ public static class ZupAdvice
         if (f.Azure) list.Add(("info", "Azure SQL Database keeps automatic backups: note the start time so you can restore to the moment before the upgrade if needed."));
         else if (!f.BackupHistoryReadable) list.Add(("info", "The backup history could not be read with this login. Make sure a recent full backup exists: a failed script is not rolled back automatically."));
         else if (f.LastFullBackupMinutesAgo is null) list.Add(("warning", "This database has no full backup on record. Take one before upgrading: a failed script is not rolled back automatically."));
-        else if (f.LastFullBackupMinutesAgo > 24 * 60) list.Add(("warning", $"The last full backup is {Ago(f.LastFullBackupMinutesAgo.Value)} old. Take a new one before upgrading: a failed script is not rolled back automatically."));
+        else
+        {
+            // The newest backup of any kind is the restore point: a weekly full with differentials and frequent log backups restores to the minute before the upgrade.
+            var newest = new[] { f.LastFullBackupMinutesAgo, f.LastDiffBackupMinutesAgo, f.LastLogBackupMinutesAgo }.Where(x => x.HasValue).Min()!.Value;
+            var chain = $"last full {Ago(f.LastFullBackupMinutesAgo.Value)}" + (f.LastDiffBackupMinutesAgo is { } d ? $", differential {Ago(d)}" : "") + (f.LastLogBackupMinutesAgo is { } l ? $", log {Ago(l)}" : "") + " ago";
+            if (f.LastLogBackupMinutesAgo is <= 60)
+                list.Add(("info", $"Point-in-time restore is possible ({chain}). Note the start time: the database can be restored to the moment before the upgrade."));
+            else if (newest <= 60) { }   // a backup was just taken
+            else if (newest <= 24 * 60)
+                list.Add(("info", $"The newest backup is {Ago(newest)} old ({chain}). Take a differential or log backup just before upgrading so recent changes are kept if you need to restore."));
+            else
+                list.Add(("warning", $"The newest backup is {Ago(newest)} old ({chain}). Take one before upgrading: a failed script is not rolled back automatically."));
+        }
         if (f.OtherSessions is > 0) list.Add(("warning", $"{f.OtherSessions} other connection(s) are using this database. Scripts may block them or be blocked: upgrade in a maintenance window."));
         if (estimateMs is > 30 * 60 * 1000) list.Add(("info", $"Plan a window of about {ZupNotify.Duration(estimateMs.Value)} for this upgrade."));
         if (libraryOutOfOrder) list.Add(("info", canManage ? "The script library is not in version order. Check the order, or use Arrange by version under Manage Upgrade Scripts." : "The script library is not in version order. Ask an administrator to check it."));
         return list;
     }
 
-    private static string Ago(int minutes) => minutes >= 2 * 24 * 60 ? $"{minutes / (24 * 60)} days" : $"{minutes / 60} hours";
+    private static string Ago(int minutes) => minutes >= 2 * 24 * 60 ? $"{minutes / (24 * 60)} days" : minutes >= 120 ? $"{minutes / 60} hours" : $"{minutes} min";
 }

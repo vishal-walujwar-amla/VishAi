@@ -33,6 +33,11 @@ public sealed class AlertThresholds
     public bool BackupAlerts { get; set; } = true;
     /// <summary>A database with no full or differential backup for this long is listed in the backup alert.</summary>
     public int BackupMaxHours { get; set; } = 26;
+    /// <summary>
+    /// How often a full backup is taken (7 = weekly). A full backup younger than this plus one day is never reported; differential and log backups
+    /// in between are what keep the restore point current (weekly full, differential every few hours, log every few minutes is a complete strategy).
+    /// </summary>
+    public int FullBackupDays { get; set; } = 7;
     /// <summary>...and the alert is critical when the oldest one is this many days without.</summary>
     public int BackupCritDays { get; set; } = 7;
     /// <summary>A log smaller than this is only reported when it is about to run out of room (a nearly full 2 MB msdb log is normal and grows by itself).</summary>
@@ -79,7 +84,7 @@ public sealed class AlertThresholds
         PleWarn = Math.Max(0, PleWarn); BlockedWarn = Math.Max(1, BlockedWarn); BlockedCrit = Math.Max(BlockedWarn, BlockedCrit);
         LongRunningWarnSec = Math.Max(10, LongRunningWarnSec); LongRunningCritSec = Math.Max(LongRunningWarnSec, LongRunningCritSec);
         OpenTranWarnSec = Math.Max(10, OpenTranWarnSec); DeadlocksWarn = Math.Max(1, DeadlocksWarn);
-        BackupMaxHours = Math.Clamp(BackupMaxHours, 1, 24 * 365); BackupCritDays = Math.Clamp(BackupCritDays, 1, 3650); LogMinSizeMb = Math.Clamp(LogMinSizeMb, 0, 1_000_000); LogMinHeadroomMb = Math.Clamp(LogMinHeadroomMb, 0, 1_000_000);
+        BackupMaxHours = Math.Clamp(BackupMaxHours, 1, 24 * 365); BackupCritDays = Math.Clamp(BackupCritDays, 1, 3650); FullBackupDays = Math.Clamp(FullBackupDays, 1, 366); LogMinSizeMb = Math.Clamp(LogMinSizeMb, 0, 1_000_000); LogMinHeadroomMb = Math.Clamp(LogMinHeadroomMb, 0, 1_000_000);
         SustainPolls = Math.Clamp(SustainPolls, 1, 20); CpuSustainPolls = Math.Clamp(CpuSustainPolls, 1, 20);
         ResolvePolls = Math.Clamp(ResolvePolls, 1, 20); OfflinePolls = Math.Clamp(OfflinePolls, 1, 20);
         if (Emails is { Length: > 1000 }) Emails = Emails[..1000];
@@ -179,7 +184,7 @@ public static class AlertRules
         if (t.BackupAlerts)
         {
             if (ctx?.BackupGaps is { } gaps) { if (AlertEvidenceRules.Backup(gaps, t, ctx) is { } bk) list.Add(bk); }      // names the databases
-            else if (Num("dbs_missing_backup") is { } nb && nb > 0) Add("backup", "backup", 1, $"{nb:0} database(s) without a recent full backup", m.TryGetValue("fleetBackupGaps_error", out var why) && why is not null ? $"The databases could not be listed ({why}). Open the server's Databases tab to see which ones." : "Open the server's Databases tab to see which ones, and check the backup jobs.", nb);
+            else if (Num("dbs_missing_backup") is { } nb && nb > 0) Add("backup", "backup", 1, $"{nb:0} database(s) without a recent full or differential backup", m.TryGetValue("fleetBackupGaps_error", out var why) && why is not null ? $"The databases could not be listed ({why}). Open the server's Databases tab to see which ones." : "Open the server's Databases tab to see which ones, and check the backup jobs.", nb);
             if (Num("failed_jobs_24h") is { } fj && fj > 0) Add("jobs", "jobs", 1, $"{fj:0} failed Agent job(s) in 24 h", "Open the server's Agent jobs panel.", fj);
         }
         if (t.AgentAlerts && m.TryGetValue("agent_status", out var agent) && string.Equals(agent?.ToString(), "Stopped", StringComparison.OrdinalIgnoreCase) && Num("agent_jobs_enabled") is { } enabledJobs and > 0)

@@ -550,7 +550,11 @@
     var f = c.facts || {}, facts = [];
     if (f.sizeMb != null) facts.push('size ' + (f.sizeMb >= 1024 ? (f.sizeMb / 1024).toFixed(1) + ' GB' : f.sizeMb + ' MB'));
     if (f.azure) facts.push('Azure SQL Database (automatic backups)');
-    else if (f.lastFullBackupMinutesAgo != null) facts.push('last full backup ' + ago(f.lastFullBackupMinutesAgo));
+    else if (f.lastFullBackupMinutesAgo != null) {
+      facts.push('last full backup ' + ago(f.lastFullBackupMinutesAgo));
+      if (f.lastDiffBackupMinutesAgo != null) facts.push('differential ' + ago(f.lastDiffBackupMinutesAgo));
+      if (f.lastLogBackupMinutesAgo != null) facts.push('log backup ' + ago(f.lastLogBackupMinutesAgo));
+    }
     if (f.otherSessions != null) facts.push(f.otherSessions + ' other connection(s)');
     return (t ? '<dt>Estimated time</dt><dd id="zu-estimate">' + t + '</dd>' : '') + (facts.length ? '<dt>Database details</dt><dd class="small">' + esc(facts.join(' · ')) + '</dd>' : '');
   }

@@ -394,8 +394,12 @@ public sealed class ZupService
         var size = await One("SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.database_files");
         var azure = await One("SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)") is int e && e == 5;
         var backup = azure ? null : await One("SELECT DATEDIFF(MINUTE, MAX(backup_finish_date), GETDATE()) FROM msdb.dbo.backupset WHERE database_name = DB_NAME() AND type = 'D'");
+        // differential and log backups after that full count too: with them the database restores to the minute before the upgrade
+        var diff = azure || backup is not int ? null : await One("SELECT DATEDIFF(MINUTE, MAX(backup_finish_date), GETDATE()) FROM msdb.dbo.backupset WHERE database_name = DB_NAME() AND type = 'I'");
+        var log = azure || backup is not int ? null : await One("SELECT DATEDIFF(MINUTE, MAX(backup_finish_date), GETDATE()) FROM msdb.dbo.backupset WHERE database_name = DB_NAME() AND type = 'L'");
         var sessions = await One("SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id = DB_ID() AND is_user_process = 1 AND session_id <> @@SPID AND ISNULL(program_name, '') NOT LIKE 'VishAi%'");
-        return new DbFacts(size is long l ? l : null, azure, backup is int m ? m : null, !Equals(backup, "error"), sessions is int n ? n : null);
+        return new DbFacts(size is long l ? l : null, azure, backup is int m ? m : null, !Equals(backup, "error"), sessions is int n ? n : null,
+            diff is int di ? di : null, log is int lg ? lg : null);
     }
 
     public async Task<object> CheckAsync(string? connRef, string? database, CancellationToken ct, bool canManage = true, int? projectId = null)
@@ -438,7 +442,7 @@ public sealed class ZupService
                 exclusions = savedPlan.Exclusions.Where(e => revs.TryGetValue(e.Key, out var r) && r.Id == e.Value.RevisionId).ToDictionary(e => e.Key, e => new { e.Value.Batches, e.Value.Reason }),
                 warnings = ZupProjectPlan.Warnings(savedPlan, lib.Select(x => (x.Id, x.FileName, x.Enabled, revs.GetValueOrDefault(x.Id)?.Id)).ToList(), post.Select(x => x.Id).ToHashSet())
             },
-            facts = new { facts.SizeMb, facts.Azure, facts.LastFullBackupMinutesAgo, facts.OtherSessions },
+            facts = new { facts.SizeMb, facts.Azure, facts.LastFullBackupMinutesAgo, facts.LastDiffBackupMinutesAgo, facts.LastLogBackupMinutesAgo, facts.OtherSessions },
             advice = ZupAdvice.For(facts, proposedMs, outOfOrder, canManage).Select(a => new { level = a.Level, text = a.Text }),
             instance = await InstanceNameAsync(connRef!, ct), database = database!.Trim(), server = fp.Split('|')[0],
             query = v?.Query, orderedBy = v?.OrderedBy, version = v is null ? null : new { versionName = v.VersionName, descriptions = v.Descriptions }, versionError,

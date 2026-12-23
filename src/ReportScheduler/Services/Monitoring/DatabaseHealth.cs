@@ -296,14 +296,8 @@ public sealed class DatabaseHealthService
         // Backups: SQL Server only (Azure SQL backs itself up), never for tempdb/model, and only when the history could be read.
         if (platform == SqlPlatform.OnPrem && online && !isTemp && !isModel && i.BackupKnown)
         {
-            var lastBase = new[] { i.LastFull, i.LastDiff }.Where(d => d.HasValue).Select(d => d!.Value).DefaultIfEmpty(DateTime.MinValue).Max();
-            if (i.LastFull is null) Flag(2, "No full backup recorded");
-            else
-            {
-                var age = now - i.LastFull.Value;
-                if (age.TotalDays > 7) Flag(2, $"Last full backup {age.TotalDays:0} days ago");
-                else if (age.TotalHours > 26 && (now - lastBase).TotalHours > 26) Flag(1, $"Last full backup {age.TotalHours:0} h ago");
-            }
+            // judged against the full backup interval (weekly by default) and the differentials in between, never against a day
+            foreach (var (sev, text) in BackupCadence.Judge(i.LastFull, i.LastDiff, i.LastLog, now, t.FullBackupDays, t.BackupMaxHours)) Flag(sev, text);
             if (i.Recovery == "FULL" && !i.Name.Equals("master", StringComparison.OrdinalIgnoreCase) && i.LastFull is not null && (i.LastLog is null || (now - i.LastLog.Value).TotalHours > 24))
                 Flag(1, i.LastLog is null ? "FULL recovery but no log backup recorded: the log cannot truncate" : $"No log backup for {(now - i.LastLog.Value).TotalHours:0} h (FULL recovery)");
         }

@@ -3,6 +3,11 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Fixed 2026-12-23: no "last full backup" warning for a weekly full + differential + log strategy
+- The Health check warned once a full backup was 2 days old, and the database list flagged a full older than 7 days as critical (every Sunday before the new full) and ignored differentials there. The owner's strategy (full Sunday, differential every 3 h, log every 5 min) restores to any minute, so that was noise.
+- One rule now (`Services/Monitoring/BackupCadence.cs`): a full is on time until the full backup interval (new setting "A full backup is taken every (days)", default 7, Monitor & AI settings) plus a day; a missed full is a warning while differentials/logs continue, critical when they stopped. Used by the database list, the Health check query and (through differential/log ages) the ZnodeUpgrade advice, which now says point-in-time restore is possible instead of "take a new full backup" (kit copy updated too). The backup alert already counted differentials; only its wording said "full backup".
+- Tests: `BackupCadenceTests` (pure + Health check SQL), `BackupCadenceLocalDbTests` (real full/diff/log backups on LocalDB with aged history), updated `UsersAndMonitoringTests`, `AlertEvidenceTests`, `ZnodeUpgradeTests` (app and kit).
+
 ## Fixed 2026-12-23: DBA backups from the server page
 
 - Guardrails (guard-001 locked every server) refused **Back up a database** with "Changes are switched off". Backups and backup verification change no data, so they now run on any server (`WriteRequest.NoDataChange`, `ActionDef.ChangesData`); still previewed, confirmed, checked for forbidden/destructive SQL and audited. Everything else still needs Allow changes.
