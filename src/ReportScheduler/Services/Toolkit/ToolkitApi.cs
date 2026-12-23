@@ -5,7 +5,7 @@ using ReportScheduler.Services.Monitoring;
 
 namespace ReportScheduler.Services.Toolkit;
 
-public sealed record ToolkitRunBody(string? Ref, string? Database, string? Sql, bool AllowChanges);
+public sealed record ToolkitRunBody(string? Ref, string? Database, string? Sql, bool AllowChanges, string? ConfirmText = null);
 /// <summary>One server and one database to run on (null database: the server's default).</summary>
 public sealed record ToolkitTarget(string? Ref, string? Database);
 /// <summary>Many targets: either <see cref="Targets"/> (server and database pairs) or <see cref="Refs"/> with one <see cref="Database"/> for all.</summary>
@@ -275,7 +275,7 @@ public static class ToolkitApi
             if (t is null) return Results.NotFound(new { error = "That server is not available to you." });
             using var op = tracker.BeginFor(http, "toolkit-run:" + t.Name, $"Running your statement on {t.Name}", "query");
             op.Report(message: "The server is executing it. Results appear when the last batch finishes.");
-            var result = await console.RunOnAsync(http.User.Identity?.Name, t, body.Database, body.Sql ?? "", body.AllowChanges, ct);
+            var result = await console.RunOnAsync(http.User.Identity?.Name, t, body.Database, body.Sql ?? "", body.AllowChanges, ct, http.User, body.ConfirmText);
             if (result.Error is not null) op.Fail(result.Error);
             return Results.Ok(result);
         });

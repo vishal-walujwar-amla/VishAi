@@ -184,7 +184,7 @@ public sealed class SjRunner
     {
         step.BatchesDone = 0; step.RowsAffected = 0;
         if (SjLogic.CheckScript(step.Seq, step.Script, step.TargetDb).FirstOrDefault(i => i.Blocking) is { } refused) return ("check", "The script cannot run: " + refused.Text + " Nothing was run.", null, null);
-        if (await _svc.GateAsync(step.TargetRef, CancellationToken.None) is { } gate) return ("check", gate + " Nothing was run.", null, null);
+        if (await _svc.GateAsync(step.TargetRef, CancellationToken.None, step.TargetDb, step.Script, "script job", audited: true) is { } gate) return ("check", "Guardrails: " + gate + " Nothing was run.", null, null);
         var a = PmLogic.Analyze(step.Script);
         var blockers = ZupAtomic.Blockers(a);
 

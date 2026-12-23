@@ -165,7 +165,10 @@ public static class VishAiApi
         api.MapPost("/settings", async (HttpContext http, VishAiSettingsBody b, VishAiService svc, CancellationToken ct) =>
         {
             if (!CanTeach(http)) return Denied();
-            await svc.SaveSettingsAsync(new VishAiSettings { Enabled = b.Enabled, Name = b.Name ?? "", Organisation = b.Organisation ?? "", Instructions = b.Instructions, WebSearch = b.WebSearch }, ct);
+            // Guardrails: only an administrator can switch web search on (it sends the question to a search engine through the AI service).
+            var webSearch = b.WebSearch && (http.User.IsInRole("Admin") || (await svc.GetSettingsAsync(ct)).WebSearch);
+            if (b.WebSearch && !webSearch) return Results.Json(new { error = "Only an administrator can switch web search on." }, statusCode: StatusCodes.Status403Forbidden);
+            await svc.SaveSettingsAsync(new VishAiSettings { Enabled = b.Enabled, Name = b.Name ?? "", Organisation = b.Organisation ?? "", Instructions = b.Instructions, WebSearch = webSearch }, ct);
             return Results.Ok(new { ok = true });
         });
     }

@@ -16,7 +16,7 @@ public static class ZupApi
     public static async Task<List<object>> InstancesAsync(ServerVault vault, MonitorTargets targets, MigrationConnectionStore saved, AppDbContext db, HttpContext http, CancellationToken ct)
     {
         var list = new List<object>();
-        if (await targets.GetAsync(MonitorTargets.SchedulerDbId, ct) is { } own) list.Add(new { @ref = "m:0", name = own.Name, group = "Registered servers", host = own.Server });
+        // Guardrails: the application's own connection (m:0) is never offered as a place to run scripts; register the server to use its other databases.
         foreach (var t in await db.TargetDatabases.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.Name).ToListAsync(ct))
             if (await targets.GetAsync(t.Id, ct) is { } tt) list.Add(new { @ref = "m:" + t.Id, name = tt.Name, group = "Registered servers", host = tt.Server });
         var rights = await vault.RightsAsync(http.User.Identity?.Name, http.User.IsInRole("Admin"), ct);
@@ -195,8 +195,11 @@ public static class ZupApi
         // ---- runs
         api.MapPost("/runs/validate", async (ZupRunBody b, ZupService svc, CancellationToken ct) => Results.Ok(await svc.ValidateAsync(b, ct)));
 
-        api.MapPost("/runs", async (ZupRunBody b, ZupService svc, HttpContext http, CancellationToken ct) =>
+        api.MapPost("/runs", async (ZupRunBody b, ZupService svc, ReportScheduler.Services.Guardrails.WriteGate gate, HttpContext http, CancellationToken ct) =>
         {
+            // Guardrails: lock switch, application database, vault grant, Allow changes, and the database name typed for a production server.
+            var g = await gate.CheckAsync(new("ZnodeUpgrade", b.Ref ?? "", b.Database, null, http.User, null, b.ConfirmText, Summary: "start run"), ct);
+            if (!g.Allowed) return Results.Json(g.ToJson(), statusCode: StatusCodes.Status409Conflict);
             var (id, errors, warnings) = await svc.CreateRunAsync(b, http.User.Identity?.Name, ct);
             return id is not null ? Results.Ok(new { id, warnings }) : Results.BadRequest(new { error = errors.FirstOrDefault(), errors, warnings });
         });

@@ -156,8 +156,9 @@ public sealed class ZupDbOps
 {
     private readonly AppDbContext _db; private readonly ZupService _svc; private readonly ConnectionProtector _protector; private readonly IBackgroundJobClient _jobs; private readonly MonitorAuditor _audit;
 
-    public ZupDbOps(AppDbContext db, ZupService svc, ConnectionProtector protector, IBackgroundJobClient jobs, MonitorAuditor audit)
-    { _db = db; _svc = svc; _protector = protector; _jobs = jobs; _audit = audit; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public ZupDbOps(AppDbContext db, ZupService svc, ConnectionProtector protector, IBackgroundJobClient jobs, MonitorAuditor audit, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _svc = svc; _protector = protector; _jobs = jobs; _audit = audit; _gate = gate; }
 
     public sealed record ServerInfo(int Edition, int Major, string? DataDir, string? LogDir, string? BackupDir)
     {
@@ -284,6 +285,11 @@ public sealed class ZupDbOps
         if (!MonitorTargets.IsValidDatabaseName(b.Target) || b.Target!.Trim() is "master" or "model" or "msdb" or "tempdb") throw new ZupException("Choose the database to restore into.");
         var target = b.Target!.Trim();
         if (!string.Equals((b.TypedName ?? "").Trim(), target, StringComparison.Ordinal)) throw new ZupException($"Type the database name {target} to confirm the restore.");
+        if (_gate is not null)
+        {
+            var d = await _gate.CheckAsync(new("ZnodeRestore", b.Ref ?? "", target, $"RESTORE DATABASE [{target}]", null, user, Confirmed: true, Summary: b.Replace ? "replace existing" : "new database"), ct);
+            if (!d.Allowed) throw new ZupException(d.Message);
+        }
         await using var c = await _svc.OpenAsync(b.Ref, "master", ct);
         var si = await ServerInfoAsync(c, ct);
         if (si.Azure) throw new ZupException("Azure SQL Database cannot restore native backups.");
@@ -369,8 +375,9 @@ public sealed class ZupDbOpJob
     private readonly AppDbContext _db; private readonly ZupService _svc; private readonly ConnectionProtector _protector; private readonly IServiceScopeFactory _scopes;
     private readonly MonitorAuditor _audit; private readonly ILogger<ZupDbOpJob> _log;
 
-    public ZupDbOpJob(AppDbContext db, ZupService svc, ConnectionProtector protector, IServiceScopeFactory scopes, MonitorAuditor audit, ILogger<ZupDbOpJob> log)
-    { _db = db; _svc = svc; _protector = protector; _scopes = scopes; _audit = audit; _log = log; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public ZupDbOpJob(AppDbContext db, ZupService svc, ConnectionProtector protector, IServiceScopeFactory scopes, MonitorAuditor audit, ILogger<ZupDbOpJob> log, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _svc = svc; _protector = protector; _scopes = scopes; _audit = audit; _log = log; _gate = gate; }
 
     private sealed record Secret(string Target, string? CredentialName, string? Sas, bool IsUrl = true);
 
@@ -388,6 +395,12 @@ public sealed class ZupDbOpJob
             return;
         }
         await _db.Entry(op).ReloadAsync(CancellationToken.None);
+        if (op.Kind != "Backup" && _gate is not null)
+        {
+            // checked again when it runs: the lock switch or Allow changes may have changed since it was queued
+            var d = await _gate.CheckAsync(new("ZnodeRestore", op.ConnRef, op.DatabaseName, $"RESTORE DATABASE [{op.DatabaseName}]", null, op.CreatedBy, Confirmed: true, Summary: "op " + op.Id), CancellationToken.None);
+            if (!d.Allowed) { await FinishAsync(op, "Failed", d.Message, null); return; }
+        }
         var percent = 0;
         using var beat = new CancellationTokenSource();
         var reporter = ReportAsync(id, () => percent, beat.Token);

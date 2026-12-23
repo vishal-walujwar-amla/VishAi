@@ -162,6 +162,10 @@ builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.Traffi
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>());
 builder.Services.AddHttpClient("traffic-geoip", c => c.Timeout = TimeSpan.FromMinutes(3));
 builder.Services.AddScoped<MonitorAuditor>();
+ReportScheduler.Services.Guardrails.AbuseLimits.AddAbuseLimits(builder.Services);
+builder.Services.AddSingleton<ReportScheduler.Services.Guardrails.GuardState>();
+builder.Services.AddScoped<ReportScheduler.Services.Guardrails.WriteGate>();
+builder.Services.AddHostedService<ReportScheduler.Services.Guardrails.AuditSealer>();
 builder.Services.AddScoped<QueryConsole>();
 builder.Services.AddScoped<ReportScheduler.Services.Toolkit.ServerVault>();
 builder.Services.AddScoped<ReportScheduler.Services.Toolkit.ToolkitStore>();
@@ -403,6 +407,9 @@ app.UseVishAiCompression();
 app.UseStaticFiles(Performance.StaticFiles());
 app.UseRouting();
 app.UseAuthentication();
+// Guardrails: per-person rate limits, then the request header on every changing API call (one place for every API).
+app.UseRateLimiter();
+ReportScheduler.Services.Guardrails.AbuseLimits.UseRequestHeaderCheck(app);
 // Viewers are read-only: the rules live in ViewerAccess (unit-tested). Checked for every request before any page or endpoint runs.
 app.Use(async (ctx, next) =>
 {
@@ -443,6 +450,7 @@ app.MapInsightsApi();
 ReportScheduler.Services.Dba.DbaIntelApi.MapDbaIntelApi(app);
 app.MapPrefsApi();
 ReportScheduler.Services.Operations.JobMaintenanceApi.MapJobMaintenanceApi(app);
+ReportScheduler.Services.Guardrails.GuardrailsApi.MapGuardrailsApi(app);
 app.MapToolkitApi();
 ReportScheduler.Services.Migration.MigrationApi.MapMigrationApi(app);
 ReportScheduler.Services.Migration.MigrationRunApi.MapMigrationRunApi(app);
@@ -464,7 +472,10 @@ app.MapHangfireDashboard("/hangfire", new DashboardOptions
 {
     DashboardTitle = "Report Scheduler · Jobs",
     AppPath = "/",
-    Authorization = new[] { new HangfireDashboardAuthFilter() }
+    Authorization = new[] { new HangfireDashboardAuthFilter() },
+    // Guardrails: the job monitor only shows jobs. Deleting, re-queueing or triggering a job there would skip the app's audit trail and
+    // approvals (a script job or upgrade must only run through its page); Admin › Background jobs offers the audited maintenance.
+    IsReadOnlyFunc = _ => true
 }).RequireAuthorization();
 
 await app.RunAsync();

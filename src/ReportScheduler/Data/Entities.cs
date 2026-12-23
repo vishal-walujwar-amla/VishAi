@@ -683,6 +683,29 @@ public class MigrationConnection
     public string? Note { get; set; }
     public string? CreatedBy { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Guardrails: a saved connection is only written to when an administrator ticked this (off by default).</summary>
+    public bool AllowChanges { get; set; }
+}
+
+/// <summary>Application-wide guardrail settings (one row, Id 1): the "Lock all changes" switch and the protected audit-chain key.</summary>
+public class GuardSettingsRow
+{
+    public int Id { get; set; }
+    public bool ChangesLocked { get; set; }
+    public string? LockReason { get; set; }
+    public string? LockedBy { get; set; }
+    public DateTime? LockedUtc { get; set; }
+    /// <summary>Random key for the audit hash chain, protected with Data Protection (used when Guard:AuditKey is not configured).</summary>
+    public string? AuditKeyProtected { get; set; }
+}
+
+/// <summary>Production label of a target (m:N / v:N / c:N). No row = the safe default (production; a vault entry follows its Environment text).</summary>
+public class GuardTargetLabel
+{
+    public string Ref { get; set; } = "";
+    public bool Production { get; set; }
+    public string? UpdatedBy { get; set; }
+    public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
 }
 
 public class MigrationPlanRow

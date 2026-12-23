@@ -41,6 +41,7 @@ public sealed partial class FixService
         var name = CopyName(f!.ProcName, c!.Version);
         var full = ProfilerText.Quote(f.SchemaName, name);
         var def = SpModule.RenamedCopy(c.ProposedDefinition, f.SchemaName, name) ?? throw new InvalidOperationException("Could not prepare the copy.");
+        if (await GuardAsync(t!, "copy", def, user, f.Id, ct) is { } refused) return (false, refused, null);
         await using var conn = await _conns.OpenAsync(t!, ct, ProfilerText.AppName + " Deploy");
         await using (var chk = new SqlCommand("SELECT OBJECT_DEFINITION(OBJECT_ID(@n))", conn)) { chk.Parameters.AddWithValue("@n", full); if (await chk.ExecuteScalarAsync(ct) is string existing)
             return SpModule.Hash(existing) == SpModule.Hash(def) ? (true, $"{f.SchemaName}.{name} already exists with this candidate.", name) : (false, $"{f.SchemaName}.{name} exists with different text; drop it first.", name); }
@@ -67,6 +68,7 @@ public sealed partial class FixService
         if (err is not null) return (false, err);
         var copies = await _db.ProfilerDeployments.AsNoTracking().Where(d => d.FixId == f!.Id && d.Kind == "copy" && d.Outcome == "Copy created").Select(d => d.BackupName!).Distinct().ToListAsync(ct);
         if (copies.Count == 0) return (false, "This fix has not created a copy.");
+        if (await GuardAsync(t!, "drop-copy", null, user, f!.Id, ct) is { } refused) return (false, refused);
         await using var conn = await _conns.OpenAsync(t!, ct, ProfilerText.AppName + " Deploy");
         var dropped = new List<string>();
         foreach (var full in copies)

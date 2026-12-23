@@ -425,7 +425,7 @@ public class TuningAdvisorTests : IDisposable
         await db.SaveChangesAsync();
         var empty = new ConfigurationBuilder().Build();
         var saved = await new AiConfig(db, _protector, empty).GetAsync(default);
-        Assert.Equal("sk-ant-saved-key-0123456789", saved.ApiKey); Assert.Equal("claude-opus-5-5", saved.Model); Assert.False(saved.RedactLiterals);
+        Assert.Equal("sk-ant-saved-key-0123456789", saved.ApiKey); Assert.Equal("claude-opus-5-5", saved.Model); Assert.True(saved.RedactLiterals);   // guardrails: always redacted, whatever was saved
 
         var overridden = await new AiConfig(db, _protector, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ai:ApiKey"] = "sk-ant-from-config-0123456789" }).Build()).GetAsync(default);
         Assert.Equal("sk-ant-from-config-0123456789", overridden.ApiKey);

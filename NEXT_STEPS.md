@@ -13,6 +13,14 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Guardrails (built 2026-12-23) — do first after deploying
+- **Every server is locked after the upgrade** (migration `guard-001`). An administrator opens Admin › Guardrails and ticks Allow changes (typing the server name) on each server that upgrades, migrations, script jobs, DBA actions or the console may change; mark dev/test servers as not production so they do not ask for the database name.
+- Set `Guard:AuditKey` (32 random bytes, base64) as an environment variable / secret **outside** the database, before many audit rows are sealed (changing it later makes earlier rows fail verification). Docker: add it to the env-file.
+- Acceptance: Admin › Guardrails › Check the audit trail says Intact; a console change on a production server asks for the database name; Lock all changes refuses every module.
+- QA scripts to adapt: `tests/qa/qa_znode_upgrade.py`, `qa_znode_flow.py`, `qa_post_migration.py` select `m:0`. Register the LocalDB server via `/Databases/Edit` with Allow changes (as `qa_script_jobs.py` does) and use its `m:` reference.
+- Port the guardrails into `modules/ZnodeUpgradeKit` (its own copies of ZnodeUpgrade/PostMigration/ScriptJobs have no write gate).
+- Possible next: a "changes locked" banner on every page, per-module gate statistics on the Dashboard, `Guard:AuditKey` rotation (re-seal under a new key with a recorded hand-over row).
+
 ## Traffic speed + Azure SQL DBA (2026-12-22, later)
 - Acceptance (traffic): open Monitoring › Database traffic, All servers, 24 h: loads in a few seconds after the roll-up caught up (Docker log: no "Slow request ... /api/monitor/traffic" over 5 s; `SELECT FromUtc, ToUtc FROM rpt.TrafficRollup` covers the kept history). If the application database is still overloaded, look at what else runs on ACL-417 (THREADPOOL and PAGEIOLATCH waits were high before this change).
 - Acceptance (Azure): register an Azure SQL Database (or its server's master) in DBA Intelligence with monitoring on; the instance page shows Backups (Azure automated), Database space, Performance, Blocking, Deadlocks, Queries, Indexes, Config as Supported/OK. Check the `sys.dm_database_backups` columns and the deadlock telemetry read on a real server; grant `##MS_ServerStateReader##` in master for deadlocks, or run `AzureSqlAdvice.DeadlockSetup` per database.

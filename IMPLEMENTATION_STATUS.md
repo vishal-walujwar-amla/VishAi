@@ -1,7 +1,36 @@
-﻿# IMPLEMENTATION_STATUS
+# IMPLEMENTATION_STATUS
 
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
+
+## Completed 2026-12-23: Traffic filter fix, measures tick list, colour themes
+
+- Database traffic: the filter card clipped the Servers & databases drop-down (the reported "filter not working"); fixed (`traffic.css` `.trf-filters`). Databases can be picked by hand after Untick all, half-ticked servers, search + Only matching. Measure is now a tick list with All measures and Size by; ticked measures show on the globe, flows and tooltips.
+- Six colour themes (`wwwroot/css/themes.css`, header menu). Dark-mode fixes: Security investigation panels (verdict, What to do next, tables), Bootstrap light helpers, outline buttons, status colours, Nexus button, traffic severity badges.
+- Tests: `qa_themes.py` 10/10 (66 pages x 6 themes, contrast >= 3:1), `qa_traffic.py` 78/78, `qa_smoke.py` 92/93 (`/Dba/Instance?id=0` 404 resource, existing).
+
+## Fixed 2026-12-23: DBA deadlocks missed on busy SQL Servers
+
+- `system_health`'s ring buffer XML is capped (about 4 MB, `truncated="1"`) and then leaves out the newest deadlocks; the collector read only that. `DeadlocksAsync` now also reads the event files (`DbaCollectionService.ReadDeadlockFilesAsync`), merged by key.
+- The time filter must be `CAST(timestamp_utc AS datetime2) >= @since`: a bare `timestamp_utc` predicate returned 0 of 14 rows on SQL Server 2019 (pushed into the file reader).
+- `A_real_deadlock_is_read_stored_once_and_alerted` waits up to 150 s (file dispatch latency 120 s). Tests: DbaPerf* + Guardrails 85/85.
+
+## Completed 2026-12-23: Guardrails (write gate, tamper-evident audit, abuse limits, AI scrubbing)
+- Asked: "implement guard rail, I don't want any vulnerable activity from this tool or in this tool". The owner chose all four layers and "Lock everything" for existing servers.
+- **Write gate** (`Services/Guardrails/WriteGate.cs`, `SqlRisk.cs`).
+  - Wired into console, Toolkit, kill, DBA actions, AI apply, ZnodeUpgrade (start with typed database + every job start + restore), Post Migration (start + every script), script jobs (approval check + every step), DB Migration (approve + every attempt), CSV import, Profiler apply/rollback/copy/drop.
+  - Order: lock switch, unknown target, application database (`m:0`, same server+database, or VishAi fingerprint), vault grant, Allow changes, forbidden SQL (also hidden in dynamic SQL / brackets / joined strings), typed name for production or destructive.
+  - Audit row is written before the change; the change is refused if it cannot be written.
+- **Admin › Guardrails** (`/Admin/Guardrails`, `/api/admin/guardrails`, `admin-guardrails.js`): Lock all changes (typed LOCK/UNLOCK), Allow changes + production per registered server / vault entry / saved connection (typed name to loosen), audit chain check, recent decisions.
+- **Tamper-evident audit** (`AuditChain.cs`): RowHash HMAC chain on MonitorAudit, AzsAudit, ProfilerFixEvents (`AuditSealer`, 15 s, stops at rows younger than 5 s); triggers refuse UPDATE/DELETE; foreign keys block TRUNCATE; heads in `rpt.GuardAuditHeads`. Key `Guard:AuditKey`, else a stored protected key.
+- **Abuse limits** (`AbuseLimits.cs`): rate limits (sign-in 10/min per IP, AI 20, console 30, heavy reports 30, mail 5, any API 600 per user per minute, 429 JSON). One middleware requires `X-VishAi-Request` on every changing API call; `site.js` adds it. Hangfire dashboard read-only.
+- **AI** (`AiScrub.cs`): literals always redacted (setting can't turn it off); secrets scrubbed from chat question/history; literals + secrets scrubbed from selected text, fleet errors, assistant SQL/errors; web search only switchable by an administrator.
+- Migration `guard-001-guardrails`: GuardSettings/GuardTargets/GuardAuditHeads/GuardAuditPins, `MigrationConnections.AllowChanges`, **Allow changes off on every registered server and vault entry**, RowHash + triggers.
+- `m:0` no longer listed as a ZnodeUpgrade / Post Migration / script-job target.
+- Docs: `docs/guardrails/README.md`, README Safety, CLAUDE.md section.
+- Found by the full suite: EF Core inserts with `OUTPUT`, which SQL Server refuses on a table with triggers, so every audit write would have failed (MonitorAuditor hid it). The three audit tables are now mapped with `HasTrigger(...)`; `GuardrailsLocalDbTests` writes all three through EF. `MaintenanceLocalDbTests` backdated an audit row: it now switches the trigger off around that, as only a database owner could.
+- Tests: guardrails 80/80. Browser `qa_guardrails.py` 26/26, `qa_sanity.py` 19/19, `qa_smoke.py` 92/93 (`/Dba/Instance?id=0` answers 404 for a server without a DBA profile; that is existing behaviour, not a guardrail).
+- Not done: the Znode UpgradeKit copy has no guardrails; `qa_znode_upgrade.py`, `qa_znode_flow.py` and `qa_post_migration.py` still pick `m:0` and need a registered LocalDB server with Allow changes.
 
 ## Completed 2026-12-22 (evening): traffic page never stalls; security fixes; DBA metric index
 - Asked: the traffic page still said "too busy" and was not usable; check the code for vulnerabilities; fresh build to Docker and git.

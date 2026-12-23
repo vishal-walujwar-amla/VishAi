@@ -122,6 +122,8 @@ qa.check(p.locator("#trf-side-dbs .trf-io .rq").count() >= 1, "each database sho
 qa.check(not p.locator("#trf-pick-panel").is_visible(), "the closed checklist draws nothing under its button")
 p.click("#trf-pick-btn"); p.wait_for_timeout(300)
 qa.check(p.locator("#trf-pick-panel").is_visible(), "the checklist opens")
+_cov = p.evaluate("""() => { const l = document.querySelector('#trf-pick-list .trf-pick-row'); if (!l) return 'no row'; const r = l.getBoundingClientRect(); const t = document.elementFromPoint(r.left + 30, r.top + r.height / 2); return document.getElementById('trf-pick-panel').contains(t) ? 'ok' : (t ? t.tagName + '.' + t.className : 'nothing'); }""")
+qa.check(_cov == "ok", f"the open checklist is drawn on top, not clipped or covered ({_cov})")
 qa.check(p.locator("#trf-pick-panel .trf-pick-row.srv input[type=checkbox]").count() == len(cfg.get("servers", [])), "the checklist has a box per server")
 _dbboxes = p.locator("#trf-pick-panel .trf-pick-row.db input[type=checkbox]")
 qa.check(_dbboxes.count() >= 1, f"the checklist lists the databases ({_dbboxes.count()})")
@@ -137,6 +139,31 @@ p.wait_for_timeout(800)
 qa.check("Showing" in p.inner_text("#trf-pick-btn"), f"the filter button says what is shown ({p.inner_text('#trf-pick-btn')!r})")
 p.click("#trf-pick-panel [data-pick=all]"); p.wait_for_timeout(1500)
 qa.check(p.inner_text("#trf-pick-btn").strip() == "Servers & databases: All", "Show all ticks everything again")
+# picking databases by hand: untick everything, then tick one database
+p.click("#trf-pick-panel [data-pick=none]"); p.wait_for_timeout(1500)
+_db1 = p.locator("#trf-pick-list .trf-pick-row.db input[type=checkbox]").first
+qa.check(_db1.is_enabled() and not _db1.is_checked(), "after Untick all every database box can still be ticked")
+_k1 = _db1.get_attribute("data-hide-key")
+with p.expect_response(lambda r: "/api/monitor/traffic?" in r.url, timeout=30000) as _resp:
+    _db1.check()
+_r1 = _resp.value.json().get("report", {})
+_keys = {f"{x['targetId']}:{x['database']}".lower() for x in _r1.get("databases", [])}
+qa.check(_k1.lower() in _keys and len(_keys) == 1, f"ticking one database by hand shows exactly that database ({sorted(_keys)})")
+p.wait_for_timeout(800)
+_srvbox = p.locator("#trf-pick-list input[data-hide-key='" + _k1.split(':')[0] + "']")
+_ndb = p.locator("#trf-pick-list .trf-pick-srv:has(input[data-hide-key='" + _k1.split(':')[0] + "']) .trf-pick-row.db input").count()
+qa.check(_srvbox.evaluate("e => e.indeterminate") if _ndb > 1 else _srvbox.is_checked(), f"its server box is half ticked (or fully, with one database: {_ndb})")
+# search and Only matching
+_name = _k1.split(":", 1)[1]
+p.click("#trf-pick-panel [data-pick=all]"); p.wait_for_timeout(1500)
+p.fill("#trf-pick-find", _name); p.wait_for_timeout(200)
+_vis = p.locator("#trf-pick-list .trf-pick-row.db:visible").count()
+qa.check(_vis >= 1 and p.locator("#trf-pick-match").is_visible(), f"the search narrows the list ({_vis} shown) and offers Only matching")
+with p.expect_response(lambda r: "/api/monitor/traffic?" in r.url, timeout=30000) as _resp:
+    p.click("#trf-pick-match")
+_names = {x["database"].lower() for x in _resp.value.json().get("report", {}).get("databases", [])}
+qa.check(_names and all(_name.lower() in n for n in _names), f"Only matching keeps the found databases ({sorted(_names)})")
+p.fill("#trf-pick-find", ""); p.click("#trf-pick-panel [data-pick=all]"); p.wait_for_timeout(1500)
 p.keyboard.press("Escape"); p.mouse.click(5, 5); p.wait_for_timeout(300)
 # ---- a busy application database (503) leaves the page usable and retries on its own
 _busy = {"n": 0}
@@ -162,9 +189,18 @@ p.unroute("**/api/monitor/traffic?*")
 qa.take_errors()   # the 503 above was injected on purpose
 qa.check(p.locator("#trf-status tbody tr").count() >= 1, "collection status per server")
 qa.check(p.locator("#trf-sankey svg, #trf-sankey .trf-empty").count() == 1, "source -> server -> database diagram (or its empty state)")
-p.select_option("#trf-metric", "cpuMs")
-p.wait_for_timeout(300)
-qa.check("CPU" in p.inner_text("#trf-map-sub"), "switching the measure redraws the map")
+p.click("#trf-mpick-btn"); p.wait_for_timeout(200)
+p.click("#trf-mpick-panel [data-mpick=all]"); p.wait_for_timeout(500)
+qa.check(p.locator("#trf-mpick-list input[data-metric]:checked").count() == 7, "All measures ticks every measure")
+qa.check(p.inner_text("#trf-mpick-btn").strip() == "Measures: All", f"the measure button says All ({p.inner_text('#trf-mpick-btn')!r})")
+qa.check("All measures" in p.inner_text("#trf-map-sub"), "the map says it shows all measures")
+_srvlbl = p.locator("#trf-map .trf-g-srv small").first.inner_text() if p.locator("#trf-map .trf-g-srv small").count() else ""
+qa.check(("req" in _srvlbl and "CPU" in _srvlbl) or p.locator("#trf-map .trf-g-srv").count() == 0, f"server pins on the globe show every measure ({_srvlbl[:60]!r})")
+p.click("#trf-mpick-list input[data-size=cpuMs]"); p.wait_for_timeout(300)
+qa.check("sized by cpu" in p.inner_text("#trf-map-sub").lower(), "Size by changes what sizes the lines")
+p.click("#trf-mpick-panel [data-mpick=req]"); p.wait_for_timeout(300)
+qa.check(p.inner_text("#trf-mpick-btn").strip() == "Measure: Requests", "Requests only goes back to one measure")
+p.mouse.click(5, 5)
 p.click("#trf-range [data-range='6h']")
 p.wait_for_timeout(1500)
 qa.check(p.locator("#trf-range .active").inner_text() == "6h", "time range switches")

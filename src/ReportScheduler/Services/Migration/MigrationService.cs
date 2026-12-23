@@ -106,8 +106,9 @@ public sealed class MigrationService
 {
     private readonly AppDbContext _db; private readonly EndpointResolver _resolver; private readonly IBackgroundJobClient _jobs; private readonly Microsoft.Extensions.Options.IOptions<MigrationOptions> _opt; private readonly MonitorAuditor _audit; private readonly IServiceScopeFactory _scopes;
 
-    public MigrationService(AppDbContext db, EndpointResolver resolver, IBackgroundJobClient jobs, Microsoft.Extensions.Options.IOptions<MigrationOptions> opt, MonitorAuditor audit, IServiceScopeFactory scopes)
-    { _db = db; _resolver = resolver; _jobs = jobs; _opt = opt; _audit = audit; _scopes = scopes; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public MigrationService(AppDbContext db, EndpointResolver resolver, IBackgroundJobClient jobs, Microsoft.Extensions.Options.IOptions<MigrationOptions> opt, MonitorAuditor audit, IServiceScopeFactory scopes, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _resolver = resolver; _jobs = jobs; _opt = opt; _audit = audit; _scopes = scopes; _gate = gate; }
 
     public string ScriptRoot => string.IsNullOrWhiteSpace(_opt.Value.ScriptPath) ? Path.Combine(Path.GetTempPath(), "vishai-migration") : _opt.Value.ScriptPath;
 
@@ -147,6 +148,11 @@ public sealed class MigrationService
         if (plan.Mode == ExecModes.Script) return new("Script generation never writes to the destination, so it needs no approval. Start it directly.");
         if (!string.Equals(typedDatabase?.Trim(), plan.Destination.Database?.Trim(), StringComparison.OrdinalIgnoreCase)) return new($"Type the destination database name ({plan.Destination.Database}) to approve writing to it.");
         if (allowDeletes && !plan.Tables.Any(t => t.ApplyDeletes)) return new("Deletes were authorised, but no table in the plan asks to carry deletes over.");
+        if (_gate is not null)
+        {
+            var d = await _gate.CheckAsync(new("Migration", plan.Destination.Ref ?? "", plan.Destination.Database, null, null, user, Confirmed: true, Summary: $"approve run {id}{(allowDeletes ? " with deletes" : "")}"), ct);
+            if (!d.Allowed) return new(d.Message);
+        }
         run.ApprovedBy = user; run.ApprovedUtc = DateTime.UtcNow; run.ApprovedHash = run.PlanHash; run.AllowDeletes = allowDeletes; run.State = "approved";
         await _db.SaveChangesAsync(ct);
         await _audit.WriteAsync(user, null, plan.Destination.Database, "MigrationApprove", null, true, 0, $"Run {id}: approved to write to {plan.Destination.Database} on {(await _resolver.ResolveAsync(plan.Destination, ct))?.Server}{(allowDeletes ? "; deletes authorised" : "")}; plan {run.PlanHash}");
@@ -205,8 +211,9 @@ public sealed class MigrationService
 public sealed class MigrationJob
 {
     private readonly AppDbContext _db; private readonly EndpointResolver _resolver; private readonly IServiceScopeFactory _scopes; private readonly Microsoft.Extensions.Options.IOptions<MigrationOptions> _opt; private readonly MonitorAuditor _audit; private readonly OperationTracker _tracker; private readonly ILogger<MigrationJob> _log;
-    public MigrationJob(AppDbContext db, EndpointResolver resolver, IServiceScopeFactory scopes, Microsoft.Extensions.Options.IOptions<MigrationOptions> opt, MonitorAuditor audit, OperationTracker tracker, ILogger<MigrationJob> log)
-    { _db = db; _resolver = resolver; _scopes = scopes; _opt = opt; _audit = audit; _tracker = tracker; _log = log; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public MigrationJob(AppDbContext db, EndpointResolver resolver, IServiceScopeFactory scopes, Microsoft.Extensions.Options.IOptions<MigrationOptions> opt, MonitorAuditor audit, OperationTracker tracker, ILogger<MigrationJob> log, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _resolver = resolver; _scopes = scopes; _opt = opt; _audit = audit; _tracker = tracker; _log = log; _gate = gate; }
 
     /// <summary>Script packages hold data as text. Finished ones are deleted after <c>Migration:KeepScriptDays</c> (0 keeps everything); a package of a run that is still active is never touched.</summary>
     private async Task CleanOldPackagesAsync()
@@ -263,6 +270,9 @@ public sealed class MigrationJob
         {
             var src = await _resolver.ResolveAsync(plan.Source, ct); var dst = await _resolver.ResolveAsync(plan.Destination, ct);
             if (src is null || dst is null) throw new InvalidOperationException("A server of this plan is no longer available.");
+            // Guardrails before anything touches the destination (dry runs too: they write and roll back). Script mode only writes files.
+            if (plan.Mode != ExecModes.Script && _gate is not null)
+                await _gate.EnsureAsync(new("Migration", plan.Destination.Ref ?? "", plan.Destination.Database, null, null, run.ApprovedBy ?? run.CreatedBy, Confirmed: true, Summary: $"run {runId} attempt {run.Attempt}{(run.DryRun ? " (dry run)" : "")}"), CancellationToken.None);
             var root = string.IsNullOrWhiteSpace(_opt.Value.ScriptPath) ? Path.Combine(Path.GetTempPath(), "vishai-migration") : _opt.Value.ScriptPath;
             var dir = plan.Mode == ExecModes.Direct ? null : Path.Combine(root, runId.ToString("N")); run.ScriptDir = dir; await _db.SaveChangesAsync(CancellationToken.None);
             using var op = _tracker.Begin("migration:" + runId.ToString("N")[..12], "migration", $"DB migration: {plan.Name}", run.CreatedBy, "migration");

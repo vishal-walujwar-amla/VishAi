@@ -1,0 +1,47 @@
+@page
+@model ReportScheduler.Pages.Admin.GuardrailsModel
+@{ ViewData["Title"] = "Guardrails"; }
+
+<div class="mb-3">
+    <div class="small"><a asp-page="/Dashboard">← Dashboard</a></div>
+    <h3 class="mb-0">🛡️ Guardrails</h3>
+    <div class="text-muted small">Every module that changes a database passes one gate first: the lock switch, the server's <b>Allow changes</b>, never VishAi's own database, Server Vault grants, commands that are never allowed (even hidden in dynamic SQL), and a typed confirmation for production servers and destructive statements. Each decision is written to the audit trail before anything runs, and the audit trail is sealed so changes to it are detected.</div>
+</div>
+
+<div id="gr-root" data-no-filter>
+    <div id="gr-msg" role="status" aria-live="polite"></div>
+    <div id="gr-lock" class="mb-3"><div class="text-muted small">Loading…</div></div>
+    <div class="card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <h5 class="mb-0 me-auto">Servers that may be changed</h5>
+            <input id="gr-find" type="search" class="form-control form-control-sm" style="max-width:16rem" placeholder="Find a server" aria-label="Find a server">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="gr-refresh">↻ Refresh</button>
+        </div>
+        <p class="small text-muted mb-2">Nothing is written to a server until <b>Allow changes</b> is on. A <b>production</b> server also asks for the database name to be typed for every change. Turning a guard off asks for the server's name.</p>
+        <div id="gr-targets"></div>
+    </div>
+    <div class="row g-3 mb-3">
+        <div class="col-lg-5">
+            <div class="card p-3 h-100">
+                <h5>Audit trail seal</h5>
+                <p class="small text-muted mb-2">Rows of the audit trails are chained with a keyed hash a few seconds after they are written. Editing, deleting or inserting a row breaks the chain; the database also refuses changes and deletes.</p>
+                <div id="gr-chain" class="small mb-2"></div>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="gr-verify">Check the audit trail</button>
+                <div id="gr-verify-out" class="mt-2"></div>
+            </div>
+        </div>
+        <div class="col-lg-7">
+            <div class="card p-3 h-100">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <h5 class="mb-0 me-auto">Recent decisions</h5>
+                    <label class="form-check-label small"><input type="checkbox" class="form-check-input" id="gr-only-refused"> Refused only</label>
+                </div>
+                <div id="gr-events" class="small"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/admin-guardrails.js" asp-append-version="true"></script>
+}

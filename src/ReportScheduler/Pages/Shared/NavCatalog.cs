@@ -127,6 +127,7 @@ public static class NavCatalog
         new("Users & roles", "Create accounts, invite people by e-mail, reset passwords.", "👥", "/Admin/Users", Administer, AdminOnly: true),
         new("Roles & permissions", "Create custom roles with exactly the features a person needs.", "🔐", "/Admin/Roles", Administer, AdminOnly: true),
         new("Application database", "What the app stores in its own local database: tables, rows, size.", "🧱", "/Admin/Database", Administer, AdminOnly: true),
+        new("Guardrails", "Lock all changes, choose which servers may be changed and which are production, check the sealed audit trail, see what the gate refused.", "🛡️", "/Admin/Guardrails", Administer, AdminOnly: true),
         new("Background jobs", "What waits in each job queue and which servers work on it; reset a queue, restart the counters, delete old job history.", "🧰", "/Admin/Jobs", Administer, AdminOnly: true),
         new("Job monitor", "Hangfire queues, servers, recurring jobs and retries.", "⚙️", "/hangfire", Administer, External: true, AdminOnly: true),
 

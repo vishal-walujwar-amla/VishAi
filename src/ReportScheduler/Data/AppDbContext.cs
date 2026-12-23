@@ -117,6 +117,8 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ToolkitTab> ToolkitTabs => Set<ToolkitTab>();
     public DbSet<MigrationModule> MigrationModules => Set<MigrationModule>();
     public DbSet<MigrationConnection> MigrationConnections => Set<MigrationConnection>();
+    public DbSet<GuardSettingsRow> GuardSettings => Set<GuardSettingsRow>();
+    public DbSet<GuardTargetLabel> GuardTargetLabels => Set<GuardTargetLabel>();
     public DbSet<MigrationPlanRow> MigrationPlans => Set<MigrationPlanRow>();
     public DbSet<MigrationRun> MigrationRuns => Set<MigrationRun>();
     public DbSet<MigrationRunTable> MigrationRunTables => Set<MigrationRunTable>();
@@ -152,7 +154,8 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
 
         b.Entity<MonitorAuditEntry>(e =>
         {
-            e.ToTable("MonitorAudit");
+            // Guardrails: the protecting trigger (AuditChain) means EF must not use OUTPUT for inserts.
+            e.ToTable("MonitorAudit", t => t.HasTrigger("TR_MonitorAudit_Protect"));
             e.Property(x => x.UserName).HasMaxLength(100);
             e.Property(x => x.TargetName).HasMaxLength(100);
             e.Property(x => x.DatabaseName).HasMaxLength(128);
@@ -373,7 +376,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<ProfilerCandidate>(e => e.ToTable("ProfilerCandidates"));
         b.Entity<ProfilerTestCase>(e => e.ToTable("ProfilerTestCases"));
         b.Entity<ProfilerTestRun>(e => e.ToTable("ProfilerTestRuns"));
-        b.Entity<ProfilerFixEvent>(e => e.ToTable("ProfilerFixEvents"));
+        b.Entity<ProfilerFixEvent>(e => e.ToTable("ProfilerFixEvents", t => t.HasTrigger("TR_ProfilerFixEvents_Protect")));
         b.Entity<ProfilerDeployment>(e => e.ToTable("ProfilerDeployments"));
 
         // zup-002 tables (the zup-001 tables ZupScripts/ZupRuns/... are no longer mapped)
@@ -406,7 +409,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<AzsRun>(e => e.ToTable("AzsRuns"));
         b.Entity<AzsRunItem>(e => e.ToTable("AzsRunItems"));
         b.Entity<AzsMark>(e => e.ToTable("AzsMarks"));
-        b.Entity<AzsAuditEntry>(e => e.ToTable("AzsAudit"));
+        b.Entity<AzsAuditEntry>(e => e.ToTable("AzsAudit", t => t.HasTrigger("TR_AzsAudit_Protect")));
         // Database traffic (migration traf-001)
         b.Entity<TrafficBucket>(e => e.ToTable("TrafficBuckets"));
         b.Entity<TrafficNetwork>(e => e.ToTable("TrafficNetworks"));
@@ -493,6 +496,9 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
             e.Property(x => x.CreatedBy).HasMaxLength(100);
             e.HasIndex(x => new { x.TargetId, x.DatabaseName });
         });
+
+        b.Entity<GuardSettingsRow>(e => { e.ToTable("GuardSettings"); e.Property(x => x.Id).ValueGeneratedNever(); });
+        b.Entity<GuardTargetLabel>(e => { e.ToTable("GuardTargets"); e.HasKey(x => x.Ref); e.Property(x => x.Ref).HasMaxLength(20); });
 
         b.Entity<MigrationConnection>(e =>
         {

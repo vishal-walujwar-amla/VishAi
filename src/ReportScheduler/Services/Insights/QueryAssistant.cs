@@ -86,7 +86,9 @@ public sealed class QueryAssistant
             schema = await SchemaCatalog.ReadAsync(conn, _opt.PanelTimeoutSeconds, ct);
         if (schema.Tables.Count == 0) throw new InvalidOperationException("No user tables were found in this database.");
 
-        var prompt = BuildUserMessage(mode, request, currentSql, error, SchemaCatalog.ToPromptText(schema, 40_000));
+        // Guardrails: the request loses secrets; the current SQL and the server's error text also lose their literal values (customer data).
+        var prompt = BuildUserMessage(mode, ReportScheduler.Services.Guardrails.AiScrub.Secrets(request), currentSql is null ? null : ReportScheduler.Services.Guardrails.AiScrub.Sql(currentSql),
+            error is null ? null : ReportScheduler.Services.Guardrails.AiScrub.Sql(error, 2000), SchemaCatalog.ToPromptText(schema, 40_000));
         var text = await _claude.CompleteAsync(cfg.ApiKey!, cfg.Model, SystemPrompt, prompt, 3000, ct);
         var result = Parse(text);
         result.Model = cfg.Model;

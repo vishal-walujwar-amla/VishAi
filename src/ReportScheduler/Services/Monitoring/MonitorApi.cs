@@ -9,7 +9,7 @@ using ReportScheduler.Services.Site24x7;
 
 namespace ReportScheduler.Services.Monitoring;
 
-public sealed record ConsoleBody(int TargetId, string? Database, string? Sql, bool AllowChanges);
+public sealed record ConsoleBody(int TargetId, string? Database, string? Sql, bool AllowChanges, string? ConfirmText = null);
 public sealed record ConnectionCheckBody(int[]? Ids);
 public sealed record KillBody(int TargetId, int SessionId, string? Database = null);
 public sealed record AnalyzeBody(int? TargetId, string? Database, bool All);
@@ -104,10 +104,10 @@ public static class MonitorApi
         });
 
         api.MapPost("/console", async (HttpContext http, ConsoleBody body, QueryConsole console, CancellationToken ct) =>
-            Results.Ok(await console.RunAsync(http.User.Identity?.Name, body.TargetId, body.Database, body.Sql ?? "", body.AllowChanges, ct)));
+            Results.Ok(await console.RunAsync(http.User.Identity?.Name, body.TargetId, body.Database, body.Sql ?? "", body.AllowChanges, ct, http.User, body.ConfirmText)));
 
         api.MapPost("/kill", async (HttpContext http, KillBody body, QueryConsole console, CancellationToken ct) =>
-            Results.Ok(await console.KillSessionAsync(http.User.Identity?.Name, body.TargetId, body.SessionId, ct, body.Database)));
+            Results.Ok(await console.KillSessionAsync(http.User.Identity?.Name, body.TargetId, body.SessionId, ct, body.Database, http.User)));
 
         api.MapGet("/audit", async (int? take, AppDbContext db, CancellationToken ct) =>
             Results.Ok(await db.MonitorAudit.AsNoTracking().OrderByDescending(a => a.Id).Take(Math.Clamp(take ?? 200, 1, 1000)).ToListAsync(ct)));

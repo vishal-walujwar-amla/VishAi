@@ -733,7 +733,45 @@ public static class DbaMigrations
         {
             "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_DbaMetricSample_Latest' AND object_id = OBJECT_ID('rpt.DbaMetricSample')) CREATE INDEX IX_DbaMetricSample_Latest ON rpt.DbaMetricSample (TargetId, Metric, CollectedUtc DESC) INCLUDE (Scope, Value, Value2);",
         }),
+        new("guard-001-guardrails", "Guardrails: lock switch, production labels, saved connections locked by default, every server locked (the administrator ticks Allow changes again), tamper-evident audit trails", GuardStatements()),
     };
+
+    /// <summary>
+    /// The guardrails migration. "Lock everything" was the owner's choice on 2026-12-23: every registered server and vault entry starts with
+    /// Allow changes off, so nothing is written anywhere until an administrator ticks it again on purpose.
+    /// </summary>
+    private static string[] GuardStatements()
+    {
+        var list = new List<string>
+        {
+            """
+            CREATE TABLE rpt.GuardSettings (
+                Id INT NOT NULL CONSTRAINT PK_GuardSettings PRIMARY KEY, ChangesLocked BIT NOT NULL, LockReason NVARCHAR(500) NULL,
+                LockedBy NVARCHAR(100) NULL, LockedUtc DATETIME2 NULL, AuditKeyProtected NVARCHAR(MAX) NULL);
+            """,
+            "INSERT INTO rpt.GuardSettings (Id, ChangesLocked) VALUES (1, 0);",
+            "CREATE TABLE rpt.GuardTargets (Ref NVARCHAR(20) NOT NULL CONSTRAINT PK_GuardTargets PRIMARY KEY, Production BIT NOT NULL, UpdatedBy NVARCHAR(100) NULL, UpdatedUtc DATETIME2 NOT NULL);",
+            "CREATE TABLE rpt.GuardAuditHeads (TableName NVARCHAR(64) NOT NULL CONSTRAINT PK_GuardAuditHeads PRIMARY KEY, LastId BIGINT NOT NULL, LastHash VARBINARY(32) NULL, Sealed BIGINT NOT NULL, UpdatedUtc DATETIME2 NOT NULL);",
+            "IF COL_LENGTH('rpt.MigrationConnections','AllowChanges') IS NULL ALTER TABLE rpt.MigrationConnections ADD AllowChanges BIT NOT NULL CONSTRAINT DF_MigrationConnections_AllowChanges DEFAULT (0);",
+            "UPDATE rpt.TargetDatabases SET AllowChanges = 0 WHERE AllowChanges = 1;",
+            "IF OBJECT_ID('rpt.VaultServers') IS NOT NULL UPDATE rpt.VaultServers SET AllowChanges = 0 WHERE AllowChanges = 1;",
+        };
+        foreach (var t in ReportScheduler.Services.Guardrails.AuditChain.Tables)
+        {
+            list.Add($"IF COL_LENGTH('{t.Table}','RowHash') IS NULL ALTER TABLE {t.Table} ADD RowHash VARBINARY(32) NULL;");
+            list.Add(ReportScheduler.Services.Guardrails.AuditChain.TriggerSql(t));
+        }
+        // TRUNCATE skips triggers, but SQL Server refuses it on a table that a foreign key points at.
+        list.Add("""
+            CREATE TABLE rpt.GuardAuditPins (
+                Id INT NOT NULL CONSTRAINT PK_GuardAuditPins PRIMARY KEY,
+                MonitorAuditId BIGINT NULL CONSTRAINT FK_GuardAuditPins_MonitorAudit REFERENCES rpt.MonitorAudit(Id),
+                AzsAuditId BIGINT NULL CONSTRAINT FK_GuardAuditPins_AzsAudit REFERENCES rpt.AzsAudit(Id),
+                ProfilerFixEventId BIGINT NULL CONSTRAINT FK_GuardAuditPins_ProfilerFixEvents REFERENCES rpt.ProfilerFixEvents(Id));
+            """);
+        list.Add("INSERT INTO rpt.MonitorAudit (WhenUtc, UserName, Action, Success, DurationMs, Detail) VALUES (SYSUTCDATETIME(), N'system', N'GuardInstalled', 1, 0, N'Guardrails installed: every server and vault entry set to Allow changes = off; audit trails sealed from now on.');");
+        return list.ToArray();
+    }
 
     /// <summary>Applies every migration that has not been applied yet. Safe to call on every start and from several instances at once (one wins, the others see it applied).</summary>
     public static async Task ApplyAsync(SqlConnection conn, ILogger logger)

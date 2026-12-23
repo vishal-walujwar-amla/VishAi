@@ -1,6 +1,6 @@
 /* Sage 100+: the application guide chatbot. Bottom-left so it never collides with the VishAI assistant (bottom-right). */
 .sg-fab { position: fixed; left: 18px; bottom: 18px; z-index: 1059; display: flex; align-items: center; gap: .55rem; height: 54px; padding: 0 1.1rem 0 .85rem; border: 0; border-radius: 999px; color: #fff; cursor: pointer;
-  background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #a855f7); box-shadow: 0 8px 26px rgba(79, 70, 229, .45); transition: transform .18s ease, box-shadow .18s ease; animation: sg-hello .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+  background: linear-gradient(135deg, #0369a1, #4f46e5 55%, #9333ea); box-shadow: 0 8px 26px rgba(79, 70, 229, .45); transition: transform .18s ease, box-shadow .18s ease; animation: sg-hello .7s cubic-bezier(.2, 1.4, .4, 1) both; }
 .sg-fab:hover { transform: translateY(-2px) scale(1.04); box-shadow: 0 12px 32px rgba(79, 70, 229, .55); }
 .sg-fab.open { transform: scale(.94); opacity: .9; } .sg-fab.sg-go { transform: scale(1.15); opacity: 0; transition: all .25s ease; }
 .sg-fab-ico { font-size: 1.55rem; line-height: 1; display: inline-block; animation: sg-spin 7s ease-in-out infinite; transform-origin: 50% 55%; }

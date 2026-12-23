@@ -31,10 +31,11 @@ public sealed class DbaActionService
     private readonly ILogger<DbaActionService> _log;
     private readonly ConnectionProtector _protector;
 
-    public DbaActionService(AppDbContext db, MonitorTargets targets, MonitorService monitor, MonitorAuditor audit, IBackgroundJobClient jobs, ILogger<DbaActionService> log, ConnectionProtector protector)
+    public DbaActionService(AppDbContext db, MonitorTargets targets, MonitorService monitor, MonitorAuditor audit, IBackgroundJobClient jobs, ILogger<DbaActionService> log, ConnectionProtector protector, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
     {
-        _db = db; _targets = targets; _monitor = monitor; _audit = audit; _jobs = jobs; _log = log; _protector = protector;
+        _db = db; _targets = targets; _monitor = monitor; _audit = audit; _jobs = jobs; _log = log; _protector = protector; _gate = gate;
     }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
 
     /// <summary>The keys of an action's password fields.</summary>
     public static HashSet<string> SecretKeys(string key) =>
@@ -105,6 +106,13 @@ public sealed class DbaActionService
             await _audit.WriteAsync(user, t, plan.Database, "DbaAction", plan.Sql, false, 0, "Refused: server name not confirmed.");
             return (null, null, msg);
         }
+        if (_gate is not null)
+        {
+            // The action dialog is the confirmation (reviewed SQL, server name typed for disruptive ones); the gate adds the lock switch,
+            // the application-database rule and the forbidden-command check.
+            var d = await _gate.CheckAsync(new("DbaAction:" + def.Key, ReportScheduler.Services.Guardrails.WriteGate.RefOf(t), plan.Database, plan.Sql, null, user, Confirmed: true, Summary: plan.Summary), ct);
+            if (!d.Allowed) return (null, null, d.Message);
+        }
 
         // Passwords never go to Hangfire (its job arguments are stored in plain text): they are kept encrypted with the run until the job uses them.
         var secretKeys = SecretKeys(def.Key);
@@ -162,6 +170,8 @@ public sealed class DbaActionService
             if (buildError is not null || t is null || plan is null) throw new InvalidOperationException(buildError ?? "Could not prepare the action.");
             if (!t.AllowChanges) throw new InvalidOperationException("Changes were switched off for this server before the action started.");
             if (plan.Sql != run.Sql) throw new InvalidOperationException("The action changed since it was confirmed (the server's platform or settings differ). Nothing was run.");
+            if (_gate is not null)
+                await _gate.EnsureAsync(new("DbaAction:" + key, ReportScheduler.Services.Guardrails.WriteGate.RefOf(t), plan.Database, plan.Sql, null, run.TriggeredBy, Confirmed: true, Summary: "run " + run.Id), ct);
 
             await using var conn = await _targets.OpenAsync(t, plan.Database, ct);
             conn.InfoMessage += (_, e) => { foreach (SqlError m in e.Errors) lock (messages) messages.Add(m.Message); };

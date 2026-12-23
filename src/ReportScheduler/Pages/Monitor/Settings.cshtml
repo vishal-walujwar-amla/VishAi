@@ -45,8 +45,8 @@
                 </div>
 
                 <div class="form-check mb-3">
-                    <input asp-for="Input.RedactLiterals" class="form-check-input" />
-                    <label asp-for="Input.RedactLiterals" class="form-check-label">Replace string and number literals in query text with <code>?</code> before sending (recommended)</label>
+                    <input type="checkbox" class="form-check-input" checked disabled id="redact-always" />
+                    <label for="redact-always" class="form-check-label">String and number literals in query text are always replaced with <code>?</code>, and secrets removed, before anything is sent (guardrails; cannot be switched off)</label>
                     <div class="form-text">Query text can contain customer values. With this on, only the shape of each query leaves your network. Table and column names are still sent, because tuning needs them.</div>
                 </div>
 

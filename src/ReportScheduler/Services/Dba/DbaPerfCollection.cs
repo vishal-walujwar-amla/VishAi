@@ -359,8 +359,39 @@ public sealed partial class DbaCollectionService
             xml = await cmd.ExecuteScalarAsync(ct) as string;
         if (xml is null) return CollectorOutcome.Unsupported("The system_health Extended Events session is not running on this instance.");
         var parsed = ParseRingBufferDeadlocks(xml);
-        var added = await StoreDeadlocksAsync(tid, parsed, now, ct);
+        // The ring buffer's XML view is capped (about 4 MB, marked truncated="1"): on a busy server the newest deadlocks are not in it.
+        // system_health also writes event files on SQL Server, which keep them, so those are read too (each deadlock is stored once by key).
+        var since = await _db.DbaDeadlockEvents.Where(d => d.TargetId == tid).MaxAsync(d => (DateTime?)d.OccurredUtc, ct) is { } last ? last.AddHours(-1) : now.AddDays(-14);
+        parsed.AddRange(await ReadDeadlockFilesAsync(conn, since, _opt.CollectorTimeoutSeconds, ct));
+        var added = await StoreDeadlocksAsync(tid, parsed.GroupBy(d => d.Key).Select(g => g.First()).ToList(), now, ct);
         return CollectorOutcome.Ok(added, now);
+    }
+
+    /// <summary>
+    /// Deadlocks from system_health's event files (SQL Server). Returns nothing where there are none or they cannot be read
+    /// (Managed Instance keeps system_health in memory only; a login without VIEW SERVER STATE): the ring buffer still counts then.
+    /// </summary>
+    internal static async Task<List<ParsedDeadlock>> ReadDeadlockFilesAsync(SqlConnection conn, DateTime sinceUtc, int timeoutSeconds, CancellationToken ct)
+    {
+        const string Base = "SELECT CAST(event_data AS nvarchar(max)) FROM sys.fn_xe_file_target_read_file(N'system_health*.xel', NULL, NULL, NULL) WHERE object_name = N'xml_deadlock_report'";
+        var list = new List<ParsedDeadlock>();
+        // timestamp_utc exists from SQL Server 2017; older versions read every deadlock in the files (few) and rely on the dedupe.
+        // The CAST matters: a bare timestamp_utc predicate is pushed into the file reader, which then returns no rows at all (seen on SQL Server 2019).
+        foreach (var sql in new[] { Base + " AND CAST(timestamp_utc AS datetime2) >= @since", Base })
+        {
+            try
+            {
+                await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = timeoutSeconds };
+                cmd.Parameters.Add(new SqlParameter("@since", System.Data.SqlDbType.DateTime2) { Value = sinceUtc });
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                    if (!r.IsDBNull(0) && DeadlockParser.Parse(r.GetString(0)) is { } d) list.Add(d);
+                return list;
+            }
+            catch (SqlException ex) when (ex.Number == 207 && list.Count == 0) { /* no timestamp_utc column: try without it */ }
+            catch (SqlException) { return list; }
+        }
+        return list;
     }
 
     /// <summary>Stores deadlocks not seen before (sources keep old events) and records how many were read.</summary>

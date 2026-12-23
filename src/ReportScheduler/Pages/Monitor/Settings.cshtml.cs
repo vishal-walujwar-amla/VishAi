@@ -50,7 +50,7 @@ public class SettingsModel : PageModel
         var row = await _db.AiSettings.FirstOrDefaultAsync(ct);
         if (row is null) { row = new AiSettings { Id = 1 }; _db.AiSettings.Add(row); }
         row.Model = Input.Model.Trim();
-        row.RedactLiterals = Input.RedactLiterals;
+        row.RedactLiterals = true;   // guardrails: always on
         row.WorkspaceId = string.IsNullOrWhiteSpace(Input.WorkspaceId) ? null : Input.WorkspaceId.Trim();
         if (Input.ClearKey) row.ApiKeyProtected = null;
         else if (!string.IsNullOrWhiteSpace(Input.ApiKey)) row.ApiKeyProtected = _protector.Protect(Input.ApiKey.Trim());

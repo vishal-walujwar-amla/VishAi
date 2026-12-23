@@ -109,7 +109,8 @@ public class MaintenanceLocalDbTests : IAsyncLifetime
         Assert.True(after > now.AddMinutes(-1));
         Assert.True(await Use(sp => sp.GetRequiredService<AppDbContext>().AzsAudit.AnyAsync(e => e.Operation == AzsMaintenance.CountersResetOp && e.UserName == "admin")));
         // a reset older than the 7 days no longer narrows the window
-        await Use(async sp => { var db = sp.GetRequiredService<AppDbContext>(); foreach (var e in db.AzsAudit.Where(e => e.Operation == AzsMaintenance.CountersResetOp)) e.WhenUtc = DateTime.UtcNow.AddDays(-10); return await db.SaveChangesAsync(); });
+        // audit rows are protected by a trigger (guardrails): the test backdates the reset the way only a database owner could
+        await Use(async sp => await sp.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync("DISABLE TRIGGER rpt.TR_AzsAudit_Protect ON rpt.AzsAudit; UPDATE rpt.AzsAudit SET WhenUtc = DATEADD(DAY, -10, SYSUTCDATETIME()) WHERE Operation = N'CountersReset'; ENABLE TRIGGER rpt.TR_AzsAudit_Protect ON rpt.AzsAudit;"));
         var old = await Use(sp => sp.GetRequiredService<AzsMaintenance>().CountWindowStartAsync(DateTime.UtcNow, default));
         Assert.True(old > DateTime.UtcNow.AddDays(-7).AddMinutes(-1) && old < DateTime.UtcNow.AddDays(-7).AddMinutes(1));
     }

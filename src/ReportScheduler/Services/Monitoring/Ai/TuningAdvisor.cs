@@ -79,10 +79,11 @@ public sealed class TuningAdvisor
     private readonly ILogger<TuningAdvisor> _log;
 
     public TuningAdvisor(AppDbContext db, MonitorTargets targets, MonitorService monitor, AiConfig ai, IClaudeClient claude,
-        MonitorAuditor audit, IOptions<MonitorOptions> opt, ILogger<TuningAdvisor> log)
+        MonitorAuditor audit, IOptions<MonitorOptions> opt, ILogger<TuningAdvisor> log, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
     {
-        _db = db; _targets = targets; _monitor = monitor; _ai = ai; _claude = claude; _audit = audit; _opt = opt.Value; _log = log;
+        _db = db; _targets = targets; _monitor = monitor; _ai = ai; _claude = claude; _audit = audit; _opt = opt.Value; _log = log; _gate = gate;
     }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
 
     // ---------------------------------------------------------------- queueing
 
@@ -268,6 +269,12 @@ public sealed class TuningAdvisor
         {
             await _audit.WriteAsync(user, target, run.DatabaseName, "AiApply", check.Normalized, false, 0, "Refused: changes are switched off for this server.");
             return (false, $"Changes are switched off for '{target.Name}'. An admin can allow them on the Databases page (Allow changes).");
+        }
+        if (_gate is not null)
+        {
+            // AI output only runs after the validator above; the gate adds the lock switch, the application-database rule and the forbidden check.
+            var d = await _gate.CheckAsync(new("AiApply", ReportScheduler.Services.Guardrails.WriteGate.RefOf(target), run.DatabaseName, check.Normalized, null, user, Confirmed: true, Summary: rec.Title), ct);
+            if (!d.Allowed) return (false, d.Message);
         }
 
         var sw = System.Diagnostics.Stopwatch.StartNew();

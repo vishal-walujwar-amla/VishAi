@@ -225,7 +225,7 @@
     if ((t = e.target.closest('[data-jobs]'))) return jobs(Number(t.getAttribute('data-jobs')));
     if ((t = e.target.closest('[data-runjob]'))) return actionFlow(Number(t.getAttribute('data-jobserver')), 'job_start', { job: t.getAttribute('data-runjob') }, 'Run job “' + t.getAttribute('data-runjob') + '”', 'Starts the SQL Agent job now.');
     if (e.target.closest('[data-conncheck]')) return connCheck();
-    if (e.target.closest('[data-theme]')) { var d = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-bs-theme', d); try { localStorage.setItem('vishai-theme', d); } catch (x) { /* ignore */ } return more(); }
+    if (e.target.closest('[data-theme]')) { var d = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark'; if (window.VATheme) window.VATheme.apply(d); else { document.documentElement.setAttribute('data-bs-theme', d); try { localStorage.setItem('vishai-theme', d); } catch (x) { /* ignore */ } } return more(); }
     if (e.target.closest('[data-logout]')) return $('#m-logout').submit();
     if (e.target.closest('#m-install') && S.installEvt) { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; refreshInstall(); }
   });

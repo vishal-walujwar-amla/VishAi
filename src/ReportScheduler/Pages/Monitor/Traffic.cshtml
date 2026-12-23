@@ -41,10 +41,30 @@
             <div class="btn-group btn-group-sm" role="group" aria-label="Time range" id="trf-range"></div>
             <details class="trf-pick" id="trf-pick">
                 <summary class="btn btn-sm btn-outline-secondary" id="trf-pick-btn">Servers &amp; databases: All</summary>
-                <div class="trf-pick-panel" id="trf-pick-panel" role="group" aria-label="Servers and databases to show"></div>
+                <div class="trf-pick-panel" id="trf-pick-panel" role="group" aria-label="Servers and databases to show">
+                    <div class="trf-pick-head">
+                        <span class="small text-muted">Tick the servers and databases to show. Every panel follows.</span>
+                        <button type="button" class="btn btn-sm btn-link p-0" data-pick="all">Show all</button>
+                        <button type="button" class="btn btn-sm btn-link p-0" data-pick="none">Untick all</button>
+                    </div>
+                    <div class="trf-pick-search">
+                        <input type="search" class="form-control form-control-sm" id="trf-pick-find" placeholder="Find a server or database" aria-label="Find a server or database" autocomplete="off">
+                        <button type="button" class="btn btn-sm btn-primary text-nowrap" data-pick="match" id="trf-pick-match" hidden>Only matching</button>
+                    </div>
+                    <div id="trf-pick-list" class="trf-pick-list"></div>
+                </div>
             </details>
-            <label class="d-flex align-items-center gap-1 small mb-0">Measure
-                <select id="trf-metric" class="form-select form-select-sm w-auto"></select></label>
+            <details class="trf-pick" id="trf-mpick">
+                <summary class="btn btn-sm btn-outline-secondary" id="trf-mpick-btn">Measure: Requests</summary>
+                <div class="trf-pick-panel trf-mpick-panel" id="trf-mpick-panel" role="group" aria-label="Measures to show">
+                    <div class="trf-pick-head">
+                        <span class="small text-muted">Tick the measures to see on the globe. Lines and rankings are sized by one of them.</span>
+                        <button type="button" class="btn btn-sm btn-link p-0" data-mpick="all">All measures</button>
+                        <button type="button" class="btn btn-sm btn-link p-0" data-mpick="req">Requests only</button>
+                    </div>
+                    <div id="trf-mpick-list"></div>
+                </div>
+            </details>
             <div class="form-check form-switch small mb-0">
                 <input class="form-check-input" type="checkbox" id="trf-external">
                 <label class="form-check-label" for="trf-external">External only (hide same machine and private networks)</label>

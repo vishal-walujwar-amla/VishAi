@@ -152,7 +152,11 @@
     $('tk-run').disabled = true;
     var one = tg[0];
     var p = tg.length === 1
-      ? api('POST', '/run', { ref: one.ref, database: one.database, sql: sql, allowChanges: $('tk-allow').checked }, { vaLabel: 'Running your statement on ' + ((serverOf(one.ref) || {}).name || 'the server'), vaKey: 'toolkit-run:' + one.ref }).then(function (r) { var s = serverOf(one.ref); return [{ ref: one.ref, name: s ? s.name : one.ref, group: s ? s.group : '', database: one.database, ok: !r.error && !r.blocked, error: r.error, blocked: r.blocked, ms: r.durationMs, sets: r.sets || [] }]; })
+      ? (function send(confirmText) {
+          var body = { ref: one.ref, database: one.database, sql: sql, allowChanges: $('tk-allow').checked, confirmText: confirmText || null };
+          return api('POST', '/run', body, { vaLabel: 'Running your statement on ' + ((serverOf(one.ref) || {}).name || 'the server'), vaKey: 'toolkit-run:' + one.ref })
+            .then(function (r) { var typed = !confirmText && window.VAGuard && VAGuard.ask(r); return typed ? send(typed) : r; });
+        })().then(function (r) { var s = serverOf(one.ref); return [{ ref: one.ref, name: s ? s.name : one.ref, group: s ? s.group : '', database: one.database, ok: !r.error && !r.blocked, error: r.error, blocked: r.blocked, ms: r.durationMs, sets: r.sets || [] }]; })
       : api('POST', '/run-many', { targets: tg, sql: sql }, { vaLabel: 'Running one statement on ' + tg.length + ' databases', vaKey: 'toolkit-many:' + tg.length });
     p.then(draw).catch(function (e) { out.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div>'; }).then(function () { $('tk-run').disabled = false; });
   }

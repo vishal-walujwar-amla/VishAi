@@ -101,7 +101,8 @@ public sealed class AiConfig
     {
         var row = await _db.AiSettings.AsNoTracking().FirstOrDefaultAsync(ct);
         var model = string.IsNullOrWhiteSpace(row?.Model) ? "claude-sonnet-5-5" : row!.Model;
-        var redact = row?.RedactLiterals ?? true;
+        // Guardrails: literals are always redacted before query text goes to the AI service; the old setting can no longer turn it off.
+        const bool redact = true;
 
         var ws = !string.IsNullOrWhiteSpace(_config["Ai:WorkspaceId"]) ? _config["Ai:WorkspaceId"]!.Trim() : string.IsNullOrWhiteSpace(row?.WorkspaceId) ? null : row!.WorkspaceId!.Trim();
         var fromConfig = _config["Ai:ApiKey"];

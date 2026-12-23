@@ -134,7 +134,7 @@ public sealed class VishAiService
         var sb = new StringBuilder();
         sb.Append($"{all.Count} monitored servers: {all.Count(s => s.State == "ok")} healthy, {all.Count(s => s.State == "warn")} warning, {all.Count(s => s.State == "crit")} critical, {all.Count(s => s.State == "offline")} unreachable.\n");
         foreach (var s in all.Where(s => s.State != "ok").OrderByDescending(s => s.State == "offline" ? 4 : s.State == "crit" ? 3 : 2).Take(10))
-            sb.Append($"- {s.Name} ({s.Platform}, group {s.Group}): {s.State}" + (s.State == "offline" ? " — " + (s.Error ?? "").Replace('\n', ' ') : s.Findings.Count > 0 ? " — " + string.Join("; ", s.Findings.OrderByDescending(f => f.Severity).Take(3).Select(f => f.Title)) : "") + "\n");
+            sb.Append($"- {s.Name} ({s.Platform}, group {s.Group}): {s.State}" + (s.State == "offline" ? " — " + ReportScheduler.Services.Guardrails.AiScrub.Sql(s.Error, 300) : s.Findings.Count > 0 ? " — " + string.Join("; ", s.Findings.OrderByDescending(f => f.Severity).Take(3).Select(f => f.Title)) : "") + "\n");
         var cpu = all.Where(s => s.Metrics.TryGetValue("cpu_pct", out var v) && v is not null).Select(s => (s.Name, Cpu: FleetCollector.D(s.Metrics["cpu_pct"]))).Where(x => x.Cpu is not null).OrderByDescending(x => x.Cpu).Take(3).ToList();
         if (cpu.Count > 0) sb.Append("Highest CPU: " + string.Join(", ", cpu.Select(x => $"{x.Name} {x.Cpu:0}%")) + "\n");
         return sb.ToString();
@@ -149,7 +149,8 @@ public sealed class VishAiService
         if (!string.IsNullOrWhiteSpace(p.Heading)) sb.Append("\nHeading: ").Append(p.Heading.Trim(), 0, Math.Min(160, p.Heading.Trim().Length));
         if (p.ServerId is { } id && _fleet.Get(id) is { } s)
             sb.Append($"\nServer open: {s.Name} ({s.Platform}), state {s.State}" + (s.Findings.Count > 0 ? ", findings: " + string.Join("; ", s.Findings.Take(4).Select(f => f.Title)) : ""));
-        if (!string.IsNullOrWhiteSpace(p.Selection)) sb.Append("\nText the person selected: \"").Append(p.Selection.Trim(), 0, Math.Min(1500, p.Selection.Trim().Length)).Append('"');
+        // Guardrails: selected text can be data on the page: secrets and literal values are removed before it goes to the AI service.
+        if (!string.IsNullOrWhiteSpace(p.Selection)) sb.Append("\nText the person selected: \"").Append(ReportScheduler.Services.Guardrails.AiScrub.Sql(p.Selection.Trim(), 1500)).Append('"');
         return sb.ToString();
     }
 
@@ -168,6 +169,7 @@ public sealed class VishAiService
             if (conv is null) { conv = new VishAiConversation { UserName = user, Title = Engine.TitleFrom(message) }; db.VishAiConversations.Add(conv); await db.SaveChangesAsync(ct); }
             var history = await db.VishAiMessages.AsNoTracking().Where(m => m.ConversationId == conv.Id).OrderByDescending(m => m.Id).Take(Engine.MaxHistoryTurns).OrderBy(m => m.Id)
                 .Select(m => new ChatTurn(m.Role, m.Content)).ToListAsync(ct);
+            history = history.Select(t => t with { Content = ReportScheduler.Services.Guardrails.AiScrub.Secrets(t.Content) }).ToList();
             db.VishAiMessages.Add(new VishAiMessage { ConversationId = conv.Id, Role = "user", Content = message });
 
             // "Remember that ..." teaches a fact instead of asking the model
@@ -184,7 +186,7 @@ public sealed class VishAiService
             var memories = await db.VishAiMemories.AsNoTracking().OrderByDescending(m => m.Id).Take(60).Select(m => m.Text).ToListAsync(ct);
             var result = await Engine.AskAsync(_model, new AskRequest
             {
-                Question = message, History = history, Knowledge = await IndexAsync(ct), Memories = memories, PageContext = PageContext(page), LiveContext = LiveContext(),
+                Question = ReportScheduler.Services.Guardrails.AiScrub.Secrets(message), History = history, Knowledge = await IndexAsync(ct), Memories = memories, PageContext = PageContext(page), LiveContext = LiveContext(),
                 Persona = new Persona { Name = settings.Name, Organisation = settings.Organisation, Instructions = settings.Instructions }, WebSearch = settings.WebSearch
             }, ct);
 

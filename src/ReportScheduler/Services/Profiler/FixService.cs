@@ -19,7 +19,17 @@ public sealed partial class FixService
     private readonly AppDbContext _db; private readonly ProfilerConnections _conns; private readonly ProfilerOptions _opt;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public FixService(AppDbContext db, ProfilerConnections conns, IOptions<ProfilerOptions> opt) { _db = db; _conns = conns; _opt = opt.Value; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public FixService(AppDbContext db, ProfilerConnections conns, IOptions<ProfilerOptions> opt, ReportScheduler.Services.Guardrails.WriteGate? gate = null) { _db = db; _conns = conns; _opt = opt.Value; _gate = gate; }
+
+    /// <summary>Guardrails before the profiler changes a procedure (apply, rollback, copy, drop copy). Null = allowed; else the reason.
+    /// The fix workflow's own confirmations (typed database in Production, reviewed and tested candidate) are the confirmation.</summary>
+    private async Task<string?> GuardAsync(ProfilerTarget t, string action, string? sql, string? user, long fixId, CancellationToken ct)
+    {
+        if (_gate is null) return null;
+        var d = await _gate.CheckAsync(new("Profiler:" + action, t.ConnRef, t.DatabaseName, sql, null, user, Confirmed: true, Summary: $"fix {fixId}"), ct);
+        return d.Allowed ? null : d.Message;
+    }
 
     // ------------------------------------------------------------------ state and history
     private async Task<string?> MoveAsync(ProfilerFix f, string action, string? user, string? note, long? candidateId = null, object? details = null)
@@ -314,6 +324,7 @@ public sealed partial class FixService
         if (cand is null || f.ApprovedCandidateId != cand.Id) return (false, "The current candidate is not the approved one.");
         var tested = await _db.ProfilerTestRuns.AsNoTracking().Where(r => r.CandidateId == cand.Id && r.Status == "Finished" && r.Passed).OrderByDescending(r => r.Id).FirstOrDefaultAsync(ct);
         if (tested is null) return (false, "No passed test run for this candidate.");
+        if (await GuardAsync(target, "apply", cand.ProposedDefinition, user, f.Id, ct) is { } refused) return (false, refused);
 
         await using var c = await _conns.OpenAsync(target, ct, ProfilerText.AppName + " Deploy");
         var proc = await SpEvidenceLoader.ProcAsync(c, f.SchemaName, f.ProcName, ct);
@@ -457,6 +468,7 @@ public sealed partial class FixService
         var dep = await _db.ProfilerDeployments.AsNoTracking().Where(d => d.FixId == f.Id && d.Kind == "apply" && d.Outcome == "Applied").OrderByDescending(d => d.Id).FirstOrDefaultAsync(ct);
         if (dep?.DefinitionBefore is null) return (false, "No stored original version for this fix.");
         var cand = await _db.ProfilerCandidates.AsNoTracking().FirstAsync(x => x.Id == dep.CandidateId, ct);
+        if (await GuardAsync(target, "rollback", dep.DefinitionBefore, user, f.Id, ct) is { } refused) return (false, refused);
         await using var c = await _conns.OpenAsync(target, ct, ProfilerText.AppName + " Deploy");
         var proc = await SpEvidenceLoader.ProcAsync(c, f.SchemaName, f.ProcName, ct);
         if (proc is null) return (false, "The procedure is missing.");

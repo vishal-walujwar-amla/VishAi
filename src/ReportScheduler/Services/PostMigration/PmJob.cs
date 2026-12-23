@@ -104,6 +104,10 @@ public sealed class PmJob
         if (atomic) step.StartBatch = 1;
         step.BatchesDone = a.Batches.Count(b => !b.Empty && b.Index < step.StartBatch);
 
+        // Guardrails, checked for every script as it starts: lock switch, Allow changes, the application database, and forbidden commands in the script.
+        try { await _svc.GuardAsync(onSource ? run.SourceRef : run.TargetRef, dbName, PmLogic.Substitute(step.Content, run.TargetDb, run.SourceDb), null, run.CreatedBy, $"run {run.Id} step {step.Seq}", CancellationToken.None); }
+        catch (ZupException ex) { return await FailAsync(run, step, sw, "check", "Guardrails refused this script before it ran: " + ex.Message, null, null); }
+
         SqlConnection c;
         try
         {

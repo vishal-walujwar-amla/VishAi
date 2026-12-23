@@ -1,25 +1,77 @@
+// Guardrails: every changing call to this app's API carries the request header the server requires (it refuses a call without it, so a
+// cross-site form or script cannot act for the signed-in person). Added here once, before any other script runs.
+(function () {
+  if (!window.fetch || window.fetch.__vaHeader) return;
+  var orig = window.fetch;
+  var wrapped = function (input, init) {
+    try {
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      var method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      var same = url.charAt(0) === '/' && url.charAt(1) !== '/' || url.indexOf(location.origin + '/') === 0;
+      if (same && method !== 'GET' && method !== 'HEAD' && /^(https?:\/\/[^/]+)?\/api\//.test(url)) {
+        init = Object.assign({}, init || {});
+        var h = new Headers(init.headers || (input && input.headers) || {});
+        if (!h.has('X-VishAi-Request')) h.set('X-VishAi-Request', '1');
+        init.headers = h;
+      }
+    } catch (e) { /* never block a request because of this helper */ }
+    return orig.call(this, input, init);
+  };
+  wrapped.__vaHeader = true;
+  window.fetch = wrapped;
+})();
+
 (function () {
   var root = document.documentElement;
   var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // ---- Theme toggle ----
+  // ---- Theme menu ----
+  // The header button opens a menu of themes (css/themes.css); the choice is kept in this browser.
+  function themeIcon() { return root.getAttribute('data-bs-theme') === 'dark' ? '\uD83C\uDF19' : '\u2600\uFE0F'; }
   function paint() {
-    var dark = root.getAttribute('data-bs-theme') === 'dark';
+    var T = window.VATheme, cur = T ? T.current() : 'light', label = T ? T.list[cur].label : cur;
     document.querySelectorAll('[data-theme-toggle]').forEach(function (b) {
       var icon = b.classList.contains('va-icon-btn');
-      b.textContent = dark ? (icon ? '\u2600\uFE0F' : '\u2600\uFE0F Light') : (icon ? '\uD83C\uDF19' : '\uD83C\uDF19 Dark');
-      b.title = dark ? 'Switch to light theme' : 'Switch to dark theme';
-      b.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+      b.textContent = icon ? themeIcon() : themeIcon() + ' Theme: ' + label;
+      b.title = 'Colour theme: ' + label;
+      b.setAttribute('aria-label', 'Colour theme: ' + label + '. Choose another');
+      b.setAttribute('aria-haspopup', 'menu');
     });
   }
+  function closeThemeMenu() {
+    var m = document.querySelector('.va-theme-menu'); if (!m) return;
+    var b = m.__btn; m.remove(); if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function openThemeMenu(btn) {
+    var T = window.VATheme; if (!T) return;
+    closeThemeMenu();
+    var wrap = btn.parentElement;
+    if (!wrap.classList.contains('va-theme-wrap')) { var w = document.createElement('span'); w.className = 'va-theme-wrap'; btn.parentNode.insertBefore(w, btn); w.appendChild(btn); wrap = w; }
+    var m = document.createElement('div'); m.className = 'va-theme-menu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Colour theme'); m.__btn = btn;
+    var cur = T.current();
+    Object.keys(T.list).forEach(function (k) {
+      var it = document.createElement('button'); it.type = 'button'; it.setAttribute('role', 'menuitemradio'); it.setAttribute('aria-checked', String(k === cur)); it.setAttribute('data-theme-pick', k);
+      var sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = T.list[k].sw;
+      it.appendChild(sw); it.appendChild(document.createTextNode(T.list[k].label)); m.appendChild(it);
+    });
+    wrap.appendChild(m); btn.setAttribute('aria-expanded', 'true');
+    var first = m.querySelector('[aria-checked=true]') || m.querySelector('button'); if (first) first.focus();
+  }
   document.addEventListener('click', function (e) {
+    var pick = e.target.closest('[data-theme-pick]');
+    if (pick && window.VATheme) { var b = pick.closest('.va-theme-menu').__btn; window.VATheme.apply(pick.getAttribute('data-theme-pick')); closeThemeMenu(); paint(); if (b) b.focus(); return; }
     var t = e.target.closest('[data-theme-toggle]');
-    if (!t) return;
-    var next = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
-    root.setAttribute('data-bs-theme', next);
-    try { localStorage.setItem('vishai-theme', next); } catch (err) {}
-    paint();
+    if (t) { if (document.querySelector('.va-theme-menu') && document.querySelector('.va-theme-menu').__btn === t) closeThemeMenu(); else openThemeMenu(t); return; }
+    if (!e.target.closest('.va-theme-menu')) closeThemeMenu();
   });
+  document.addEventListener('keydown', function (e) {
+    var m = document.querySelector('.va-theme-menu'); if (!m) return;
+    var items = Array.prototype.slice.call(m.querySelectorAll('button')), i = items.indexOf(document.activeElement);
+    if (e.key === 'Escape') { var b = m.__btn; closeThemeMenu(); if (b) b.focus(); e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { items[(i + 1) % items.length].focus(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { items[(i - 1 + items.length) % items.length].focus(); e.preventDefault(); }
+  });
+  document.addEventListener('va-theme', paint);
   paint();
 
   // ---- Count-up animation for dashboard numbers ----
@@ -77,3 +129,15 @@
     }, 6000);
   });
 })();
+
+// Guardrails: a change the server refused with needsConfirm asks the person to type the name it shows, then the caller sends it again as confirmText.
+window.VAGuard = {
+  ask: function (r) {
+    if (!r || !r.needsConfirm || !r.confirmTarget) return null;
+    var t = window.prompt((r.blocked || r.error || 'This change needs confirmation.') + '\n\nType ' + r.confirmTarget + ' to run it:', '');
+    if (t === null) return null;
+    t = t.trim();
+    if (t.toLowerCase() !== String(r.confirmTarget).toLowerCase()) { window.alert('The name did not match. Nothing was run.'); return null; }
+    return t;
+  }
+};

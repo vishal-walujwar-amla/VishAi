@@ -325,7 +325,10 @@
       var btn = $('#c-run', root); btn.disabled = true; btn.classList.add('is-busy');
       out.innerHTML = '';
       try {
-        var r = await api('/console', { targetId: Number(sel.value), database: dbSel.value, sql: text, allowChanges: wantChanges });
+        var body = { targetId: Number(sel.value), database: dbSel.value, sql: text, allowChanges: wantChanges };
+        var r = await api('/console', body);
+        var typed = window.VAGuard && VAGuard.ask(r);
+        if (typed) { body.confirmText = typed; r = await api('/console', body); }
         pushHistory(text);
         var h = '';
         if (r.blocked) h += alertBox('warning', '<b>Not run.</b> ' + esc(r.blocked));

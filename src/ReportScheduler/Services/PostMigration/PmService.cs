@@ -23,8 +23,17 @@ public sealed class PmService
     private readonly AppDbContext _db; private readonly EndpointResolver _resolver; private readonly IBackgroundJobClient _jobs; private readonly MonitorAuditor _audit;
     private readonly ZupOptions _opt; private readonly PmMenuCache _cache;
 
-    public PmService(AppDbContext db, EndpointResolver resolver, IBackgroundJobClient jobs, MonitorAuditor audit, Microsoft.Extensions.Options.IOptions<ZupOptions> opt, PmMenuCache cache)
-    { _db = db; _resolver = resolver; _jobs = jobs; _audit = audit; _opt = opt.Value; _cache = cache; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public PmService(AppDbContext db, EndpointResolver resolver, IBackgroundJobClient jobs, MonitorAuditor audit, Microsoft.Extensions.Options.IOptions<ZupOptions> opt, PmMenuCache cache, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _resolver = resolver; _jobs = jobs; _audit = audit; _opt = opt.Value; _cache = cache; _gate = gate; }
+
+    /// <summary>Guardrails for one database this module writes to. Throws <see cref="ZupException"/> with the reason when refused.</summary>
+    internal async Task GuardAsync(string? connRef, string? database, string? sql, System.Security.Claims.ClaimsPrincipal? user, string? userName, string summary, CancellationToken ct)
+    {
+        if (_gate is null) return;
+        var d = await _gate.CheckAsync(new("PostMigration", connRef ?? "", database, sql, user, userName, Confirmed: true, Summary: summary), ct);
+        if (!d.Allowed) throw new ZupException(d.Message);
+    }
 
     public int MaxFileBytes => _opt.MaxFileBytes;
     public int BatchTimeoutSeconds => _opt.BatchTimeoutSeconds;
@@ -264,6 +273,8 @@ public sealed class PmService
         if (p.Issues.FirstOrDefault(i => i.Blocking) is { } bad) throw new ZupException((bad.File is null ? "" : bad.File + ": ") + bad.Text);
         if (!string.Equals((b.Confirm ?? "").Trim(), p.Target.Database, StringComparison.OrdinalIgnoreCase))
             throw new ZupException($"Type the target database name ({p.Target.Database}) to confirm.");
+        await GuardAsync(b.TargetRef, p.Target.Database, null, null, user, "start: " + p.Menu.Name, ct);
+        if (p.Source is not null && p.Scripts.Any(s => s.RunsOn == "Source")) await GuardAsync(b.SourceRef, p.Source.Database, null, null, user, "start (source scripts): " + p.Menu.Name, ct);
         var run = new PmRun
         {
             MenuId = p.Menu.Id, MenuName = p.Menu.Name, TargetRef = b.TargetRef!, TargetInstance = ZupText.Clip(await InstanceNameAsync(b.TargetRef!, ct), 190), TargetDb = p.Target.Database,

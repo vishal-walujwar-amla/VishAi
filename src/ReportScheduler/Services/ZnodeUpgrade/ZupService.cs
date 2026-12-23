@@ -31,7 +31,7 @@ public sealed record ZupSkip(int Id, string? Reason);
 public sealed record ZupExclude(int Id, int[]? Batches, string? Reason);
 /// <summary>A reviewed run. <see cref="Post"/>: post-migration scripts of <see cref="ProjectId"/>, run after the upgrade scripts in their own order.</summary>
 public sealed record ZupRunBody(string? Ref, string? Database, int[]? Selected, ZupSkip[]? Skipped, ZupExclude[]? Exclusions, string? ExpectedVersion,
-    int? ProjectId = null, string? Stage = null, int[]? Post = null);
+    int? ProjectId = null, string? Stage = null, int[]? Post = null, string? ConfirmText = null);
 /// <summary><c>NoTransaction</c>: run the step without the protecting transaction (for a statement SQL Server refuses inside one).</summary>
 public sealed record ZupRetryBody(int? RevisionId, int? StartBatch, bool RerunAcknowledged, bool NoTransaction = false);
 public sealed record ZupIgnoreBody(string? Scope, string? Reason, bool Confirm);
@@ -936,6 +936,15 @@ public sealed class ZupService
         await FinalizeAsync(r, "Paused", ct);
     }
 
+    /// <summary>The write gate refused the run before anything ran: it stops (resumable once the reason is fixed, e.g. Allow changes ticked).</summary>
+    internal async Task MarkGuardRefusedAsync(ZupRun r, string why, CancellationToken ct)
+    {
+        r.Error = "Guardrails refused the run before anything ran: " + why;
+        _db.ZupRunLogs.Add(new ZupRunLog { RunId = r.Id, Level = "error", Text = r.Error });
+        await _db.SaveChangesAsync(ct);
+        await FinalizeAsync(r, "Stopped", ct);
+    }
+
     // ------------------------------------------------------------------ report
 
     public sealed record IssueRow(long Id, int Seq, string FileName, int RevisionNo, int RevisionId, int ScriptId, string Kind, int? Batch, int? Line, string? Error, string? Reason, string? UserName, DateTime Utc, string Resolution, string Status);
@@ -1053,8 +1062,9 @@ public sealed class ZupJob
     private readonly AppDbContext _db; private readonly ZupService _svc; private readonly IServiceScopeFactory _scopes; private readonly OperationTracker _tracker;
     private readonly MonitorAuditor _audit; private readonly EmailSender _email; private readonly ILogger<ZupJob> _log;
 
-    public ZupJob(AppDbContext db, ZupService svc, IServiceScopeFactory scopes, OperationTracker tracker, MonitorAuditor audit, EmailSender email, ILogger<ZupJob> log)
-    { _db = db; _svc = svc; _scopes = scopes; _tracker = tracker; _audit = audit; _email = email; _log = log; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public ZupJob(AppDbContext db, ZupService svc, IServiceScopeFactory scopes, OperationTracker tracker, MonitorAuditor audit, EmailSender email, ILogger<ZupJob> log, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _svc = svc; _scopes = scopes; _tracker = tracker; _audit = audit; _email = email; _log = log; _gate = gate; }
 
     [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
     [JobDisplayName("Znode upgrade run {0}")]
@@ -1072,6 +1082,13 @@ public sealed class ZupJob
             return;
         }
         await _db.Entry(run).ReloadAsync(CancellationToken.None);
+        if (_gate is not null)
+        {
+            // Every start (first run, retry, ignore, resume) passes the gate again: the lock switch, Allow changes and the application-database
+            // rule may have changed while the run waited. A refusal pauses the run with the reason; nothing was executed.
+            var d = await _gate.CheckAsync(new("ZnodeUpgrade", run.ConnRef, run.DatabaseName, null, null, run.CreatedBy, Confirmed: true, Summary: "run " + run.Id), CancellationToken.None);
+            if (!d.Allowed) { await _svc.MarkGuardRefusedAsync(run, d.Message, CancellationToken.None); return; }
+        }
         // the same id as the run-table entry in OperationsApi ("znode:"), so the progress card shows one upgrade once, with live detail
         using var op = _tracker.Begin("znode:" + runId, "znode-upgrade", $"Znode upgrade: {run.DatabaseName}", run.CreatedBy, "upgrade", link: "/ZnodeUpgrade?run=" + runId);
         using var beat = new CancellationTokenSource();

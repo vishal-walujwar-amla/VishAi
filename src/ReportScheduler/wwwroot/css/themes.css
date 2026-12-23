@@ -1,0 +1,122 @@
+/*
+  Colour themes. <html data-bs-theme="light|dark"> is Bootstrap's base; data-va-theme picks a variant on top of it.
+  Variants only change Bootstrap's own variables, so every page that uses them follows. The second half of this file
+  makes Bootstrap's fixed light helpers (bg-light, table-light, ...) and the app's fixed light panels readable on any dark theme.
+*/
+
+/* ---------------------------------------------------------------- variants */
+[data-va-theme="midnight"] {
+  --bs-body-bg: #0b1220; --bs-body-bg-rgb: 11, 18, 32;
+  --bs-body-color: #dbe4f3; --bs-body-color-rgb: 219, 228, 243;
+  --bs-secondary-bg: #111a2e; --bs-secondary-bg-rgb: 17, 26, 46;
+  --bs-tertiary-bg: #15203a; --bs-tertiary-bg-rgb: 21, 32, 58;
+  --bs-secondary-color: rgba(219, 228, 243, .72);
+  --bs-border-color: #24324f; --bs-border-color-translucent: rgba(148, 170, 214, .2);
+  --bs-emphasis-color: #fff;
+  --bs-primary: #60a5fa; --bs-primary-rgb: 96, 165, 250;
+  --bs-link-color: #7cb8ff; --bs-link-color-rgb: 124, 184, 255; --bs-link-hover-color: #a7cfff; --bs-link-hover-color-rgb: 167, 207, 255;
+}
+[data-va-theme="dim"] {
+  --bs-body-bg: #1f2227; --bs-body-bg-rgb: 31, 34, 39;
+  --bs-body-color: #d6d9de; --bs-body-color-rgb: 214, 217, 222;
+  --bs-secondary-bg: #262a30; --bs-secondary-bg-rgb: 38, 42, 48;
+  --bs-tertiary-bg: #2b3037; --bs-tertiary-bg-rgb: 43, 48, 55;
+  --bs-secondary-color: rgba(214, 217, 222, .72);
+  --bs-border-color: #3a4049; --bs-border-color-translucent: rgba(255, 255, 255, .12);
+}
+[data-va-theme="sepia"] {
+  --bs-body-bg: #f6f0e4; --bs-body-bg-rgb: 246, 240, 228;
+  --bs-body-color: #3b2f22; --bs-body-color-rgb: 59, 47, 34;
+  --bs-secondary-bg: #ede4d3; --bs-secondary-bg-rgb: 237, 228, 211;
+  --bs-tertiary-bg: #efe7d8; --bs-tertiary-bg-rgb: 239, 231, 216;
+  --bs-secondary-color: rgba(59, 47, 34, .72);
+  --bs-border-color: #d9ccb4; --bs-border-color-translucent: rgba(59, 47, 34, .16);
+  --bs-emphasis-color: #1f170e;
+  --bs-primary: #8a4b14; --bs-primary-rgb: 138, 75, 20;
+  --bs-link-color: #8a4b14; --bs-link-color-rgb: 138, 75, 20; --bs-link-hover-color: #5e320b; --bs-link-hover-color-rgb: 94, 50, 11;
+}
+[data-va-theme="sepia"] .card, [data-va-theme="sepia"] .modal-content, [data-va-theme="sepia"] .dropdown-menu, [data-va-theme="sepia"] .offcanvas { --bs-card-bg: #fbf7ef; background-color: #fbf7ef; }
+[data-va-theme="sepia"] .form-control, [data-va-theme="sepia"] .form-select { background-color: #fffdf8; }
+[data-va-theme="contrast"] {
+  --bs-body-bg: #000; --bs-body-bg-rgb: 0, 0, 0;
+  --bs-body-color: #fff; --bs-body-color-rgb: 255, 255, 255;
+  --bs-secondary-bg: #0d0d0d; --bs-secondary-bg-rgb: 13, 13, 13;
+  --bs-tertiary-bg: #141414; --bs-tertiary-bg-rgb: 20, 20, 20;
+  --bs-secondary-color: #e6e6e6; --bs-tertiary-color: #d0d0d0;
+  --bs-border-color: #9a9a9a; --bs-border-color-translucent: rgba(255, 255, 255, .5);
+  --bs-emphasis-color: #fff;
+  --bs-primary: #ffd400; --bs-primary-rgb: 255, 212, 0;
+  --bs-link-color: #ffe14d; --bs-link-color-rgb: 255, 225, 77; --bs-link-hover-color: #fff; --bs-link-hover-color-rgb: 255, 255, 255;
+}
+[data-va-theme="contrast"] .text-muted, [data-va-theme="contrast"] .text-body-secondary, [data-va-theme="contrast"] .text-secondary { color: #e6e6e6 !important; }
+[data-va-theme="contrast"] .card, [data-va-theme="contrast"] .table, [data-va-theme="contrast"] .form-control, [data-va-theme="contrast"] .form-select { border-color: #9a9a9a; }
+[data-va-theme="contrast"] .btn-primary { --bs-btn-bg: #ffd400; --bs-btn-border-color: #ffd400; --bs-btn-color: #000; --bs-btn-hover-bg: #fff; --bs-btn-hover-color: #000; --bs-btn-active-bg: #fff; --bs-btn-active-color: #000; }
+[data-va-theme="contrast"] :focus-visible { outline: 3px solid #ffd400 !important; outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- fixed light helpers on dark themes */
+/* Bootstrap's bg-light / bg-white / table-light / text-dark keep light colours in dark mode: with the light text of a dark
+   theme they become unreadable panels. On a dark theme they follow the theme instead. text-dark stays dark only on a
+   coloured background that needs it (warning/info badges and buttons). */
+[data-bs-theme="dark"] .bg-light, [data-bs-theme="dark"] .bg-white { background-color: var(--bs-tertiary-bg) !important; color: var(--bs-body-color); }
+[data-bs-theme="dark"] .bg-light .text-dark, [data-bs-theme="dark"] .bg-light.text-dark,
+[data-bs-theme="dark"] .bg-white .text-dark, [data-bs-theme="dark"] .bg-white.text-dark,
+[data-bs-theme="dark"] .card .text-dark:not(.badge):not(.btn):not([class*="bg-warning"]):not([class*="bg-info"]):not([class*="text-bg-"]) { color: var(--bs-body-color) !important; }
+[data-bs-theme="dark"] .table-light, [data-bs-theme="dark"] .table > thead.table-light, [data-bs-theme="dark"] tr.table-light {
+  --bs-table-color: var(--bs-body-color); --bs-table-bg: var(--bs-tertiary-bg); --bs-table-border-color: var(--bs-border-color);
+  --bs-table-striped-bg: var(--bs-secondary-bg); --bs-table-striped-color: var(--bs-body-color);
+  --bs-table-hover-bg: var(--bs-secondary-bg); --bs-table-hover-color: var(--bs-body-color);
+  --bs-table-active-bg: var(--bs-secondary-bg); --bs-table-active-color: var(--bs-body-color);
+  color: var(--bs-body-color); border-color: var(--bs-border-color);
+}
+[data-bs-theme="dark"] .btn-light { --bs-btn-bg: var(--bs-tertiary-bg); --bs-btn-color: var(--bs-body-color); --bs-btn-border-color: var(--bs-border-color); --bs-btn-hover-bg: var(--bs-secondary-bg); --bs-btn-hover-color: var(--bs-emphasis-color); --bs-btn-active-bg: var(--bs-secondary-bg); --bs-btn-active-color: var(--bs-emphasis-color); }
+[data-bs-theme="dark"] .list-group-item-light, [data-bs-theme="dark"] .alert-light { background-color: var(--bs-tertiary-bg); color: var(--bs-body-color); border-color: var(--bs-border-color); }
+
+/* Bootstrap's outline buttons keep their light-mode text colours, too faint on a dark card. */
+[data-bs-theme="dark"] .btn-outline-secondary { --bs-btn-color: #c3cad1; --bs-btn-border-color: #6c757d; }
+[data-bs-theme="dark"] .btn-outline-primary { --bs-btn-color: #8bb9fe; --bs-btn-border-color: #3d8bfd; }
+[data-bs-theme="dark"] .btn-outline-dark { --bs-btn-color: var(--bs-body-color); --bs-btn-border-color: var(--bs-border-color); }
+
+/* App panels drawn with fixed light colours: same idea, per class. */
+[data-bs-theme="dark"] .status-Failed { background: rgba(239, 68, 68, .18); color: #fca5a5; }
+[data-bs-theme="dark"] .status-Skipped { background: rgba(234, 179, 8, .18); color: #fde68a; }
+[data-bs-theme="dark"] .status-Interrupted { background: rgba(245, 158, 11, .18); color: #fcd34d; }
+[data-bs-theme="dark"] .va-edit-bar [role=button]:hover, [data-bs-theme="dark"] .va-edit-bar [role=button]:focus-visible { background: rgba(99, 102, 241, .25); }
+[data-bs-theme="dark"] .tk-chip-warn { background: rgba(234, 179, 8, .15); border-color: rgba(234, 179, 8, .45); color: #fde68a; }
+
+/* The theme menu in the header. */
+.va-theme-menu { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1080; min-width: 13rem; padding: .35rem; background: var(--bs-body-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); border-radius: .6rem; box-shadow: 0 .75rem 2rem rgba(0, 0, 0, .25); }
+.va-theme-menu button { display: flex; width: 100%; gap: .6rem; align-items: center; border: 0; background: none; color: inherit; padding: .4rem .55rem; border-radius: .4rem; font-size: .88rem; text-align: left; }
+.va-theme-menu button:hover, .va-theme-menu button:focus-visible { background: var(--bs-tertiary-bg); outline: none; }
+.va-theme-menu button[aria-checked="true"] { font-weight: 600; }
+.va-theme-menu button[aria-checked="true"]::after { content: "\2713"; margin-left: auto; }
+.va-theme-menu .sw { width: 1.4rem; height: 1rem; border-radius: .25rem; border: 1px solid var(--bs-border-color); flex: none; }
+.va-theme-wrap { position: relative; display: inline-flex; }
+
+/* ---------------------------------------------------------------- per-theme text colours (found by tests/qa/qa_themes.py) */
+/* Light themes: Bootstrap's warning yellow and the amber "responses" figures are too pale on white or paper. */
+[data-bs-theme="light"] .text-warning { color: #946200 !important; }
+[data-bs-theme="light"] .btn-outline-warning { --bs-btn-color: #8a5a00; --bs-btn-border-color: #d39e00; --bs-btn-hover-color: #000; }
+[data-bs-theme="light"] .trf-io .rs, [data-bs-theme="light"] .trf-pick-n .rs { color: #9a6700; }
+[data-bs-theme="light"] .dst-Ok, [data-bs-theme="light"] .dst-Completed, [data-bs-theme="light"] .dst-Supported, [data-bs-theme="light"] .dst-Valid, [data-bs-theme="light"] .dst-Compliant,
+[data-bs-theme="light"] .dst-Continuous, [data-bs-theme="light"] .dst-Sent, [data-bs-theme="light"] .dst-Healthy, [data-bs-theme="light"] .dst-Resolved { color: #11733a; }
+
+/* Dark themes: the status colours meant for white are too dark; lighter tints of the same hues. */
+[data-bs-theme="dark"] .text-danger { color: #f08a93 !important; }
+[data-bs-theme="dark"] .text-success { color: #7fd0a0 !important; }
+[data-bs-theme="dark"] .text-primary { color: #8bb9fe !important; }
+[data-bs-theme="dark"] .dst-Healthy, [data-bs-theme="dark"] .dst-Ok, [data-bs-theme="dark"] .dst-Completed, [data-bs-theme="dark"] .dst-Supported, [data-bs-theme="dark"] .dst-Valid,
+[data-bs-theme="dark"] .dst-Compliant, [data-bs-theme="dark"] .dst-Continuous, [data-bs-theme="dark"] .dst-Sent, [data-bs-theme="dark"] .dst-Resolved { color: #6ee7a0; }
+[data-bs-theme="dark"] .dst-Warning, [data-bs-theme="dark"] .dst-BrokenHistorical, [data-bs-theme="dark"] .dst-Stale { color: #fbbf6b; }
+[data-bs-theme="dark"] .dst-Critical, [data-bs-theme="dark"] .dst-Emergency, [data-bs-theme="dark"] .dst-Failed, [data-bs-theme="dark"] .dst-Missed, [data-bs-theme="dark"] .dst-Overdue,
+[data-bs-theme="dark"] .dst-Invalid, [data-bs-theme="dark"] .dst-Broken, [data-bs-theme="dark"] .dst-NonCompliant, [data-bs-theme="dark"] .dst-DeadLetter, [data-bs-theme="dark"] .dst-Escalated { color: #fca5a5; }
+[data-bs-theme="dark"] .dst-Partial, [data-bs-theme="dark"] .dst-CompletedLate, [data-bs-theme="dark"] .dst-Pending, [data-bs-theme="dark"] .dst-Running, [data-bs-theme="dark"] .dst-Superseded,
+[data-bs-theme="dark"] .dst-PartiallyCompliant, [data-bs-theme="dark"] .dst-Digested, [data-bs-theme="dark"] .dst-Sending, [data-bs-theme="dark"] .dst-Open, [data-bs-theme="dark"] .dst-Acknowledged,
+[data-bs-theme="dark"] .dst-Info, [data-bs-theme="dark"] .dst-Suppressed, [data-bs-theme="dark"] .dst-MaintenanceSuppressed { color: #93c5fd; }
+[data-bs-theme="dark"] .dst-PermissionMissing { color: #d8b4fe; }
+[data-bs-theme="dark"] .dst-Unknown, [data-bs-theme="dark"] .dst-Unsupported, [data-bs-theme="dark"] .dst-NotMonitored, [data-bs-theme="dark"] .dst-NotApplicable, [data-bs-theme="dark"] .dst-NeverRun { color: #a8b3c2; }
+
+/* Midnight and High contrast use a bright accent: text on it must be dark. */
+[data-va-theme="midnight"] .text-bg-primary, [data-va-theme="contrast"] .text-bg-primary { color: #06101f !important; }
+[data-va-theme="midnight"] .azs-step-n, [data-va-theme="midnight"] .zu-num, [data-va-theme="midnight"] #pm-root .zu-num, [data-va-theme="midnight"] #uc-root .uc-num,
+[data-va-theme="contrast"] .azs-step-n, [data-va-theme="contrast"] .zu-num, [data-va-theme="contrast"] #pm-root .zu-num, [data-va-theme="contrast"] #uc-root .uc-num { color: #06101f; }
+[data-va-theme="midnight"] .bg-primary:not(.text-bg-primary), [data-va-theme="contrast"] .bg-primary:not(.text-bg-primary) { color: #06101f; }

@@ -459,7 +459,8 @@ public sealed class CsvImportService
     private readonly AppDbContext _db; private readonly IBackgroundJobClient _jobs; private readonly MonitorAuditor _audit; private readonly Microsoft.Extensions.Options.IOptions<MigrationOptions> _opt;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static CsvPolicy Policy { get; } = new();
-    public CsvImportService(AppDbContext db, IBackgroundJobClient jobs, MonitorAuditor audit, Microsoft.Extensions.Options.IOptions<MigrationOptions> opt) { _db = db; _jobs = jobs; _audit = audit; _opt = opt; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public CsvImportService(AppDbContext db, IBackgroundJobClient jobs, MonitorAuditor audit, Microsoft.Extensions.Options.IOptions<MigrationOptions> opt, ReportScheduler.Services.Guardrails.WriteGate? gate = null) { _db = db; _jobs = jobs; _audit = audit; _opt = opt; _gate = gate; }
 
     public string Folder { get { var root = string.IsNullOrWhiteSpace(_opt.Value.ScriptPath) ? Path.Combine(Path.GetTempPath(), "vishai-migration") : _opt.Value.ScriptPath; var f = Path.Combine(root, "csv-uploads"); Directory.CreateDirectory(f); return f; } }
 
@@ -506,6 +507,11 @@ public sealed class CsvImportService
         if (req.Mode is not ("create" or "append" or "versioned" or "upsert" or "replace")) return "Choose what to do with the table.";
         foreach (var c in req.Columns ?? new()) { if (CsvDdl.ValidateName(c.Name) is { } e) return $"Column {c.Name}: {e}"; if (CsvDdl.ValidateType(c.SqlType) is { } te) return te; }
         if (req.Mode == "replace" && !string.Equals(req.ConfirmReplace?.Trim(), req.Table, StringComparison.OrdinalIgnoreCase)) return $"Replacing deletes every row of {req.Table}. Type the table name to confirm.";
+        if (_gate is not null)
+        {
+            var d = await _gate.CheckAsync(new("CsvImport", req.Destination?.Ref ?? "", req.Destination?.Database, null, null, user, Confirmed: true, Summary: $"#{id} {req.Mode} into {req.Schema}.{req.Table}"), ct);
+            if (!d.Allowed) return d.Message;
+        }
         row.State = "queued"; row.Destination = $"{req.Destination?.Ref}/{req.Destination?.Database}"; row.TableName = $"{req.Schema}.{req.Table}";
         await _db.SaveChangesAsync(ct);
         _jobs.Enqueue<CsvImportJob>(j => j.RunAsync(id, JsonSerializer.Serialize(req, Json), CancellationToken.None));
@@ -517,7 +523,8 @@ public sealed class CsvImportService
 public sealed class CsvImportJob
 {
     private readonly AppDbContext _db; private readonly EndpointResolver _resolver; private readonly MonitorAuditor _audit; private readonly ReportScheduler.Services.Operations.OperationTracker _tracker;
-    public CsvImportJob(AppDbContext db, EndpointResolver resolver, MonitorAuditor audit, ReportScheduler.Services.Operations.OperationTracker tracker) { _db = db; _resolver = resolver; _audit = audit; _tracker = tracker; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public CsvImportJob(AppDbContext db, EndpointResolver resolver, MonitorAuditor audit, ReportScheduler.Services.Operations.OperationTracker tracker, ReportScheduler.Services.Guardrails.WriteGate? gate = null) { _db = db; _resolver = resolver; _audit = audit; _tracker = tracker; _gate = gate; }
 
     [AutomaticRetry(Attempts = 0)]
     [JobDisplayName("CSV import {0}")]
@@ -532,6 +539,7 @@ public sealed class CsvImportJob
         try
         {
             var dest = await _resolver.ResolveAsync(req.Destination, ct) ?? throw new InvalidOperationException("The destination is not available.");
+            if (_gate is not null) await _gate.EnsureAsync(new("CsvImport", req.Destination?.Ref ?? "", req.Destination?.Database, null, null, row.ImportedBy, Confirmed: true, Summary: $"#{id} {req.Mode}"), CancellationToken.None);
             var r = await CsvImporter.ImportAsync(row.TempPath!, a, req, dest, CsvImportService.Policy, (done, bad) => op.Report(message: $"{done:N0} rows written, {bad:N0} failed"), ct);
             row.InsertedRows = r.Inserted + r.Updated; row.FailedRows = r.Failed; row.DestinationCount = r.DestinationCount; row.State = "imported"; row.TableName = r.Table;
             var result = JsonSerializer.Deserialize<Dictionary<string, object?>>(row.ResultJson ?? "{}", CsvImportService.Json) ?? new();

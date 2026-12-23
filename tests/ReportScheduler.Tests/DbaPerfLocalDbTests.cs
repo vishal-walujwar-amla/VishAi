@@ -177,11 +177,14 @@ public class DbaPerfLocalDbTests : IAsyncLifetime
         Assert.Single(results, r => r == 1205);                                           // SQL Server chose one victim
 
         DbaDeadlockEvent? ev = null;
-        for (var i = 0; i < 10 && ev is null; i++)
+        // A full ring buffer (truncated XML) hides new deadlocks; they then come from system_health's event file, which is written up to
+        // max_dispatch_latency (120 s) later. So wait up to about 150 s, checking every few seconds.
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (ev is null && waited.Elapsed < TimeSpan.FromSeconds(150))
         {
             var run = await Run(Collectors.Deadlocks); Assert.Equal("Ok", run.Status);
             ev = await _k.Q(db => db.DbaDeadlockEvents.Where(d => d.TargetId == _tid && d.Databases.Contains(_db)).FirstOrDefaultAsync());       // the instance's ring buffer may also hold deadlocks of earlier runs of this test, in other scratch databases
-            if (ev is null) await Task.Delay(1000);
+            if (ev is null) await Task.Delay(waited.Elapsed < TimeSpan.FromSeconds(10) ? 1000 : 5000);
         }
         Assert.NotNull(ev);
         Assert.Equal(1, ev!.VictimCount); Assert.Equal(2, ev.ProcessCount); Assert.Contains("d1", ev.Objects); Assert.Contains("d2", ev.Objects); Assert.Contains(_db, ev.Databases);

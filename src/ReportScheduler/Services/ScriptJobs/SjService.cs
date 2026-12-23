@@ -28,8 +28,9 @@ public sealed class SjService
     private readonly AppDbContext _db; private readonly EndpointResolver _resolver; private readonly MonitorTargets _targets;
     private readonly IBackgroundJobClient _jobs; private readonly IRecurringJobManager _recurring; private readonly MonitorAuditor _audit; private readonly ILogger<SjService> _log;
 
-    public SjService(AppDbContext db, EndpointResolver resolver, MonitorTargets targets, IBackgroundJobClient jobs, IRecurringJobManager recurring, MonitorAuditor audit, ILogger<SjService> log)
-    { _db = db; _resolver = resolver; _targets = targets; _jobs = jobs; _recurring = recurring; _audit = audit; _log = log; }
+    private readonly ReportScheduler.Services.Guardrails.WriteGate? _gate;
+    public SjService(AppDbContext db, EndpointResolver resolver, MonitorTargets targets, IBackgroundJobClient jobs, IRecurringJobManager recurring, MonitorAuditor audit, ILogger<SjService> log, ReportScheduler.Services.Guardrails.WriteGate? gate = null)
+    { _db = db; _resolver = resolver; _targets = targets; _jobs = jobs; _recurring = recurring; _audit = audit; _log = log; _gate = gate; }
 
     /// <summary>A running run whose worker has not reported for this long is treated as interrupted.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(3);
@@ -70,8 +71,16 @@ public sealed class SjService
     }
 
     /// <summary>Null when jobs may write to the instance; else why not. Registered servers need their "Allow changes" flag; the application database is never a target.</summary>
-    public async Task<string?> GateAsync(string? connRef, CancellationToken ct)
+    public async Task<string?> GateAsync(string? connRef, CancellationToken ct, string? database = null, string? sql = null, string? user = null, bool audited = false)
     {
+        if (_gate is not null)
+        {
+            // Guardrails: lock switch, application database, Allow changes on every kind of target (registered, vault, saved), forbidden commands.
+            // The approval (typed job name over the hashed steps) is the confirmation.
+            var req = new ReportScheduler.Services.Guardrails.WriteRequest("ScriptJobs", connRef ?? "", database, sql, null, user, Confirmed: true);
+            var d = audited ? await _gate.CheckAsync(req, ct) : await _gate.PeekAsync(req, ct);
+            return d.Allowed ? null : d.Message;
+        }
         if (connRef is null || !connRef.StartsWith("m:") || !int.TryParse(connRef.AsSpan(2), out var id)) return null;
         if (id == MonitorTargets.SchedulerDbId) return "The VishAi application database cannot be a job target.";
         var t = await _targets.GetAsync(id, ct);
@@ -91,7 +100,7 @@ public sealed class SjService
         var defs = (b.Steps ?? Array.Empty<SjStepBody>()).Select((s, i) => Def(s, i + 1)).ToList();
         var issues = SjLogic.Validate(b.Name, b.Cron, b.TimeZoneId, b.NotifyOn, b.NotifyEmails, defs);
         foreach (var s in defs.Where(s => s.Enabled && ZupService.IsValidRef(s.TargetRef)))
-            if (await GateAsync(s.TargetRef, ct) is { } why) issues.Add(new(s.Seq, why, true));
+            if (await GateAsync(s.TargetRef, ct, s.TargetDb, s.Script) is { } why) issues.Add(new(s.Seq, why, true));
         return issues;
     }
 

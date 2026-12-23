@@ -255,6 +255,15 @@ verified, accepted, and can be rolled back; **Fix History** keeps all of it. Set
 ## Safety
 
 - **Use read-only database users.** This is the real protection.
+- **Guardrails** (Admin › Guardrails, details in `docs/guardrails/README.md`). Every module that changes a database (console, Toolkit, DBA actions, AI tuning, ZnodeUpgrade, Post Migration, script jobs, DB Migration, CSV import, Profiler) passes one gate first:
+  - an administrator's **Lock all changes** switch
+  - **Allow changes** on the server, which is off for every server after the guardrails upgrade
+  - never VishAi's own database
+  - Server Vault run grants
+  - commands that are never allowed, even hidden in dynamic SQL (`SHUTDOWN`, `DROP DATABASE`, `xp_cmdshell`, OLE automation, registry writes)
+  - the database name typed for production servers and destructive statements
+
+  Each decision is audited before anything runs. The audit trails cannot be changed or deleted, and are sealed with a keyed hash chain: set `Guard:AuditKey` (32+ random bytes, base64) outside the database. Rate limits apply to sign-in, AI, the console and heavy reports. The job monitor is read-only. Text sent to the AI service always loses literal values and secrets.
 - The app also rejects queries that contain `INSERT/UPDATE/DELETE/MERGE/DROP/ALTER/TRUNCATE/CREATE/...` (configurable in `Reporting:BlockedKeywords`). Comments, string literals and `[bracketed names]` are ignored when checking.
 - Every report runs inside a transaction that is **always rolled back** (`Reporting:WrapInRollbackTransaction`).
 - Results are capped at `MaxRowsPerResult` rows. The email body shows the first `MaxHtmlRows` rows, and the attachments hold the rest. Watch your mail provider's attachment limits (Office 365 allows about 25–35 MB).
