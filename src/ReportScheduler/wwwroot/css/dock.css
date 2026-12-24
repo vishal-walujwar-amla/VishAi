@@ -27,3 +27,5 @@
   .tkf-fab { height: 44px; width: 44px; padding: 0; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { .vh-fab-ico, .tkf-fab-ico, .vh-fab::after, .tkf-fab::after { animation: none !important; } }
+/* A dialog is open: the floating helpers would cover its buttons and footer */
+body.modal-open .vh-fab, body.modal-open .tkf-fab, body.modal-open .sg-fab { visibility: hidden; }

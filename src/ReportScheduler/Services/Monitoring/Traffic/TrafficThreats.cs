@@ -104,7 +104,7 @@ public static class TrafficThreats
 
     public static (List<ThreatDto> Threats, SecuritySummaryDto Summary) Detect(
         IReadOnlyList<TrafficRow> rows, IReadOnlyList<LoginFailureRow> failures, Func<string, GeoPlace> placeOf,
-        ISet<string>? knownBefore, int stepMinutes, Func<string?, string>? countryName = null)
+        ISet<string>? knownBefore, int stepMinutes, Func<string?, string>? countryName = null, DateTime? untilUtc = null)
     {
         var places = new Dictionary<string, GeoPlace>(StringComparer.OrdinalIgnoreCase);
         GeoPlace Place(string a) { if (!places.TryGetValue(a, out var p)) places[a] = p = placeOf(a); return p; }
@@ -138,7 +138,8 @@ public static class TrafficThreats
 
         static bool IsTool(string p) => OffensiveTools.IsMatch(p) || Scanners.IsMatch(p) || VulnScanners.IsMatch(p);
         bool Interactive(string p) => !IsTool(p) && SuspicionRules.IsInteractiveTool(p);
-        DateTime End(IEnumerable<TrafficRow> g) => g.Max(r => r.T) + step;
+        // the end of the last step can lie in the future (an hourly step that started 20 minutes ago): never report a time after now
+        DateTime End(IEnumerable<TrafficRow> g) { var e = g.Max(r => r.T) + step; return untilUtc is { } u && e > u ? u : e; }
         static string N(long v) => v.ToString("N0", CultureInfo.InvariantCulture);
         static string Bytes(long v) => v >= 1024 * MB ? (v / (1024.0 * MB)).ToString("0.#", CultureInfo.InvariantCulture) + " GB" : (v / (double)MB).ToString("0", CultureInfo.InvariantCulture) + " MB";
         var live = rows.Where(r => r.PacketsIn > 0 || r.Connects > 0 || r.Sessions > 0).ToList();

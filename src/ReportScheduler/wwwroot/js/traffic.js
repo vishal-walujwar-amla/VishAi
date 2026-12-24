@@ -80,6 +80,7 @@
   function when(iso) { if (!iso) return 'never'; var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(); }
   function ago(iso) {
     if (!iso) return 'never'; var s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 5) return 'just now';   // a clock a little ahead of this browser must never read "-1079 s ago"
     if (s < 60) return s + ' s ago'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' d ago';
   }
 
@@ -1100,7 +1101,8 @@
         '<td class="small" data-label="Server">' + esc(t.targetId !== null && t.targetId !== undefined ? serverName(t.targetId) : 'several') + (t.database ? '<div class="text-muted">' + esc(t.database) + '</div>' : '') + '</td>' +
         '<td class="small" data-label="Login">' + esc(t.login || '') + (t.program ? '<div class="text-muted text-truncate" style="max-width:200px" title="' + esc(t.program) + '">' + esc(t.program) + '</div>' : '') + '</td>' +
         '<td class="small text-nowrap" data-label="Last seen" title="' + esc(when(t.lastUtc)) + '">' + esc(ago(t.lastUtc)) + '</td><td class="text-end small" data-label="Count">' + fmtNum(t.count) + '</td>' +
-        '<td class="text-nowrap text-end trf-sec-actions"><button type="button" class="btn btn-sm btn-outline-secondary" data-toggle-threat="' + esc(t.id) + '" aria-expanded="' + open + '">' + (open ? 'Hide' : 'What to do') + '</button>' +
+        '<td class="text-nowrap text-end trf-sec-actions">' + (analysable(t) ? '<button type="button" class="btn btn-sm btn-primary" data-analyse="' + esc(t.id) + '" title="What moved, which statements and tables, who is connected now, what the login may read">🔎 Analyse</button> ' : '') +
+          '<button type="button" class="btn btn-sm btn-outline-secondary" data-toggle-threat="' + esc(t.id) + '" aria-expanded="' + open + '">' + (open ? 'Hide' : 'What to do') + '</button>' +
         (canEdit && t.canBlock && !blockedNetwork(t.addr) && t.placeKind !== 'local' ? ' <button type="button" class="btn btn-sm btn-outline-danger" data-block="' + esc(t.id) + '" title="Mark this address as blocked: any further traffic or sign-in from it is a critical finding">🚫 Block</button>' : '') + '</td></tr>';
       if (open) h += '<tr class="trf-sec-more"><td class="trf-sec-pad"></td><td colspan="8"><div class="trf-advice"><strong>What to do:</strong> ' + esc(t.advice) + '</div>' +
         (t.evidence && t.evidence.length ? '<ul class="small mb-1 mt-1">' + t.evidence.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') +
@@ -1123,8 +1125,126 @@
     var tg = e.target.closest('[data-toggle-threat]'); if (tg) { var id = tg.getAttribute('data-toggle-threat'); S.open[id] = !S.open[id]; renderSecurity(); return; }
     var ot = e.target.closest('[data-open-threat]');
     if (ot) { var th = threats().find(function (x) { return x.id === ot.getAttribute('data-open-threat'); }); if (th) { S.open[th.id] = true; S.sev = 'all'; renderSecurity(); var r = $('trf-security').querySelector('[data-threat="' + CSS.escape(th.id) + '"]'); if (r) { r.scrollIntoView({ behavior: 'smooth', block: 'center' }); r.classList.add('trf-flash'); setTimeout(function () { r.classList.remove('trf-flash'); }, 1600); } } return; }
-    var bl = e.target.closest('[data-block]'); if (bl) { blockAddress(threats().find(function (x) { return x.id === bl.getAttribute('data-block'); }), bl); }
+    var bl = e.target.closest('[data-block]'); if (bl) { blockAddress(threats().find(function (x) { return x.id === bl.getAttribute('data-block'); }), bl); return; }
+    var an = e.target.closest('[data-analyse]'); if (an) { openAnalysis(threats().find(function (x) { return x.id === an.getAttribute('data-analyse'); })); }
   });
+
+  // ------------------------------------------------------------------ threat analysis (administrators)
+  // What moved, which statements most likely returned it, which tables (row counts, sensitive column names), who is connected now,
+  // what the login may read, and next steps. Everything is text: nothing from the server is inserted as HTML.
+  var canAnalyse = root.getAttribute('data-can-analyse') === '1';
+  function analysable(t) { return canAnalyse && t && t.addr && t.targetId !== null && t.targetId !== undefined; }
+  function analysisUrl(t, fmt) {
+    var login = t.login && t.login.indexOf(',') < 0 ? t.login : '';
+    return '/api/monitor/traffic/analysis?targetId=' + encodeURIComponent(t.targetId) + '&addr=' + encodeURIComponent(t.addr) +
+      (t.database ? '&database=' + encodeURIComponent(t.database) : '') + (login ? '&login=' + encodeURIComponent(login) : '') +
+      '&from=' + encodeURIComponent(t.firstUtc) + '&to=' + encodeURIComponent(t.lastUtc) + (fmt ? '&format=' + fmt : '');
+  }
+  var anModal = $('trf-an'), anBody = $('trf-an-body'), anCopy = $('trf-an-copy'), anTxt = $('trf-an-txt'), anReport = '';
+  function openAnalysis(t) {
+    if (!analysable(t)) return;
+    anReport = ''; anCopy.disabled = true; anTxt.classList.add('disabled'); anTxt.setAttribute('aria-disabled', 'true'); anTxt.href = '#';
+    $('trf-an-title').textContent = '🔎 Threat analysis: ' + t.addr + ' → ' + serverName(t.targetId) + (t.database ? ' / ' + t.database : '');
+    anBody.innerHTML = '<div class="text-muted">Reading the traffic of ' + esc(t.addr) + ', the statements the server ran in that period, the tables they touch and the login\u2019s rights…</div>';
+    window.bootstrap.Modal.getOrCreateInstance(anModal).show();
+    fetch(analysisUrl(t), { credentials: 'same-origin', vaLabel: 'Analysing the traffic of ' + t.addr }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) { if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; });
+    }).then(function (j) {
+      anReport = j.report || ''; anCopy.disabled = !anReport;
+      anTxt.href = analysisUrl(t, 'txt'); anTxt.classList.remove('disabled'); anTxt.removeAttribute('aria-disabled');
+      anBody.innerHTML = renderAnalysis(j.analysis, t);
+    }).catch(function (er) { anBody.innerHTML = '<div class="alert alert-danger mb-0">' + esc(er.message) + '</div>'; });
+  }
+  anCopy.addEventListener('click', function () {
+    if (!anReport) return;
+    navigator.clipboard.writeText(anReport).then(function () { anCopy.textContent = '✅ Copied'; setTimeout(function () { anCopy.textContent = '📋 Copy report'; }, 1500); },
+      function () { alert('Copy is not allowed here: use Download .txt.'); });
+  });
+  function anTime(iso) { return iso ? when(iso) : '–'; }
+  function anShares(title, xs) {
+    if (!xs || !xs.length) return '';
+    var max = Math.max.apply(null, xs.map(function (x) { return x.bytesOut; })) || 1;
+    return '<div class="trf-an-share"><h6>' + esc(title) + '</h6>' + xs.slice(0, 8).map(function (x) {
+      return '<div class="trf-an-bar"><span class="n" title="' + esc(x.name) + '">' + esc(x.name) + '</span><span class="b"><i style="width:' + Math.max(2, Math.round(x.bytesOut * 100 / max)) + '%"></i></span><span class="v">' + esc(fmtBytes(x.bytesOut)) + '</span></div>';
+    }).join('') + '</div>';
+  }
+  function anTimeline(points) {
+    if (!points || !points.length) return '<div class="small text-muted">No traffic stored for this address in the period.</div>';
+    // at most 144 bars: 5-minute points are added up into wider bars on long periods
+    var per = Math.max(1, Math.ceil(points.length / 144)), bars = [];
+    for (var i = 0; i < points.length; i += per) {
+      var g = points.slice(i, i + per);
+      bars.push({ utc: g[0].utc, out: g.reduce(function (s, p) { return s + p.bytesOut; }, 0), inb: g.reduce(function (s, p) { return s + p.bytesIn; }, 0) });
+    }
+    var max = Math.max.apply(null, bars.map(function (b) { return b.out; })) || 1, w = 100 / bars.length;
+    var svg = '<svg class="trf-an-chart" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Data sent to the address over time">' + bars.map(function (b, k) {
+      var h = Math.max(b.out > 0 ? 0.8 : 0, b.out * 38 / max);
+      return '<rect x="' + (k * w + w * 0.1).toFixed(3) + '" y="' + (40 - h).toFixed(3) + '" width="' + (w * 0.8).toFixed(3) + '" height="' + h.toFixed(3) + '"><title>' + esc(when(b.utc) + ': ' + fmtBytes(b.out) + ' sent, ' + fmtBytes(b.inb) + ' received') + '</title></rect>';
+    }).join('') + '</svg>';
+    return svg + '<div class="d-flex justify-content-between small text-muted"><span>' + esc(when(bars[0].utc)) + '</span><span>' + (per > 1 ? 'each bar = ' + (per * 5) + ' min' : 'each bar = 5 min') + '</span><span>' + esc(when(bars[bars.length - 1].utc)) + '</span></div>';
+  }
+  function anHours(hours) {
+    if (!hours || !hours.length) return '';
+    var by = {}; hours.forEach(function (h) { by[h.hour] = h.bytesOut; });
+    var max = Math.max.apply(null, hours.map(function (h) { return h.bytesOut; })) || 1, cells = '';
+    for (var h = 0; h < 24; h++) {
+      var v = by[h] || 0, o = v ? 0.15 + 0.85 * v / max : 0;
+      cells += '<span class="c' + (v ? ' on' : '') + '" style="--o:' + o.toFixed(2) + '" title="' + esc(h + ':00 UTC: ' + fmtBytes(v)) + '">' + h + '</span>';
+    }
+    return '<h6 class="mt-3">Hour of day the data left (UTC)</h6><div class="trf-an-hours">' + cells + '</div>';
+  }
+  function renderAnalysis(a, t) {
+    var lv = { suspicious: ['danger', 'Possible data theft'], review: ['warning', 'Needs review'], clear: ['success', 'Looks expected'] }[a.level] || ['secondary', a.level];
+    var h = '<div class="trf-an-verdict trf-an-' + esc(a.level) + '"><span class="badge text-bg-' + lv[0] + '">' + esc(lv[1]) + '</span> <strong>' + esc(a.verdict) + '</strong>' +
+      (a.reasons.length ? '<ul class="mb-0 mt-2 small">' + a.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+    var kpi = function (label, value, sub) { return '<div class="trf-an-kpi"><div class="l">' + esc(label) + '</div><div class="v">' + esc(value) + '</div>' + (sub ? '<div class="s">' + esc(sub) + '</div>' : '') + '</div>'; };
+    h += '<h5 class="mt-3">What moved</h5><div class="trf-an-kpis">' +
+      kpi('Sent to ' + a.addr, fmtBytes(a.bytesOut), 'upper bound: packets × packet size') +
+      kpi('Received from it', fmtBytes(a.bytesIn), fmtNum(a.requests) + ' requests') +
+      kpi('Rows read (logical reads)', fmtNum(a.logicalReads), 'CPU ' + fmtMs(a.cpuMs)) +
+      kpi('Busiest 5 minutes', a.peakUtc ? fmtBytes(a.peakBytesOut) : '–', a.peakUtc ? when(a.peakUtc) : '') +
+      kpi('Share of all data the server sent', a.shareOfServerPct === null || a.shareOfServerPct === undefined ? '–' : a.shareOfServerPct + '%', '') +
+      kpi('Active', a.activeFromUtc ? a.days + ' day' + (a.days === 1 ? '' : 's') : '–', a.activeFromUtc ? when(a.activeFromUtc) + ' – ' + when(a.activeToUtc) : '') + '</div>';
+    h += '<div class="small text-muted mb-1">First seen on this server: ' + esc(a.firstEverUtc ? when(a.firstEverUtc) : 'unknown') +
+      (a.otherServers.length ? ' · also connected to ' + esc(a.otherServers.map(serverName).join(', ')) : '') + '</div>';
+    h += anTimeline(a.timeline) + anHours(a.hours);
+    h += '<div class="trf-an-shares">' + anShares('Databases', a.byDatabase) + anShares('Logins', a.byLogin) + anShares('Programs', a.byProgram) + anShares('Host names', a.byHost) + '</div>';
+
+    h += '<h5 class="mt-3">Which data most likely left</h5><p class="small text-muted mb-2">Statements the server ran in ' + esc(a.analysedDatabase || 'the database') + ' during the period, most rows returned first. ' +
+      '<span class="badge text-bg-danger">exact</span> = a session from ' + esc(a.addr) + ' is running it now or ran it last; <span class="badge text-bg-secondary">likely</span> = same database and time (SQL Server does not record which client ran a statement).</p>';
+    if (!a.statements.length) h += '<div class="small text-muted">No statements found for this period (Query Store off and the plan cache already emptied, or nothing ran).</div>';
+    else h += '<div class="table-responsive"><table class="table table-sm align-top trf-an-table" data-no-sort><thead><tr><th>Match</th><th>Source</th><th class="text-end">Rows returned</th><th class="text-end">Runs</th><th class="text-end">Reads</th><th>Tables</th><th>Last run</th><th>Statement</th></tr></thead><tbody>' +
+      a.statements.map(function (s) {
+        return '<tr><td><span class="badge text-bg-' + (s.match === 'exact' ? 'danger' : 'secondary') + '">' + esc(s.match) + '</span></td><td class="small">' + esc(s.source) + (s.procedure ? '<div class="text-muted">' + esc(s.procedure) + '</div>' : '') + '</td>' +
+          '<td class="text-end">' + (s.rows === null || s.rows === undefined ? '–' : fmtNum(s.rows)) + '</td><td class="text-end">' + (s.executions === null || s.executions === undefined ? '–' : fmtNum(s.executions)) + '</td><td class="text-end">' + (s.reads === null || s.reads === undefined ? '–' : fmtNum(s.reads)) + '</td>' +
+          '<td class="small">' + (s.tables.length ? s.tables.map(function (x) { return '<span class="trf-an-chip">' + esc(x) + '</span>'; }).join(' ') : '–') + '</td><td class="small text-nowrap">' + esc(anTime(s.lastUtc)) + '</td>' +
+          '<td class="trf-an-sql"><details><summary>' + esc(s.text.slice(0, 90)) + (s.text.length > 90 ? '…' : '') + '</summary><pre>' + esc(s.text) + '</pre></details></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    if (a.tables.length) h += '<h6 class="mt-2">Tables those statements read</h6><div class="table-responsive"><table class="table table-sm trf-an-table" data-no-sort><thead><tr><th>Table</th><th class="text-end">Rows</th><th>Sensitive columns (names only)</th></tr></thead><tbody>' +
+      a.tables.map(function (x) {
+        return '<tr><td><code>' + esc(x.name) + '</code></td><td class="text-end">' + (x.rows === null || x.rows === undefined ? '–' : fmtNum(x.rows)) + '</td><td>' +
+          (x.sensitive.length ? x.sensitive.map(function (c) { return '<span class="trf-an-chip warn">' + esc(c) + '</span>'; }).join(' ') : '<span class="text-muted small">none by name</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    h += '<h5 class="mt-3">Connected now from ' + esc(a.addr) + '</h5>';
+    h += !a.sessions.length ? '<div class="small text-muted">No open connection from this address right now.</div>' :
+      '<div class="table-responsive"><table class="table table-sm trf-an-table" data-no-sort><thead><tr><th>Session</th><th>Login</th><th>Program · host</th><th>Database</th><th>Connected</th><th class="text-end">Rows of last request</th><th>Last statement</th></tr></thead><tbody>' +
+      a.sessions.map(function (x) {
+        return '<tr><td>' + esc(x.sessionId) + '</td><td>' + esc(x.login) + '</td><td class="small">' + esc(x.program) + '<div class="text-muted">' + esc(x.host) + '</div></td><td>' + esc(x.database) + '</td><td class="small text-nowrap">' + esc(when(x.connectUtc)) + '</td><td class="text-end">' + fmtNum(x.rowCount) + '</td>' +
+          '<td class="trf-an-sql">' + (x.statement ? '<details><summary>' + esc(x.statement.slice(0, 80)) + '…</summary><pre>' + esc(x.statement) + '</pre></details>' : '–') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    if (a.loginChecked) h += '<h5 class="mt-3">What the login ' + esc(a.loginChecked) + ' may read</h5><div>' + (a.loginReach.length ? a.loginReach.map(function (r) {
+      var wide = ['sysadmin', 'db_owner', 'securityadmin', 'CONTROL SERVER', 'db_datareader'].indexOf(r) >= 0;
+      return '<span class="trf-an-chip' + (wide ? ' warn' : '') + '">' + esc(r) + '</span>';
+    }).join(' ') : '<span class="small text-muted">No server or database roles: only what was granted directly.</span>') + '</div>';
+
+    h += '<h5 class="mt-3">What to do next</h5><ol class="small">' + a.steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    if (a.captureScript) h += '<details class="small"><summary>Capture script: record every statement of this login from now on</summary><pre class="trf-an-pre">' + esc(a.captureScript) + '</pre></details>';
+    if (a.notChecked.length) h += '<div class="alert alert-warning small mt-3 mb-0"><strong>Not checked</strong> (this is not a clean result):<ul class="mb-0">' + a.notChecked.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></div>';
+    h += '<p class="small text-muted mt-3 mb-0">The database only sees the machine that connects (' + esc(a.addr) + '), never the person behind an application. Period analysed: ' + esc(when(a.fromUtc)) + ' – ' + esc(when(a.toUtc)) + '.</p>';
+    return h;
+  }
   function blockAddress(t, btn) {
     if (!t || !t.addr) return;
     if (!confirm('Mark ' + t.addr + ' as blocked?\n\nAny further traffic or sign-in from it becomes a critical finding here. This does not change a firewall: block it there too.')) return;

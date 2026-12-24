@@ -158,6 +158,7 @@ builder.Services.AddSingleton<FleetCollector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetCollector>());
 // Database traffic: who connects to every monitored server, from where, and how much (Monitoring > Database traffic)
 builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.TrafficGeo>();
+builder.Services.AddScoped<ReportScheduler.Services.Monitoring.Traffic.TrafficAnalyzer>();
 builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>());
 builder.Services.AddHttpClient("traffic-geoip", c => c.Timeout = TimeSpan.FromMinutes(3));

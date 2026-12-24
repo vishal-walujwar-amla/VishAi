@@ -22,7 +22,7 @@ public static class AbuseLimits
 
     private static readonly string[] AiPosts = { "/api/vishai/chat", "/api/vishai/knowledge/url", "/api/insights/assistant", "/api/monitor/tuning/analyze", "/api/monitor/ai/test" };
     private static readonly string[] ConsolePosts = { "/api/monitor/console", "/api/toolkit/run", "/api/toolkit/run-many" };
-    private static readonly string[] HeavyPaths = { "/api/monitor/traffic", "/api/monitor/traffic/threats.csv", "/api/monitor/traffic/clients.csv", "/api/monitor/changes/investigate" };
+    private static readonly string[] HeavyPaths = { "/api/monitor/traffic", "/api/monitor/traffic/threats.csv", "/api/monitor/traffic/clients.csv", "/api/monitor/traffic/analysis", "/api/monitor/changes/investigate" };
     private static readonly string[] MailPosts = { "/api/monitor/settings/alerts/test-email", "/api/monitor/site24x7/email" };
     private static readonly string[] SignInPosts = { "/login", "/account/forgot", "/account/setpassword" };
 

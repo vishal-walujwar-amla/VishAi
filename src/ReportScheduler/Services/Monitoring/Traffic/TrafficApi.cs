@@ -64,6 +64,20 @@ public static class TrafficApi
             }
         });
 
+        // Detailed analysis of one finding (what moved, which statements and tables, who is connected, what the login may read).
+        // It shows statement text (literals redacted), so like the Security investigation it is for administrators only, and every run is audited.
+        api.MapGet("/analysis", async (HttpContext http, int targetId, string addr, string? database, string? login, DateTime from, DateTime to, string? format, TrafficAnalyzer analyzer, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            if (!http.User.IsInRole(Roles.Admin)) return Results.Json(new { error = "The threat analysis shows statement text, so it is for administrators." }, statusCode: 403);
+            var req = new TrafficAnalysisRequest(targetId, addr ?? "", NullIfEmpty(database), NullIfEmpty(login), DateTime.SpecifyKind(from.ToUniversalTime(), DateTimeKind.Utc), DateTime.SpecifyKind(to.ToUniversalTime(), DateTimeKind.Utc));
+            if (TrafficAnalyzer.Validate(req) is { } bad) return Results.BadRequest(new { error = bad });
+            var a = await analyzer.AnalyseAsync(req, ct);
+            await audit.WriteAsync(http.User.Identity?.Name, null, a.AnalysedDatabase, "TrafficAnalysis", null, true, 0, $"Analysed {a.Addr} on server #{a.TargetId}: {a.Level}, {TrafficAnalyzer.Bytes(a.BytesOut)} out, {a.Statements.Count} statement(s)");
+            if (format == "txt")
+                return Results.File(Encoding.UTF8.GetBytes(TrafficAnalyzer.Report(a)), "text/plain; charset=utf-8", $"traffic-analysis-{a.Addr.Replace(':', '-')}-{DateTime.UtcNow:yyyyMMdd-HHmm}.txt");
+            return Results.Ok(new { analysis = a, report = TrafficAnalyzer.Report(a) });
+        });
+
         api.MapGet("/threats.csv", async (string? range, int? targetId, string? database, string[]? hide, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, IOptions<TrafficOptions> opt, CancellationToken ct) =>
         {
             var r = TrafficRange.Of(range);
@@ -393,7 +407,7 @@ public static class TrafficApi
             if (KnownCache.Count > 200) KnownCache.Clear();
             KnownCache[key] = (known, DateTime.UtcNow);
         }
-        return TrafficThreats.Detect(rows, failures, place, known, r.StepMinutes, TrafficReport.CountryName);
+        return TrafficThreats.Detect(rows, failures, place, known, r.StepMinutes, TrafficReport.CountryName, DateTime.UtcNow);
     }
 
     private static (DateTime From, DateTime To) Window(TrafficRange r)

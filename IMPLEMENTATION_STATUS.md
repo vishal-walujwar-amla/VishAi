@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-24: traffic threat analysis ("which data has been moved over the internet")
+- 🔎 Analyse on every Database traffic finding with an address (administrators): verdict with reasons, what moved (totals, timeline, busiest 5 minutes, hours of day, databases/logins/programs/hosts, share of the server, first seen), which statements most likely returned the data (Query Store + plan cache; "exact" when a live session from the address ran it), the tables they read with row counts and sensitive column names (never values), who is connected now, the login's roles, next steps, an Extended Events capture script, Copy report / Download .txt. Audited.
+- Fixed: "-1079 s ago" on findings (last seen = end of an hourly step in the future); floating helper buttons covered dialog footers.
+- Limits: the database never records the sender of a statement, so statements are "likely" unless the session is still connected; bytes are packets × packet size (upper bound); not verified against a live production server.
+- Tests: `TrafficAnalysisTests` (+ LocalDB), `qa_traffic_analysis.py` 22/22, `qa_traffic.py` 78/78, `qa_dock.py` 20/20.
+
 ## Fixed 2026-12-23: no "last full backup" warning for a weekly full + differential + log strategy
 - The Health check warned once a full backup was 2 days old, and the database list flagged a full older than 7 days as critical (every Sunday before the new full) and ignored differentials there. The owner's strategy (full Sunday, differential every 3 h, log every 5 min) restores to any minute, so that was noise.
 - One rule now (`Services/Monitoring/BackupCadence.cs`): a full is on time until the full backup interval (new setting "A full backup is taken every (days)", default 7, Monitor & AI settings) plus a day; a missed full is a warning while differentials/logs continue, critical when they stopped. Used by the database list, the Health check query and (through differential/log ages) the ZnodeUpgrade advice, which now says point-in-time restore is possible instead of "take a new full backup" (kit copy updated too). The backup alert already counted differentials; only its wording said "full backup".
