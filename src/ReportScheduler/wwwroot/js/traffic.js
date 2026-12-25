@@ -21,8 +21,8 @@
   ];
   var SERIES = ['var(--trf-s1)', 'var(--trf-s2)', 'var(--trf-s3)', 'var(--trf-s4)', 'var(--trf-s5)'];
 
-  var KEEP = ['range', 'hide', 'metric', 'metrics', 'external', 'region', 'mapMode', 'side', 'detail', 'base', 'proj', 'motion'];
-  var S = { range: '24h', target: '', db: '', hide: [], metric: 'req', external: false, region: 'c', mapMode: 'all', side: 'dbs', detail: 'time', tlTable: false, base: 'day', proj: 'globe', motion: true, flow: null, cfg: null, data: null, world: null, view: null, autoFit: true, timer: null, seq: 0 };
+  var KEEP = ['range', 'hide', 'metric', 'metrics', 'external', 'region', 'mapMode', 'side', 'detail', 'base', 'proj', 'motion', 'hrole'];
+  var S = { hrole: 'all', range: '24h', target: '', db: '', hide: [], metric: 'req', external: false, region: 'c', mapMode: 'all', side: 'dbs', detail: 'time', tlTable: false, base: 'day', proj: 'globe', motion: true, flow: null, cfg: null, data: null, world: null, view: null, autoFit: true, timer: null, seq: 0 };
   try { var saved = JSON.parse(localStorage.getItem(STORE) || '{}'); KEEP.forEach(function (k) { if (saved[k] !== undefined) S[k] = saved[k]; }); } catch (e) { /* ignore */ }
   // One filter only: the servers and databases the person unticked ("3" = server 3, "3:Sales" = one database).
   if (!Array.isArray(S.hide)) S.hide = [];
@@ -200,6 +200,44 @@
     setMeasures(a === 'all' ? METRICS.map(function (m) { return m.k; }) : [a], a === 'all' ? S.metric : a);
   });
   document.addEventListener('click', function (e) { var d = $('trf-mpick'); if (d.open && !d.contains(e.target)) d.open = false; });
+  $('trf-live-find').addEventListener('input', function (e) { LIVE.find = e.target.value; renderLive(); });
+
+  // ------------------------------------------------------------------ audit report: one self-contained HTML file of what the page shows
+  function auditReport() {
+    var d = S.data; if (!d) return;
+    var T = d.totals, TH = threats(), L = LIVE.data;
+    function tbl(head, rows) { return rows.length ? '<table><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>' : '<p class="m">None.</p>'; }
+    var servers = (S.cfg ? S.cfg.servers : []).filter(function (s) { return !hidesServer(s.id); });
+    var hiddenDbs = S.hide.filter(function (h) { return h.indexOf(':') > 0; }).map(function (h) { var i = h.indexOf(':'); return serverName(+h.slice(0, i)) + ' / ' + h.slice(i + 1); });
+    var html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Database traffic report</title><style>' +
+      'body{font:14px/1.45 Segoe UI,Arial,sans-serif;color:#111;margin:24px;max-width:1200px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 6px;border-bottom:1px solid #ccc;padding-bottom:3px}' +
+      'table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #ddd;padding:3px 6px;text-align:left;vertical-align:top}th{background:#f2f2f2}.m{color:#555}.k{display:inline-block;margin:0 18px 8px 0}.k b{display:block;font-size:18px}' +
+      '.sev-critical,.sev-high{color:#a40000;font-weight:600}</style></head><body>' +
+      '<h1>Database traffic report</h1><div class="m">Period: ' + esc(new Date(d.fromUtc).toLocaleString()) + ' – ' + esc(new Date(d.toUtc).toLocaleString()) + ' (' + esc(rangeWords()) + ') · generated ' + esc(new Date().toLocaleString()) + ' by VishAi</div>' +
+      '<p>Servers included: ' + esc(servers.map(function (s) { return s.name; }).join(', ') || 'none') + (hiddenDbs.length ? '<br>Databases left out: ' + esc(hiddenDbs.join(', ')) : '') + '</p>' +
+      '<h2>Summary</h2>' + [['Client addresses', fmtNum(d.clients)], ['Requests (packets in)', fmtNum(T.req)], ['Responses (packets out)', fmtNum(T.resp)], ['Data in ≈', fmtBytes(T.bytesIn)], ['Data out ≈', fmtBytes(T.bytesOut)], ['Connections opened', fmtNum(T.connects)], ['Peak open sessions', fmtNum(T.sessions)], ['Security', (d.security && d.security.verdict) || '']]
+        .map(function (k) { return '<span class="k">' + esc(k[0]) + '<b>' + esc(k[1]) + '</b></span>'; }).join('') +
+      '<h2>Open connections at ' + esc(L ? new Date(L.atUtc).toLocaleString() : '(not read)') + '</h2>' +
+      (L ? '<p>' + fmtNum(L.total) + ' open, ' + fmtNum(L.running) + ' running a query.</p>' + tbl(['Server', 'Database', 'Client machine', 'Address', 'From', 'Program', 'Login', 'Open', 'Running'], L.rows.map(function (r) { return [r.server, r.database, r.host, r.addr, r.place, r.program, r.login, r.sessions, r.active]; })) : '<p class="m">Not available.</p>') +
+      '<h2>Traffic by server and database</h2>' + tbl(['Server', 'Database', 'Requests', 'Responses', 'Data out ≈', 'Connections opened', 'Peak sessions'], (d.databases || []).map(function (x) { return [serverName(x.targetId), x.database, fmtNum(x.totals.req), fmtNum(x.totals.resp), fmtBytes(x.totals.bytesOut), fmtNum(x.totals.connects), fmtNum(x.totals.sessions)]; })) +
+      '<h2>Client machines</h2>' + tbl(['Server', 'Database', 'Client machine', 'Address', 'From', 'Program', 'Login', 'Requests', 'Responses', 'Data out ≈', 'Connections opened'], (d.topClients || []).map(function (c) { var src = sourceById(c.source); return [serverName(c.targetId), c.database, c.host, c.addr, src ? sourceLabel(src) : '', c.program, c.login, fmtNum(c.totals.req), fmtNum(c.totals.resp), fmtBytes(c.totals.bytesOut), fmtNum(c.totals.connects)]; })) +
+      '<h2>Countries</h2>' + tbl(['Country / place', 'Requests', 'Responses', 'Data out ≈'], (d.countries || []).map(function (c) { return [groupName(c.key), fmtNum(c.totals.req), fmtNum(c.totals.resp), fmtBytes(c.totals.bytesOut)]; })) +
+      '<h2>Security findings</h2>' + (TH.length ? '<table><thead><tr><th>Severity</th><th>Finding</th><th>Address</th><th>Server / database</th><th>First – last seen</th><th>Count</th><th>Technique</th></tr></thead><tbody>' + TH.map(function (t) {
+          return '<tr><td class="sev-' + esc(t.severity) + '">' + esc(t.severity) + '</td><td><b>' + esc(t.title) + '</b><br>' + esc(t.detail) + '<br><i>' + esc(t.advice) + '</i></td><td>' + esc(t.addr || '') + '</td><td>' + esc((has(t.targetId) ? serverName(t.targetId) : '') + (t.database ? ' / ' + t.database : '')) + '</td><td>' + esc(new Date(t.firstUtc).toLocaleString() + ' – ' + new Date(t.lastUtc).toLocaleString()) + '</td><td>' + esc(t.count) + '</td><td>' + esc(t.technique + ' ' + t.techniqueName) + '</td></tr>'; }).join('') + '</tbody></table>' : '<p>No finding in this period.</p>') +
+      '<h2>How this was measured</h2><p class="m">VishAi reads each server\'s user sessions (sys.dm_exec_connections and sys.dm_exec_sessions) every ' + esc(S.cfg ? S.cfg.pollSeconds : 30) + ' seconds and keeps ' + esc(S.cfg ? S.cfg.bucketMinutes : 5) + '-minute totals per client. ' +
+      'Requests and responses are network packets; data is packets × packet size (an upper bound). SQL Server sees the machine that opens the connection (usually an application server), never the end user behind it. ' +
+      'Places come from server settings, named networks and an offline IP table; a server with no known place is listed but not mapped. VishAi\'s own monitoring connections are left out.</p></body></html>';
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    a.download = 'database-traffic-report-' + S.range + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '') + '.html';
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  $('trf-audit-btn').addEventListener('click', auditReport);
+  $('trf-hosts-card').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-hrole]'); if (b) { S.hrole = b.getAttribute('data-hrole'); save(); TIPS = []; renderHosts(); return; }
+    var sv = e.target.closest('[data-hserver]'); if (sv) { focusServer(+sv.getAttribute('data-hserver')); return; }
+    var th = e.target.closest('[data-hthreat]'); if (th) { var card = $('trf-security-card'); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
   $('trf-external').addEventListener('change', function () { S.external = this.checked; S.autoFit = true; save(); load(); });
   // Ticking a box waits a moment, so several boxes can be changed before the numbers are added up again.
   // Every box can always be ticked by hand: a database under an unticked server brings that server back with only that database.
@@ -410,6 +448,13 @@
     if ((src.kind === 'geo' || src.kind === 'network') && src.iso) return centroid(src.iso);
     return null;   // local, private, unplaced networks: drawn as a halo at the server; unknown: not drawn
   }
+  /** The client machines (host names) behind a source place, busiest first: what the place really is (VM-WS-SHOP-1, not "Charleston"). */
+  function hostsAt(key) {
+    var by = {};
+    ((S.data && S.data.topClients) || []).forEach(function (c) { if (c.source !== key) return; var h = c.host || c.addr; by[h] = (by[h] || 0) + val(c.totals); });
+    return Object.keys(by).sort(function (a, b) { return by[b] - by[a]; });
+  }
+  function hostLabel(src) { var h = src ? hostsAt(src.key) : []; return h.length ? h[0] + (h.length > 1 ? ' +' + (h.length - 1) : '') : sourceLabel(src); }
   function sourceLabel(src) {
     if (!src) return '';
     if (src.kind === 'geo') return src.city ? src.label + ' (' + src.iso + ')' : groupName(src.iso);
@@ -445,8 +490,121 @@
   function render() {
     TIPS = [];
     var d = S.data; if (!d) return;
-    renderNotices(); renderSecBar(); renderKpis(); renderMap(); renderStory(); renderSideDbs(); renderSources(); renderSideThreats(); renderSecurity();
+    renderNotices(); renderSecBar(); renderKpis(); loadLive(); renderHosts(); renderMap(); renderStory(); renderSideDbs(); renderSources(); renderSideThreats(); renderSecurity();
     renderTimeline(); renderRegions(); renderSankey(); renderBars(); renderClients();
+  }
+
+  // ------------------------------------------------------------------ open connections now (last poll of each server)
+  var LIVE = { data: null, busy: false, find: '' };
+  function loadLive() {
+    if (LIVE.busy) return;
+    LIVE.busy = true;
+    var q = S.hide.map(function (k) { return 'hide=' + encodeURIComponent(k); }).join('&');
+    api('GET', '/api/monitor/traffic/live' + (q ? '?' + q : '')).then(function (j) { LIVE.data = j; renderLive(); })
+      .catch(function (e) { var el = $('trf-live'); if (el) el.innerHTML = '<div class="trf-empty">Could not read the open connections: ' + esc(e.message) + '</div>'; })
+      .then(function () { LIVE.busy = false; });
+  }
+  function renderLive() {
+    var j = LIVE.data, el = $('trf-live'); if (!el || !j) return;
+    var TH = threats(), f = LIVE.find.toLowerCase();
+    var rows = j.rows.filter(function (r) { return !f || [r.server, r.database, r.host, r.addr, r.login, r.program, r.place].join(' ').toLowerCase().indexOf(f) >= 0; });
+    $('trf-live-sub').textContent = j.collecting ? (fmtNum(j.total) + ' connection' + (j.total === 1 ? '' : 's') + ' open, ' + fmtNum(j.running) + ' running a query · as of ' + new Date(j.atUtc).toLocaleTimeString() + ' · VishAi\'s own connections left out')
+      : 'This app instance is not collecting, so it cannot see the open connections.';
+    // Per server and database: how many are open and from how many machines.
+    var by = {};
+    rows.forEach(function (r) { var k = r.server + ' / ' + (r.database || '(none)'); var b = by[k] || (by[k] = { n: 0, run: 0, hosts: {}, places: {} }); b.n += r.sessions; b.run += r.active; b.hosts[r.host || r.addr] = 1; if (r.place) b.places[r.place] = 1; });
+    var keys = Object.keys(by).sort(function (a, b) { return by[b].n - by[a].n; });
+    $('trf-live-sum').innerHTML = keys.slice(0, 12).map(function (k) { var b = by[k];
+      return '<div class="trf-live-chip" data-tip="' + addTip('<div class="h">' + esc(k) + '</div><div>' + esc(Object.keys(b.hosts).slice(0, 8).join(', ')) + '</div><div class="text-muted">' + esc(Object.keys(b.places).slice(0, 4).join(' · ')) + '</div>') + '"><strong>' + esc(k) + '</strong><span>' + fmtNum(b.n) + ' open · ' + fmtNum(b.run) + ' running · ' + Object.keys(b.hosts).length + ' machine' + (Object.keys(b.hosts).length === 1 ? '' : 's') + '</span></div>'; }).join('') +
+      (keys.length > 12 ? '<div class="small text-muted align-self-center">+' + (keys.length - 12) + ' more</div>' : '');
+    if (!rows.length) { el.innerHTML = '<div class="trf-empty">' + (j.rows.length ? 'No open connection matches the filter.' : 'No user connection is open on the ticked servers right now.') + '</div>'; return; }
+    el.innerHTML = '<table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Server</th><th>Database</th><th>Client machine</th><th>Address</th><th>From</th><th>Program</th><th>Login</th><th class="text-end">Open</th><th class="text-end">Running</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        var srv = serverById(r.targetId), role = roleOf({ program: r.program, host: r.host, kind: r.kind }, srv ? srv.name : r.server);
+        var bad = TH.filter(function (t) { return t.addr && t.addr === r.addr; }).sort(function (a, b) { return b.rank - a.rank; })[0];
+        return '<tr' + (bad && bad.rank >= 3 ? ' class="trf-live-bad"' : '') + '><td>' + esc(r.server) + '</td><td>' + esc(r.database || '') + '</td><td><span class="trf-h-key ' + role + '" title="' + esc(ROLE[role]) + '"></span>' + esc(r.host || '—') + '</td>' +
+          '<td><code>' + esc(r.addr) + '</code></td><td>' + (r.iso ? '<span class="trf-iso">' + esc(r.iso) + '</span>' : '') + esc(r.place || '') + '</td><td class="small">' + esc(r.program || '') + '</td><td>' + esc(r.login || '') + '</td>' +
+          '<td class="text-end" data-sort="' + r.sessions + '">' + fmtNum(r.sessions) + '</td><td class="text-end" data-sort="' + r.active + '">' + fmtNum(r.active) + (bad ? ' ' + sevBadge(bad.severity) : '') + '</td></tr>';
+      }).join('') + '</tbody></table>' + (j.truncated ? '<div class="small text-muted p-1">and ' + j.truncated + ' smaller clients</div>' : '');
+  }
+
+  // ------------------------------------------------------------------ who talks to the databases (client machine -> server -> database)
+  var TOOL_RE = /management studio|azure data studio|sqlcmd|ssms|dbeaver|datagrip|toad|heidisql|linqpad|navicat|sql developer|query analyzer|excel|power bi|osql|bcp|sqlpackage/i;
+  var SVC_RE = /sqlagent|sql server agent|reporting services|integration services|ssis|replication|repl-|log ?shipping|database mail|dtsx|sqlserverceip/i;
+  function roleOf(c, serverName) {
+    var p = c.program || '', h = (c.host || '').toUpperCase(), sn = (serverName || '').toUpperCase().split(/[\\,.:]/)[0];
+    if (c.kind === 'local' || (h && sn && h === sn)) return 'self';
+    if (SVC_RE.test(p)) return 'svc';
+    if (TOOL_RE.test(p)) return 'tool';
+    return 'app';
+  }
+  var ROLE = { app: 'application', tool: 'person with a SQL tool', svc: 'SQL Server service', self: 'on the database machine' };
+  function renderHosts() {
+    var el = $('trf-hosts'), d = S.data; if (!el || !d) return;
+    var TH = threats(), list = d.topClients || [];
+    Array.prototype.forEach.call(document.querySelectorAll('[data-hrole]'), function (b) { b.classList.toggle('active', b.getAttribute('data-hrole') === S.hrole); });
+    var hosts = {}, servers = {}, dbs = {}, links1 = {}, links2 = {};
+    list.forEach(function (c) {
+      var srv = serverById(c.targetId), sname = srv ? srv.name : '#' + c.targetId, role = roleOf(c, sname);
+      var bad = TH.filter(function (t) { return t.addr && t.addr === c.addr && (!has(t.targetId) || t.targetId === c.targetId); }).sort(function (a, b) { return b.rank - a.rank; })[0];
+      if (S.hrole === 'app' && role !== 'app') return;
+      if (S.hrole === 'tool' && role !== 'tool') return;
+      if (S.hrole === 'bad' && !(bad && bad.rank >= 2)) return;
+      var hk = (c.host || c.addr || '?').toUpperCase();
+      var h = hosts[hk] || (hosts[hk] = { key: hk, name: c.host || c.addr, addrs: {}, programs: {}, logins: {}, roles: {}, totals: zero(), bad: null, place: '' });
+      h.addrs[c.addr] = 1; if (c.program) h.programs[c.program] = 1; if (c.login) h.logins[c.login] = 1; h.roles[role] = (h.roles[role] || 0) + 1; addT(h.totals, c.totals);
+      if (bad && (!h.bad || bad.rank > h.bad.rank)) h.bad = bad;
+      var src = sourceById(c.source); if (src && !h.place) h.place = sourceLabel(src);
+      var s = servers[c.targetId] || (servers[c.targetId] = { key: c.targetId, name: sname, totals: zero() }); addT(s.totals, c.totals);
+      var dk = c.targetId + ':' + (c.database || '');
+      var db = dbs[dk] || (dbs[dk] = { key: dk, name: c.database || '(none)', server: sname, totals: zero() }); addT(db.totals, c.totals);
+      var l1 = hk + '|' + c.targetId; (links1[l1] = links1[l1] || { a: hk, b: c.targetId, totals: zero(), bad: false }); addT(links1[l1].totals, c.totals); if (bad && bad.rank >= 3) links1[l1].bad = true;
+      var l2 = c.targetId + '|' + dk; (links2[l2] = links2[l2] || { a: c.targetId, b: dk, totals: zero() }); addT(links2[l2].totals, c.totals);
+    });
+    var byVal = function (o) { return Object.keys(o).map(function (k) { return o[k]; }).sort(function (a, b) { return val(b.totals) - val(a.totals); }); };
+    var H = byVal(hosts), SV = byVal(servers), DB = byVal(dbs);
+    var MAXH = 22, MAXD = 22, more = H.length - MAXH;
+    H = H.slice(0, MAXH); var hk = {}; H.forEach(function (h) { hk[h.key] = 1; });
+    DB = DB.slice(0, MAXD); var dk = {}; DB.forEach(function (x) { dk[x.key] = 1; });
+    $('trf-hosts-sub').textContent = Object.keys(hosts).length + ' client machine' + (Object.keys(hosts).length === 1 ? '' : 's') + ' → ' + SV.length + ' server' + (SV.length === 1 ? '' : 's') + ' → ' + Object.keys(dbs).length + ' database' + (Object.keys(dbs).length === 1 ? '' : 's') + ' in ' + rangeWords() + ' · sized by ' + metric().label.toLowerCase();
+    if (!H.length) { el.innerHTML = '<div class="trf-empty">' + (list.length ? 'No client of this kind in the period.' : 'No client traffic in the period.') + '</div>'; return; }
+    var W = Math.max(760, el.clientWidth || 1000), RH = 30, n = Math.max(H.length, SV.length, DB.length), HT = n * RH + 20;
+    var cw = Math.min(300, W * 0.3), x1 = 4, x2 = W / 2 - cw / 2, x3 = W - cw - 4;
+    function ys(arr) { var gap = (HT - 20) / arr.length, o = {}; arr.forEach(function (it, i) { o[it.key] = 10 + gap * i + gap / 2; }); return o; }
+    var yH = ys(H), yS = ys(SV), yD = ys(DB);
+    var lmax = 1; Object.keys(links1).forEach(function (k) { lmax = Math.max(lmax, val(links1[k].totals)); }); Object.keys(links2).forEach(function (k) { lmax = Math.max(lmax, val(links2[k].totals)); });
+    function curve(xa, ya, xb, yb) { var m = (xa + xb) / 2; return 'M' + xa.toFixed(1) + ',' + ya.toFixed(1) + ' C' + m.toFixed(1) + ',' + ya.toFixed(1) + ' ' + m.toFixed(1) + ',' + yb.toFixed(1) + ' ' + xb.toFixed(1) + ',' + yb.toFixed(1); }
+    function wOf(t) { return Math.max(1.2, 14 * Math.sqrt(val(t) / lmax)); }
+    var out = '';
+    Object.keys(links1).forEach(function (k) {
+      var l = links1[k]; if (!hk[l.a] || !has(yS[l.b])) return;
+      var t = addTip('<div class="h">' + esc(hosts[l.a].name) + ' → ' + esc(servers[l.b].name) + '</div>' + tipRows(l.totals));
+      out += '<path class="trf-h-link' + (l.bad ? ' bad' : '') + '" d="' + curve(x1 + cw, yH[l.a], x2, yS[l.b]) + '" stroke-width="' + wOf(l.totals).toFixed(1) + '" data-tip="' + t + '"></path>';
+    });
+    Object.keys(links2).forEach(function (k) {
+      var l = links2[k]; if (!dk[l.b] || !has(yS[l.a])) return;
+      var t = addTip('<div class="h">' + esc(servers[l.a].name) + ' → ' + esc(dbs[l.b].name) + '</div>' + tipRows(l.totals));
+      out += '<path class="trf-h-link" d="' + curve(x2 + cw, yS[l.a], x3, yD[l.b]) + '" stroke-width="' + wOf(l.totals).toFixed(1) + '" data-tip="' + t + '"></path>';
+    });
+    function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+    function box(x, y, cls, title, sub, tip, attrs) {
+      return '<g class="trf-h-node ' + cls + '" data-tip="' + tip + '"' + (attrs || '') + '><rect x="' + x.toFixed(1) + '" y="' + (y - 13).toFixed(1) + '" width="' + cw.toFixed(1) + '" height="26" rx="5"></rect>' +
+        '<text x="' + (x + 9).toFixed(1) + '" y="' + (y - 1).toFixed(1) + '" class="t">' + esc(clip(title, Math.floor(cw / 7.2))) + '</text>' +
+        '<text x="' + (x + 9).toFixed(1) + '" y="' + (y + 10).toFixed(1) + '" class="s">' + esc(clip(sub, Math.floor(cw / 5.6))) + '</text></g>';
+    }
+    H.forEach(function (h) {
+      var role = Object.keys(h.roles).sort(function (a, b) { return h.roles[b] - h.roles[a]; })[0];
+      var addrs = Object.keys(h.addrs), progs = Object.keys(h.programs), logins = Object.keys(h.logins);
+      var tip = addTip('<div class="h">' + esc(h.name) + '</div><div class="text-muted mb-1">' + esc(ROLE[role]) + (h.place ? ' · ' + esc(h.place) : '') + '</div>' +
+        '<table><tr><td>Address</td><td>' + esc(addrs.slice(0, 4).join(', ')) + '</td></tr><tr><td>Program</td><td>' + esc(progs.slice(0, 3).join(', ')) + '</td></tr><tr><td>Login</td><td>' + esc(logins.slice(0, 4).join(', ')) + '</td></tr></table>' +
+        tipRows(h.totals) + (h.bad ? '<div class="mt-1">' + sevBadge(h.bad.severity) + ' ' + esc(h.bad.title) + '</div>' : ''));
+      out += box(x1, yH[h.key], 'role-' + role + (h.bad && h.bad.rank >= 2 ? ' bad' : ''), (h.bad && h.bad.rank >= 2 ? '⚠ ' : '') + h.name,
+        addrs[0] + ' · ' + (logins[0] || '') + ' · ' + metric().fmt(val(h.totals)), tip, h.bad ? ' data-hthreat="' + esc(h.bad.id) + '"' : '');
+    });
+    SV.forEach(function (sv) { out += box(x2, yS[sv.key], 'server', sv.name, metric().fmt(val(sv.totals)) + ' ' + metric().label.toLowerCase(), addTip('<div class="h">' + esc(sv.name) + '</div>' + tipRows(sv.totals)), ' data-hserver="' + sv.key + '"'); });
+    DB.forEach(function (x) { out += box(x3, yD[x.key], 'db', x.name, x.server + ' · ' + metric().fmt(val(x.totals)), addTip('<div class="h">' + esc(x.name) + '</div><div class="text-muted mb-1">on ' + esc(x.server) + '</div>' + tipRows(x.totals))); });
+    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + HT + '" width="100%" height="' + HT + '" role="img" aria-label="Client machines to database servers to databases">' + out + '</svg>' +
+      (more > 0 ? '<div class="small text-muted px-1">and ' + more + ' smaller client machine' + (more === 1 ? '' : 's') + ' (all in Top clients and the CSV)</div>' : '');
   }
 
   /** One plain sentence on top: how much, from where, to what, and whether anything looks wrong. */
@@ -477,23 +635,24 @@
         (c.canEdit ? '<button type="button" class="btn btn-sm btn-warning ms-auto" data-act="geo-download">Download DB-IP Lite now</button>' : '<span class="ms-auto">Ask an administrator to load one (Places &amp; networks).</span>') + '</div>';
     }
     var unplaced = c ? c.servers.filter(function (s) { return !serverPoint(s); }) : [];
-    var auto = c ? c.servers.filter(function (s) { return s.place && s.place.source === 'auto'; }) : [];
-    // A server reached by a raw public address that the IP table puts in another country (a LAN that uses a public range, a VPN): usually wrong.
-    var odd = c && c.home ? c.servers.filter(function (s) { return s.place && s.place.source === 'ip' && s.address && !s.address.cloud && s.place.iso && s.place.iso !== c.home.iso; }) : [];
-    if (odd.length && !S.ipHint) {
-      h += '<div class="alert alert-warning small d-flex flex-wrap align-items-center gap-2 py-2"><span>📍 ' + odd.slice(0, 3).map(function (s) { return '<strong>' + esc(s.name) + '</strong> (' + esc(s.address.ip || s.server) + ')'; }).join(', ') + (odd.length > 3 ? '…' : '') +
-        ' ' + (odd.length > 1 ? 'are' : 'is') + ' drawn in <strong>' + esc(groupName(odd[0].place.iso)) + '</strong> because the IP table registers ' + (odd.length > 1 ? 'those addresses' : 'that address') + ' there. If ' + (odd.length > 1 ? 'they are' : 'it is') + ' on your own network, ' +
-        (c.canEdit ? 'Auto-configure names the range as yours and moves ' + (odd.length > 1 ? 'them' : 'it') + ' to ' + esc(c.home.city) + '.</span><button type="button" class="btn btn-sm btn-warning ms-auto" data-act="auto">⚡ Auto-configure</button>' : 'ask an administrator to run Auto-configure.</span>') +
-        '<button type="button" class="btn-close btn-sm" data-act="hide-ip" aria-label="Hide"></button></div>';
+    var near = c ? c.servers.filter(function (s) { return s.place && s.place.source === 'clients'; }) : [];
+    var g = c && c.guesses;
+    // Places an earlier Auto-configure guessed from the browser's time zone, which the IP table contradicts: everything was drawn at the
+    // viewer's home (servers "in India" while they run in US data centres). One click puts them where they are.
+    if (g && (g.networks.length || g.defaultPlace)) {
+      h += '<div class="alert alert-warning small d-flex flex-wrap align-items-center gap-2 py-2"><span>📍 Some places were guessed from your time zone, not from the servers: ' +
+        g.networks.slice(0, 3).map(function (n) { return '<strong>' + esc(n.cidr) + '</strong> is drawn in ' + esc(n.from) + ' but the IP table puts it in <strong>' + esc(n.to) + '</strong>'; }).join('; ') +
+        (g.defaultPlace ? (g.networks.length ? '; ' : '') + 'every server without a place is drawn at <strong>' + esc(g.defaultPlace) + '</strong>' : '') + '. That is why traffic seems to travel to or from there.</span>' +
+        (c.canEdit ? '<button type="button" class="btn btn-sm btn-warning ms-auto" data-act="fix-places">Fix places</button>' : '<span class="ms-auto">Ask an administrator to fix the places.</span>') + '</div>';
     }
     if (unplaced.length) {
-      h += '<div class="alert alert-info small d-flex flex-wrap align-items-center gap-2 py-2"><span>' + unplaced.length + ' server' + (unplaced.length > 1 ? 's have' : ' has') + ' no place on the map yet (' +
-        esc(unplaced.slice(0, 3).map(function (s) { return s.name; }).join(', ')) + (unplaced.length > 3 ? '…' : '') + '). Their traffic is still counted.</span>' +
-        (c.canEdit ? '<button type="button" class="btn btn-sm btn-primary ms-auto" data-act="auto">⚡ Auto-configure</button>' : '') + '</div>';
-    } else if (auto.length && c.canEdit && !S.autoHint && !(odd.length && !S.ipHint)) {
-      h += '<div class="alert alert-light border small d-flex flex-wrap align-items-center gap-2 py-2"><span>📍 ' + auto.length + ' server' + (auto.length > 1 ? 's' : '') + ' on your own network ' + (auto.length > 1 ? 'are' : 'is') +
-        ' drawn at <strong>' + esc(c.home ? c.home.city : 'your place') + '</strong>, worked out from your time zone. Auto-configure saves this for everyone and names address ranges your servers share.</span>' +
-        '<button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-act="auto">⚡ Auto-configure</button><button type="button" class="btn-close btn-sm" data-act="hide-auto" aria-label="Hide"></button></div>';
+      h += '<div class="alert alert-info small d-flex flex-wrap align-items-center gap-2 py-2"><span>' + unplaced.length + ' server' + (unplaced.length > 1 ? 's have' : ' has') + ' no known place, so ' + (unplaced.length > 1 ? 'they are' : 'it is') + ' not drawn on the map (' +
+        esc(unplaced.slice(0, 3).map(function (s) { return s.name; }).join(', ')) + (unplaced.length > 3 ? '…' : '') + '). Their traffic is still counted everywhere else. Set the Azure region or location under Places &amp; networks.</span>' +
+        (c.canEdit ? '<button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-act="open-settings">Places &amp; networks</button>' : '') + '</div>';
+    }
+    if (near.length && !S.autoHint) {
+      h += '<div class="alert alert-light border small d-flex flex-wrap align-items-center gap-2 py-2"><span>📍 ' + near.length + ' server' + (near.length > 1 ? 's are' : ' is') + ' drawn beside ' + (near.length > 1 ? 'their' : 'its') + ' own application servers (where most of ' + (near.length > 1 ? 'their' : 'its') + ' clients connect from), because nothing else tells where ' + (near.length > 1 ? 'they run' : 'it runs') + ': ' +
+        esc(near.slice(0, 3).map(function (s) { return s.name; }).join(', ')) + (near.length > 3 ? '…' : '') + '. Set the Azure region under Places &amp; networks to make it exact.</span><button type="button" class="btn-close btn-sm" data-act="hide-auto" aria-label="Hide"></button></div>';
     }
     if (!d.totals.req && !d.totals.cpuMs && !d.totals.connects) {
       h += '<div class="alert alert-light border small mb-3">No traffic recorded for this period yet. The collector reads the connections every ' + (c ? c.pollSeconds : 30) +
@@ -872,7 +1031,7 @@
       var p = a.totals.resp > 0 ? Math.max(1, Math.min(6, Math.round(Math.max(1, q) * Math.min(1.5, a.totals.resp / Math.max(1, a.totals.req))))) : 0;
       var dbs = Object.keys(a.dbT).sort(function (m, n) { return val(a.dbT[n]) - val(a.dbT[m]); });
       var route = { id: a.key, from: from, to: to, w: w, bad: bad, approx: approx(a.src), q: i < 40 ? q : 0, p: i < 40 ? p : 0, seed: (i * 0.137) % 1,
-        tip: '<div class="h">' + esc(sourceLabel(a.src)) + ' → ' + esc(x.servers[a.t].s.name) + '</div>' +
+        tip: '<div class="h">' + esc(hostLabel(a.src)) + ' → ' + esc(x.servers[a.t].s.name) + '</div><div class="text-muted">' + esc(sourceLabel(a.src)) + '</div>' +
           '<div class="text-muted mb-1">' + esc(dbs.slice(0, 4).join(', ')) + (dbs.length > 4 ? ' …' : '') + '</div>' +
           '<div class="mb-1"><span class="trf-g-key q"></span> ' + esc(total(a.totals.req, 'request')) + ' &nbsp; <span class="trf-g-key p"></span> ' + esc(total(a.totals.resp, 'response')) + ' <span class="text-muted">in ' + esc(rangeWords()) + '</span></div>' +
           (approx(a.src) ? '<div class="text-muted mb-1">Placed by country only: the line starts at the country\'s centre.</div>' : '') +
@@ -895,8 +1054,8 @@
     srcs.forEach(function (s, i) {
       var bad = TH.some(function (t) { return t.rank >= 3 && t.sourceKey === s.src.key; });
       model.sources.push({ key: s.src.key, lon: s.ll[0], lat: s.ll[1], r: Math.sqrt(val(s.totals) / (smax || 1)), bad: bad, prio: 200 - i, approx: approx(s.src),
-        label: i < 14 ? sourceLabel(s.src) : '', sub: i < 14 ? (many() ? mlines(s.totals) : S.metric === 'req' ? total(s.totals.req, 'request') : metric().fmt(val(s.totals)) + ' ' + metric().label.toLowerCase()) + (approx(s.src) ? (many() ? '\n' : ' · ') + 'whole country' : '') : '',
-        tip: '<div class="h">' + esc(sourceLabel(s.src)) + '</div><div class="text-muted mb-1">' + esc(s.src.clients + ' client' + (s.src.clients === 1 ? '' : 's') + ' · to ' + Object.keys(s.servers).join(', ')) + '</div>' + tipRows(s.totals) });
+        label: i < 14 ? hostLabel(s.src) : '', sub: i < 14 ? (many() ? mlines(s.totals) : S.metric === 'req' ? total(s.totals.req, 'request') : metric().fmt(val(s.totals)) + ' ' + metric().label.toLowerCase()) + (approx(s.src) ? (many() ? '\n' : ' · ') + 'whole country' : '') : '',
+        tip: '<div class="h">' + esc(hostLabel(s.src)) + '</div><div class="text-muted mb-1">' + esc(sourceLabel(s.src)) + (hostsAt(s.src.key).length > 1 ? '<br>' + esc(hostsAt(s.src.key).slice(0, 6).join(', ')) : '') + '<br>' + esc(s.src.clients + ' client address' + (s.src.clients === 1 ? '' : 'es') + ' · to ' + Object.keys(s.servers).join(', ')) + '</div>' + tipRows(s.totals) });
     });
 
     // Suspicious addresses with a place of their own; their routes are red and dashed.
@@ -1499,6 +1658,10 @@
     if (act === 'short-range') { S.range = '6h'; S.autoFit = true; save(); buildFilters(); load(); }
     if (act === 'geo-download') geoDownload(b);
     if (act === 'auto') openAuto();
+    if (act === 'fix-places') {
+      if (!confirm('Move the guessed networks to where the IP table puts them (they stay internal) and remove the guessed default place? This is saved for everyone and audited.')) return;
+      api('POST', '/api/monitor/traffic/places/fix', {}).then(function (r) { S.autoFit = true; return loadConfig().then(function () { load(true); }); }).catch(function (e) { alert(e.message); });
+    }
     if (act === 'hide-auto') { S.autoHint = true; renderNotices(); }
     if (act === 'hide-ip') { S.ipHint = true; renderNotices(); }
     if (act === 'focus-all') focusDatabase(null, '');

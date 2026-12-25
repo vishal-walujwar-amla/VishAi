@@ -1,0 +1,183 @@
+@page
+@using Microsoft.Extensions.Options
+@using ReportScheduler.Services.Monitoring.Traffic
+@using ReportScheduler.Services.Monitoring.Web
+@inject IOptions<TrafficOptions> TrafficOpt
+@{ ViewData["Title"] = "Website traffic"; }
+<link rel="stylesheet" href="~/lib/maplibre-gl-6.23.1/maplibre-gl.css" />
+<link rel="stylesheet" href="~/css/traffic.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/web-traffic.css" asp-append-version="true" />
+
+<div id="wt-root" class="trf wt" data-can-edit="@(TrafficRights.CanEdit(User) ? "1" : "0")" data-world="@Url.Content("~/data/world-countries.json")"
+     data-map="@System.Text.Json.JsonSerializer.Serialize(TrafficMap.PageConfig(TrafficOpt.Value))">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+        <div style="min-width:0">
+            <div class="small"><a asp-page="/Monitor/Index">← Command center</a> · <a asp-page="/Monitor/Traffic">🌍 Database traffic</a></div>
+            <h3 class="mb-0">🛒 Website traffic</h3>
+            <div class="text-muted small">Who browses the production webstores, from where, which pages they open, and whether anything looks like an attack or phishing.</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-help-btn" aria-expanded="false" aria-controls="wt-help">How does it work?</button>
+            <div class="dropdown">
+                <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">⬇ CSV</button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="#" data-csv="findings" download>Security findings</a></li>
+                    <li><a class="dropdown-item" href="#" data-csv="visitors" download>Visitors</a></li>
+                    <li><a class="dropdown-item" href="#" data-csv="pages" download>Pages</a></li>
+                </ul>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-audit-btn" title="One HTML file for the ticked webstores and this period: summary, countries per webstore, visitors, pages, findings and how it was measured">📄 Audit report</button>
+            <button type="button" class="btn btn-sm btn-primary d-none" id="wt-manage-btn">⚙ Sources &amp; webstores</button>
+        </div>
+    </div>
+
+    <div id="wt-help" class="alert alert-info small d-none" role="note">
+        <strong>Where the numbers come from.</strong> The webstore list is read from every production Znode database (<code>wbst_&lt;client&gt;_pr</code>, table
+        <code>ZnodeDomain</code>, ApplicationType WebStore, active, not localhost) on the monitored servers, saved here, and refreshed every few hours, so this page never
+        queries the client databases. The browsing hits come from the sources an administrator connects:
+        <ul class="mb-1 mt-1">
+            <li><strong>Cloudflare</strong>: every request with the visitor's address, country, page, browser and status, plus what Cloudflare's firewall blocked (read-only API token).</li>
+            <li><strong>Web server logs</strong>: IIS / App Service, Azure Front Door or Application Gateway logs from a Blob container, or a file you upload.</li>
+            <li><strong>Tracking script</strong>: a small script on the store's pages that reports page views here (no cookies; honours Do Not Track). If it ever runs on another site, that site copied the store.</li>
+            <li><strong>Google Analytics 4</strong>: page views and users by country, city and page (GA has no visitor addresses, so it cannot spot attackers).</li>
+        </ul>
+        Places come from the offline IP table (no address is sent anywhere). Security findings come from fixed rules (SQL injection, scripts, path traversal, command injection, probing,
+        attack tools, password guessing, card testing, floods, open redirects, copied or look-alike sites); each one says what to do. Query values of suspicious requests are shown to
+        administrators only. Data is kept <span id="wt-keep">30</span> days.
+    </div>
+
+    <div id="wt-setup"></div>
+
+    <div class="trf-filters card card-body py-2 mb-3">
+        <div class="d-flex flex-wrap gap-3 align-items-center">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Time range" id="wt-range"></div>
+            <details class="trf-pick" id="wt-pick">
+                <summary class="btn btn-sm btn-outline-secondary" id="wt-pick-btn">Webstores: All</summary>
+                <div class="trf-pick-panel" role="group" aria-label="Webstores to show">
+                    <div class="trf-pick-head">
+                        <span class="small text-muted">Tick the webstores to show. Every panel follows.</span>
+                        <button type="button" class="btn btn-sm btn-link p-0" data-wpick="all">Show all</button>
+                        <button type="button" class="btn btn-sm btn-link p-0" data-wpick="none">Untick all</button>
+                    </div>
+                    <div class="trf-pick-search">
+                        <input type="search" class="form-control form-control-sm" id="wt-pick-find" placeholder="Find a client or address" aria-label="Find a client or webstore address" autocomplete="off">
+                        <button type="button" class="btn btn-sm btn-primary text-nowrap" data-wpick="match" id="wt-pick-match" hidden>Only matching</button>
+                    </div>
+                    <div id="wt-pick-list" class="trf-pick-list"></div>
+                </div>
+            </details>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Sources" id="wt-sources"></div>
+            <select class="form-select form-select-sm w-auto" id="wt-metric" aria-label="Measure for lines and rankings"></select>
+            <div class="form-check form-switch small mb-0">
+                <input class="form-check-input" type="checkbox" id="wt-bots" checked>
+                <label class="form-check-label" for="wt-bots">Include bots</label>
+            </div>
+            <span class="ms-auto d-inline-flex align-items-center gap-2 text-nowrap">
+                <span class="small text-muted" id="wt-updated" aria-live="polite"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-refresh" title="Refresh now" aria-label="Refresh now">↻</button>
+            </span>
+        </div>
+    </div>
+
+    <div id="wt-notices"></div>
+    <div id="wt-story" class="trf-story mb-2" aria-live="polite"></div>
+    <div class="trf-kpis mb-3" id="wt-kpis"></div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-12 col-xxl-9">
+            <div class="card trf-map-card" id="wt-map-card">
+                <div class="card-header d-flex flex-wrap align-items-center gap-2">
+                    <strong>Visitors on the globe</strong><span class="text-muted small" id="wt-map-sub"></span>
+                    <div class="ms-auto d-flex flex-wrap gap-1 align-items-center">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Map imagery" id="wt-base">
+                            <button type="button" class="btn btn-outline-secondary" data-base="day" title="NASA Blue Marble satellite imagery; streets appear as you zoom in">🛰 Satellite</button>
+                            <button type="button" class="btn btn-outline-secondary" data-base="night" title="NASA Black Marble: the Earth at night">🌙 Night</button>
+                            <button type="button" class="btn btn-outline-secondary" data-base="street" title="OpenStreetMap street map at every zoom">🗺 Streets</button>
+                        </div>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Projection" id="wt-proj">
+                            <button type="button" class="btn btn-outline-secondary" data-proj="globe">🌐 Globe</button>
+                            <button type="button" class="btn btn-outline-secondary" data-proj="flat">▭ Flat</button>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-motion" aria-pressed="true" title="Moving packets on the routes">⏸ Packets</button>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="What the map shows" id="wt-map-mode">
+                            <button type="button" class="btn btn-outline-secondary" data-mode="all">All</button>
+                            <button type="button" class="btn btn-outline-secondary" data-mode="threats">Threats only</button>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-zoom-in" aria-label="Zoom in">+</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-zoom-out" aria-label="Zoom out">−</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-zoom-fit">Fit</button>
+                    </div>
+                </div>
+                <div class="card-body p-2">
+                    <div class="trf-map-stage">
+                        <div class="trf-map-wrap wt-map" id="wt-map" role="region" aria-label="Globe of website visitors"></div>
+                    </div>
+                    <div class="trf-globe-note small text-muted" id="wt-globe-note" hidden></div>
+                    <div class="trf-legend small text-muted mt-1">
+                        <span class="trf-g-key q"></span> requests from visitors to the webstore · <span class="trf-g-key p"></span> pages sent back ·
+                        <span class="wt-key-bad"></span> red = suspicious · 🛒 = webstore (placed at its database server unless set) · click a webstore to show only it, a red mark for its findings
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-xxl-3">
+            <div class="card h-100">
+                <div class="card-header"><strong>Webstores</strong> <span class="text-muted small">busiest first</span></div>
+                <div class="card-body p-2 trf-scroll wt-side" id="wt-side"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header d-flex align-items-center gap-2"><strong>Over time</strong><span class="text-muted small" id="wt-tl-sub"></span></div>
+        <div class="card-body p-2"><div id="wt-timeline" class="wt-timeline"></div></div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header pb-0 border-bottom-0">
+            <ul class="nav nav-tabs card-header-tabs" role="tablist" id="wt-tabs">
+                <li class="nav-item" role="presentation"><button class="nav-link active" data-tab="findings" type="button" role="tab" aria-selected="true">🛡 Security <span class="badge rounded-pill" id="wt-find-count"></span></button></li>
+                <li class="nav-item" role="presentation"><button class="nav-link" data-tab="visitors" type="button" role="tab" aria-selected="false">Visitors</button></li>
+                <li class="nav-item" role="presentation"><button class="nav-link" data-tab="pages" type="button" role="tab" aria-selected="false">Pages</button></li>
+                <li class="nav-item" role="presentation"><button class="nav-link" data-tab="mix" type="button" role="tab" aria-selected="false">Countries &amp; browsers</button></li>
+                <li class="nav-item" role="presentation"><button class="nav-link" data-tab="events" type="button" role="tab" aria-selected="false">Suspicious requests</button></li>
+                <li class="nav-item" role="presentation"><button class="nav-link" data-tab="sites" type="button" role="tab" aria-selected="false">Webstores</button></li>
+            </ul>
+        </div>
+        <div class="card-body border-top">
+            <div data-pane="findings" id="wt-findings"></div>
+            <div data-pane="visitors" id="wt-visitors" hidden></div>
+            <div data-pane="pages" id="wt-pages" hidden></div>
+            <div data-pane="mix" id="wt-mix" hidden></div>
+            <div data-pane="events" id="wt-events" hidden></div>
+            <div data-pane="sites" id="wt-sites" hidden></div>
+        </div>
+    </div>
+
+    <div class="trf-tip" id="wt-tip" role="tooltip" hidden></div>
+
+    <div class="modal fade" id="wt-visitor" tabindex="-1" aria-labelledby="wt-visitor-title" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" id="wt-visitor-title">Visitor</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+                <div class="modal-body" id="wt-visitor-body"></div>
+                <div class="modal-footer"><span class="small text-muted me-auto">Pages are grouped per hour. Query values are shown to administrators only.</span><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="wt-manage" tabindex="-1" aria-labelledby="wt-manage-title" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" id="wt-manage-title">⚙ Sources &amp; webstores</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+                <div class="modal-body" id="wt-manage-body"></div>
+                <div class="modal-footer"><span class="small text-muted me-auto">Secrets are encrypted and never shown again. Every change is written to the audit log.</span><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/web-traffic.js" asp-append-version="true"></script>
+    <script type="module" src="~/js/traffic-globe.js" asp-append-version="true"></script>
+}

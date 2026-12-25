@@ -229,6 +229,40 @@ qa.check(csv.ok and "text/csv" in csv.headers.get("content-type", "") and "Clien
 errs = qa.take_errors()
 qa.check(not errs, "no console or server errors" + ("" if not errs else ": " + "; ".join(errs[:3])))
 
+# ---- who talks to the databases: client machine -> server -> database
+qa.visit("/Monitor/Traffic?range=1h", settle=3500)
+p.wait_for_selector("#trf-hosts svg, #trf-hosts .trf-empty", timeout=60000)
+qa.check(p.locator("#trf-hosts .trf-h-node.server").count() >= 1 and p.locator("#trf-hosts .trf-h-node[class*='role-']").count() >= 1, "the client -> server -> database map is drawn")
+qa.check(p.locator("#trf-hosts .trf-h-node.role-self").count() >= 1, "the sqlcmd client on the LocalDB machine is marked as on the database machine")
+p.click("[data-hrole='app']"); p.wait_for_timeout(600)
+qa.check(p.locator("#trf-hosts .trf-h-node.role-self").count() == 0, "the Applications filter leaves other clients out")
+qa.check("VishAi" not in p.locator("#trf-hosts").inner_text(), "VishAi's own connections are not on the map")
+p.click("[data-hrole='all']"); p.wait_for_timeout(400)
+# a page that rebuilds a long table keeps one pager (they used to pile up on every refresh)
+pagers = p.evaluate("""async () => {
+  const host = document.createElement('div'); host.id = 'qa-pg'; document.querySelector('main').appendChild(host);
+  for (let k = 0; k < 4; k++) {
+    host.innerHTML = '<div class="table-responsive"><table class="table"><thead><tr><th>n</th></tr></thead><tbody>' + Array.from({length: 120}, (_, i) => '<tr><td>' + i + '</td></tr>').join('') + '</tbody></table></div>';
+    await new Promise(r => setTimeout(r, 450));
+  }
+  const n = document.querySelectorAll('nav.va-pager').length; host.remove(); return n; }""")
+qa.check(pagers == 1, f"a rebuilt table has one pager ({pagers})")
+
+# ---- open connections now, audit report, no time-zone placement
+qa.visit("/Monitor/Traffic", settle=3000)
+live = api("GET", "/api/monitor/traffic/live")
+qa.check(live.ok and "rows" in live.json(), "the open-connections API answers")
+p.wait_for_timeout(1500)
+qa.check(p.is_visible("#trf-live-card"), "the Open connections now card is shown")
+lrows = p.locator("#trf-live tbody tr").count()
+qa.check(lrows >= 1 or "No user connection" in p.inner_text("#trf-live-card"), f"open connections are listed ({lrows} rows)")
+srcs = {s_["place"]["source"] for s_ in api("GET", "/api/monitor/traffic/config").json()["servers"] if s_.get("place")}
+qa.check("auto" not in srcs, f"no server is placed by the browser time zone ({sorted(srcs)})")
+with p.expect_download(timeout=15000) as dl:
+    p.click("#trf-audit-btn")
+path = dl.value.path(); html = open(path, encoding="utf-8").read()
+qa.check("Open connections" in html and "How this was measured" in html, "the audit report downloads with connections and method")
+
 shots = os.environ.get("QA_SHOTS")
 if shots:
     os.makedirs(shots, exist_ok=True)

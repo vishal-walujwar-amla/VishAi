@@ -208,7 +208,7 @@ public static class TrafficReport
                 cmd.Parameters.Add(new SqlParameter("@a" + i, System.Data.SqlDbType.DateTime2) { Value = sp.From });
                 var upper = sp.To == DateTime.MaxValue ? "" : $" AND {col} < @b{i}";
                 if (upper.Length > 0) cmd.Parameters.Add(new SqlParameter("@b" + i, System.Data.SqlDbType.DateTime2) { Value = sp.To });
-                parts.Add($"SELECT TargetId, {col} AS At, ClientAddr, HostName, ProgramName, LoginName, DatabaseName, PacketsIn, PacketsOut, BytesIn, BytesOut, CpuMs, LogicalReads, Writes, {connects} AS Connects, Sessions, Active FROM {table} WHERE {col} >= @a{i}{upper}{filter}");
+                parts.Add($"SELECT TargetId, {col} AS At, ClientAddr, HostName, ProgramName, LoginName, DatabaseName, PacketsIn, PacketsOut, BytesIn, BytesOut, CpuMs, LogicalReads, Writes, {connects} AS Connects, Sessions, Active FROM {table} WHERE {col} >= @a{i}{upper}{filter} AND ProgramName NOT LIKE N'ReportScheduler%' AND ProgramName NOT LIKE N'VishAi%'");   // the app's own report runs, stored before they were left out at collection
             }
             foreach (var sp in raw) if (!sp.Empty) Range("rpt.TrafficBuckets", "BucketUtc", sp, "CAST(Connects AS bigint)");
             if (hourly is { Empty: false }) Range("rpt.TrafficHourly", "HourUtc", hourly, "Connects");

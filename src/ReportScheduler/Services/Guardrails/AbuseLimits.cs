@@ -19,10 +19,12 @@ public static class AbuseLimits
     public static readonly RateRule Heavy = new("heavy", 30, TimeSpan.FromMinutes(1), "Too many heavy reports in a short time. Wait a minute.");
     public static readonly RateRule Mail = new("mail", 5, TimeSpan.FromMinutes(1), "Too many test e-mails. Wait a minute.");
     public static readonly RateRule Api = new("api", 600, TimeSpan.FromMinutes(1), "Too many requests. Wait a minute.");
+    /// <summary>The anonymous tracking endpoint of Website traffic: per visitor address, about two page views a second at most.</summary>
+    public static readonly RateRule Beacon = new("beacon", 120, TimeSpan.FromMinutes(1), "Too many requests.");
 
     private static readonly string[] AiPosts = { "/api/vishai/chat", "/api/vishai/knowledge/url", "/api/insights/assistant", "/api/monitor/tuning/analyze", "/api/monitor/ai/test" };
     private static readonly string[] ConsolePosts = { "/api/monitor/console", "/api/toolkit/run", "/api/toolkit/run-many" };
-    private static readonly string[] HeavyPaths = { "/api/monitor/traffic", "/api/monitor/traffic/threats.csv", "/api/monitor/traffic/clients.csv", "/api/monitor/traffic/analysis", "/api/monitor/changes/investigate" };
+    private static readonly string[] HeavyPaths = { "/api/monitor/traffic", "/api/monitor/traffic/threats.csv", "/api/monitor/traffic/clients.csv", "/api/monitor/traffic/analysis", "/api/monitor/changes/investigate", "/api/monitor/web", "/api/monitor/web/findings.csv", "/api/monitor/web/visitors.csv", "/api/monitor/web/pages.csv", "/api/monitor/web/logs/upload", "/api/monitor/web/discover" };
     private static readonly string[] MailPosts = { "/api/monitor/settings/alerts/test-email", "/api/monitor/site24x7/email" };
     private static readonly string[] SignInPosts = { "/login", "/account/forgot", "/account/setpassword" };
 
@@ -33,6 +35,7 @@ public static class AbuseLimits
         if (p.Length == 0) p = "/";
         var post = HttpMethods.IsPost(method);
         if (post && SignInPosts.Contains(p)) return SignIn;
+        if (p == "/collect/hit") return Beacon;
         if (!p.StartsWith("/api/") && p != "/api") return null;
         if (post && AiPosts.Contains(p)) return Ai;
         if (post && ConsolePosts.Contains(p)) return Console;

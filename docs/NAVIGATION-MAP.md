@@ -36,6 +36,7 @@ make the entry visible to a custom role (any = every role).
 | Monitoring | Command center | `/Monitor` | Every signed-in role | any |
 | Monitoring | Database health | `/Monitor/Databases` | Every signed-in role | any |
 | Monitoring | Database traffic | `/Monitor/Traffic` | Every signed-in role | any |
+| Monitoring | Website traffic | `/Monitor/WebTraffic` | Every signed-in role | any |
 | Monitoring | Alerts | `/Monitor/Alerts` | Every signed-in role | any |
 | Monitoring | Database users & roles | `/Monitor/Users` | Admin | `dba.security` |
 | Monitoring | SQL Agent jobs | `/Monitor/Agents` | Admin | `view.monitor`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings` |

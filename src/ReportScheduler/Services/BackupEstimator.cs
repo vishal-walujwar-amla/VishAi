@@ -82,7 +82,7 @@ public static class BackupEstimator
     {
         try
         {
-            var b = new SqlConnectionStringBuilder(target.ConnectionString) { InitialCatalog = database, ConnectTimeout = 10 };
+            var b = new SqlConnectionStringBuilder(target.ConnectionString) { ApplicationName = "VishAi Backup", InitialCatalog = database, ConnectTimeout = 10 };
             await using var conn = new SqlConnection(b.ConnectionString);
             await conn.OpenAsync(ct);
             await using var cmd = new SqlCommand("SELECT SUM(CAST(size AS BIGINT)) * 8192 FROM sys.database_files WHERE type = 0", conn) { CommandTimeout = 15 };
@@ -101,7 +101,7 @@ public static class BackupEstimator
         var current = target.InitialCatalog;
         try
         {
-            var b = new SqlConnectionStringBuilder(target.ConnectionString) { InitialCatalog = "master", ConnectTimeout = 10 };
+            var b = new SqlConnectionStringBuilder(target.ConnectionString) { ApplicationName = "VishAi Backup", InitialCatalog = "master", ConnectTimeout = 10 };
             await using var conn = new SqlConnection(b.ConnectionString);
             await conn.OpenAsync(ct);
             await using var cmd = new SqlCommand(

@@ -337,3 +337,30 @@
 .trf-an-sql { max-width: 420px; }
 .trf-an-sql summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--bs-font-monospace); font-size: .75rem; }
 .trf-an-sql pre, .trf-an-pre { white-space: pre-wrap; word-break: break-word; font-size: .72rem; max-height: 260px; overflow: auto; background: var(--bs-tertiary-bg); color: var(--bs-body-color); padding: .4rem; border-radius: .3rem; margin: .3rem 0 0; }
+
+/* Who talks to your databases: client machine -> server -> database (renderHosts in traffic.js). Theme variables only. */
+.trf-hosts { overflow-x: auto; }
+.trf-hosts svg { display: block; min-width: 760px; }
+.trf-h-link { fill: none; stroke: var(--bs-info); stroke-opacity: .35; }
+.trf-h-link:hover { stroke-opacity: .75; }
+.trf-h-link.bad { stroke: var(--trf-bad); stroke-opacity: .6; stroke-dasharray: 6 4; }
+.trf-h-node rect { fill: var(--bs-body-bg); stroke: var(--bs-border-color); stroke-width: 1; }
+.trf-h-node .t { fill: var(--bs-body-color); font-size: 12px; font-weight: 600; }
+.trf-h-node .s { fill: var(--bs-secondary-color); font-size: 10px; }
+.trf-h-node:hover rect { fill: var(--bs-tertiary-bg); }
+.trf-h-node.role-app rect { stroke: var(--bs-info); stroke-width: 1.5; }
+.trf-h-node.role-tool rect { stroke: var(--trf-high); stroke-width: 1.5; }
+.trf-h-node.role-svc rect { stroke: var(--bs-secondary-color); stroke-width: 1.5; }
+.trf-h-node.role-self rect { stroke: var(--trf-ok); stroke-width: 1.5; stroke-dasharray: 4 2; }
+.trf-h-node.bad rect { stroke: var(--trf-bad); stroke-width: 2.5; }
+.trf-h-node.server rect { stroke: var(--bs-primary); stroke-width: 2; }
+.trf-h-node.server, [data-hthreat] { cursor: pointer; }
+.trf-h-key { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 2px solid var(--bs-info); margin-right: 4px; vertical-align: -1px; }
+.trf-h-key.tool { border-color: var(--trf-high); } .trf-h-key.svc { border-color: var(--bs-secondary-color); }
+.trf-h-key.self { border-color: var(--trf-ok); border-style: dashed; } .trf-h-key.bad { border-color: var(--trf-bad); }
+.trf-live-sum { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
+.trf-live-chip { display: flex; flex-direction: column; border: 1px solid var(--bs-border-color); border-radius: .4rem; padding: .3rem .55rem; font-size: .8rem; background: var(--bs-body-bg); color: var(--bs-body-color); }
+.trf-live-chip span { color: var(--bs-secondary-color); font-size: .74rem; }
+.trf-live-find { max-width: 22rem; }
+.trf-live-bad > td:first-child { box-shadow: inset 4px 0 0 var(--trf-bad); }
+#trf-live { max-height: 420px; overflow: auto; }

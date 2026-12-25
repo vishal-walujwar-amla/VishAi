@@ -280,20 +280,20 @@ public class TrafficPlacementTests
     private static string Source(object place) => JsonDocument.Parse(JsonSerializer.Serialize(place)).RootElement.GetProperty("source").GetString()!;
 
     [Fact]
-    public void Server_place_order_is_own_place_network_public_address_default_then_time_zone()
+    public void Server_place_order_is_own_place_network_public_address_default_then_its_clients_never_the_time_zone()
     {
-        var home = TrafficPlaces.HomeOf("Asia/Kolkata");
+        var near = new GeoPlace(PlaceKind.Geo, "city:US:VA:Ashburn", "Ashburn, United States", "US", "Ashburn", 39.0, -77.5);
         var nets = PlaceResolver.Parse(new[] { new TrafficNetwork { Id = 1, Cidr = "190.190.0.0/16", Label = "Office", Kind = "office", CountryIso2 = "IN", Lat = 18.5, Lon = 73.8 } });
         var sites = new Dictionary<int, TrafficSite> { [5] = new TrafficSite { TargetId = 5, Label = "Pune", Lat = 18.5, Lon = 73.8 } };
         var lan = new TrafficGeo.ServerAddress("NW-SQL", "190.190.0.93", false, false, false, "AR");
         var azure = new TrafficGeo.ServerAddress("x.database.windows.net", "20.1.2.3", false, false, true, "US");
         var local = new TrafficGeo.ServerAddress(".", null, true, false, false, null);
-        Assert.Equal("set", Source(TrafficApi.PlaceOfServer(5, local, sites, nets, home)));
-        Assert.Equal("network", Source(TrafficApi.PlaceOfServer(1, lan, sites, nets, home)));
-        Assert.Equal("ip", Source(TrafficApi.PlaceOfServer(1, azure, sites, nets, home)));
-        Assert.Equal("auto", Source(TrafficApi.PlaceOfServer(1, local, sites, nets, home)));
+        Assert.Equal("set", Source(TrafficApi.PlaceOfServer(5, local, sites, nets, near)));
+        Assert.Equal("network", Source(TrafficApi.PlaceOfServer(1, lan, sites, nets, near)));
+        Assert.Equal("ip", Source(TrafficApi.PlaceOfServer(1, azure, sites, nets, near)));
+        Assert.Equal("clients", Source(TrafficApi.PlaceOfServer(1, local, sites, nets, near)));
         sites[-1] = new TrafficSite { TargetId = -1, Label = "Default", Lat = 1, Lon = 2 };
-        Assert.Equal("default", Source(TrafficApi.PlaceOfServer(1, local, sites, nets, home)));
+        Assert.Equal("default", Source(TrafficApi.PlaceOfServer(1, local, sites, nets, near)));
         Assert.Equal("none", Source(TrafficApi.PlaceOfServer(1, local, new Dictionary<int, TrafficSite>(), nets, null)));
     }
 

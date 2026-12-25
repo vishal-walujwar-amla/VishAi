@@ -40,6 +40,25 @@ public sealed class TrafficAccumulator
         public DateTime? LastPollUtc;
         public DateTime BucketUtc;
         public Dictionary<TrafficKey, Agg> Buckets = new();
+        /// <summary>The connections open at the last successful poll, per client: what "open now" shows.</summary>
+        public Dictionary<TrafficKey, (int Sessions, int Active)> Live = new();
+        public DateTime? LiveUtc;
+    }
+
+    /// <summary>One client's connections open at the last poll of its server.</summary>
+    public sealed record LiveRow(TrafficKey Key, int Sessions, int Active, DateTime SeenUtc);
+
+    /// <summary>The connections open right now on every server polled successfully within <paramref name="maxAge"/>.</summary>
+    public List<LiveRow> Live(DateTime nowUtc, TimeSpan maxAge)
+    {
+        lock (_gate)
+        {
+            var list = new List<LiveRow>();
+            foreach (var st in _targets.Values)
+                if (st.LiveUtc is { } at && nowUtc - at <= maxAge)
+                    foreach (var (k, n) in st.Live) list.Add(new LiveRow(k, n.Sessions, n.Active, at));
+            return list;
+        }
     }
 
     private readonly Dictionary<int, TargetState> _targets = new();
@@ -114,6 +133,8 @@ public sealed class TrafficAccumulator
             }
             st.Sessions = seen;
             st.LastPollUtc = nowUtc;
+            st.Live = perKey;
+            st.LiveUtc = nowUtc;
             return closed;
         }
     }
@@ -123,7 +144,7 @@ public sealed class TrafficAccumulator
     {
         lock (_gate)
         {
-            if (_targets.TryGetValue(targetId, out var st)) { st.Sessions.Clear(); st.LastPollUtc = null; }
+            if (_targets.TryGetValue(targetId, out var st)) { st.Sessions.Clear(); st.LastPollUtc = null; st.Live = new(); st.LiveUtc = null; }
         }
     }
 

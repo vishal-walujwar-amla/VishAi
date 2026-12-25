@@ -13,6 +13,17 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Places, open connections, audit reports (2026-12-25) — verify on Docker, then commit
+- Database traffic: an administrator clicks **Fix places** (banner) once; servers then sit at their IP-table country or beside their application servers. Check **Open connections now** lists the connections per database, and **📄 Audit report** downloads.
+- Website traffic: within a few minutes of start-up webstores appear where their domain is hosted (Webstores tab › Hosted at). Countries tab › Webstore × country. **📄 Audit report** downloads.
+- Acceptance: no server or webstore drawn in India unless its address or setting is there; `py tests/qa/qa_traffic.py` and `qa_web_traffic.py` pass on a scratch database (`QA_SQL_SERVER`, `QA_SQL_DB`, `QA_PASSWORD`).
+
+## Website traffic (built 2026-12-24) — verify on Docker, then commit
+- Open Monitoring › Website traffic. Within a minute of start-up the webstore list is read from every `wbst_*_pr` database (⚙ Sources & webstores › Refresh shows servers/databases read and any errors; a login needs `CONNECT` + `SELECT` on `dbo.ZnodeDomain`).
+- Connect at least one source: Cloudflare token (Zone Analytics Read, Zone Read, Firewall Services Read), a Blob container of IIS/Front Door logs (SAS with Read + List), GA4 property ids + service-account JSON, or switch on the tracking script. The script needs VishAi reachable over https from the internet (`WebTraffic:PublicBaseUrl`) and the store's CSP to allow it.
+- Acceptance: visitors on the globe within one poll (5 min; GA every 30 min), findings for a planted `?id=1' OR '1'='1` request, Test/Read now work, no secret in any API answer.
+- IIS deployments: raise `maxAllowedContentLength` in web.config for log uploads over 30 MB.
+
 ## Guardrails (built 2026-12-23) — do first after deploying
 - **Every server is locked after the upgrade** (migration `guard-001`). An administrator opens Admin › Guardrails and ticks Allow changes (typing the server name) on each server that upgrades, migrations, script jobs, DBA actions or the console may change; mark dev/test servers as not production so they do not ask for the database name.
 - Set `Guard:AuditKey` (32 random bytes, base64) as an environment variable / secret **outside** the database, before many audit rows are sealed (changing it later makes earlier rows fail verification). Docker: add it to the env-file.

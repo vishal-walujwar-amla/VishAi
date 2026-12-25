@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ReportScheduler.Data;
@@ -94,6 +95,47 @@ public static class TrafficApi
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"database-traffic-threats-{r.Key}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
         });
 
+        // The connections open right now (last successful poll of each server, at most 3 polls old), per server, database and client.
+        api.MapGet("/live", async (string[]? hide, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, IOptions<TrafficOptions> opt, CancellationToken ct) =>
+        {
+            var hidden = TrafficHide.Parse(hide);
+            var now = DateTime.UtcNow;
+            var rows = collector.Accumulator.Live(now, TimeSpan.FromSeconds(Math.Max(10, opt.Value.PollSeconds) * 3 + 15)).Where(r => !hidden.Hides(r.Key.TargetId, r.Key.Database)).ToList();
+            var (table, nets, _) = await geo.GetAsync(ct);
+            var names = (await targets.ListMonitoredAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
+            var list = rows.OrderByDescending(r => r.Sessions).ThenBy(r => r.Key.TargetId).Take(2000).Select(r =>
+            {
+                var p = PlaceResolver.Resolve(r.Key.ClientAddr, nets, table);
+                return new { targetId = r.Key.TargetId, server = names.GetValueOrDefault(r.Key.TargetId, "#" + r.Key.TargetId), database = r.Key.Database, addr = r.Key.ClientAddr, host = r.Key.Host,
+                    program = r.Key.Program, login = r.Key.Login, sessions = r.Sessions, active = r.Active, seenUtc = r.SeenUtc, place = p.Label, iso = p.Iso2, kind = p.Kind.ToString().ToLowerInvariant() };
+            }).ToList();
+            return Results.Ok(new { collecting = collector.IsLeader, atUtc = now, total = rows.Sum(r => r.Sessions), running = rows.Sum(r => r.Active), rows = list, truncated = Math.Max(0, rows.Count - list.Count) });
+        });
+
+        // Clears the places an earlier Auto-configure guessed from the browser's time zone (servers drawn at the viewer's home): networks
+        // move to where the IP table puts them and stay internal; the guessed default place is removed.
+        api.MapPost("/places/fix", async (HttpContext http, AppDbContext db, TrafficGeo geo, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var (table, _, _) = await geo.GetAsync(ct);
+            var networks = await db.TrafficNetworks.ToListAsync(ct);
+            var fallback = await db.TrafficSites.FirstOrDefaultAsync(x => x.TargetId == -1, ct);
+            var (fix, def) = Guesses(networks, fallback, table);
+            var done = new List<string>();
+            foreach (var n in fix)
+            {
+                var hit = table.Find(First(n.Cidr))!;
+                done.Add($"{n.Cidr} {TrafficReport.CountryName(n.CountryIso2)} -> {TrafficReport.CountryName(hit.Iso2)}");
+                n.Label = "Server network " + n.Cidr; n.Kind = "app"; n.CountryIso2 = hit.Iso2; n.City = hit.City; n.Lat = hit.Lat; n.Lon = hit.Lon;
+                n.UpdatedBy = http.User.Identity?.Name; n.UpdatedUtc = DateTime.UtcNow;
+            }
+            if (def is not null) { db.TrafficSites.Remove(def); done.Add("default place " + def.Label + " removed"); }
+            await db.SaveChangesAsync(ct);
+            geo.InvalidateNetworks();
+            ReportCache.Clear();
+            if (done.Count > 0) await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficPlacesFixed", null, true, done.Count, string.Join("; ", done));
+            return Results.Ok(new { ok = true, fixedCount = done.Count, done });
+        });
+
         api.MapGet("/clients.csv", async (string? range, int? targetId, string? database, bool? external, string[]? hide, AppDbContext db, TrafficCollector collector, TrafficGeo geo, MonitorTargets targets, CancellationToken ct) =>
         {
             var r = TrafficRange.Of(range);
@@ -118,19 +160,22 @@ public static class TrafficApi
             var list = await targets.ListMonitoredAsync(ct);
             var sites = await db.TrafficSites.AsNoTracking().ToDictionaryAsync(s => s.TargetId, ct);
             var fallback = sites.GetValueOrDefault(-1);
-            var (_, nets, meta) = await geo.GetAsync(ct);
+            var (table, nets, meta) = await geo.GetAsync(ct);
             var home = TrafficPlaces.HomeOf(tz);
+            var near = await NearClientsAsync(db, a => PlaceResolver.Resolve(a, nets, table), ct);
             var servers = new List<object>();
             // Name lookups run side by side (each one may wait up to 3 s for DNS); one after the other they made this page wait 20 s and more.
             var lookups = await Task.WhenAll(list.Select(t => geo.ServerLookupAsync(t.Server, ct)));
             foreach (var (t, addr) in list.Zip(lookups))
             {
-                servers.Add(new { id = t.Id, t.Name, t.Group, t.Server, platform = fleet.Get(t.Id)?.Platform, place = PlaceOfServer(t.Id, addr, sites, nets, home),
+                servers.Add(new { id = t.Id, t.Name, t.Group, t.Server, platform = fleet.Get(t.Id)?.Platform, place = PlaceOfServer(t.Id, addr, sites, nets, near.GetValueOrDefault(t.Id)),
                     address = new { addr.Ip, addr.Local, addr.Private, addr.Cloud } });
             }
             var networks = await db.TrafficNetworks.AsNoTracking().OrderBy(n => n.Label).ToListAsync(ct);
+            var guesses = Guesses(networks, fallback, table);
             return Results.Ok(new
             {
+                guesses = new { networks = guesses.Networks.Select(n => new { n.Cidr, n.Label, from = TrafficReport.CountryName(n.CountryIso2), to = TrafficReport.CountryName(table.Find(First(n.Cidr))?.Iso2) }), defaultPlace = guesses.Default?.Label },
                 canEdit = TrafficRights.CanEdit(http.User),
                 enabled = opt.Value.Enabled, pollSeconds = Math.Max(10, opt.Value.PollSeconds), bucketMinutes = opt.Value.BucketMinutes, keepDays = opt.Value.KeepDays,
                 collecting = collector.IsLeader,
@@ -195,7 +240,12 @@ public static class TrafficApi
                     row.Label = site.Label; row.AzureRegion = null; row.CountryIso2 = site.CountryIso2; row.Lat = site.Lat; row.Lon = site.Lon;
                     row.UpdatedBy = http.User.Identity?.Name; row.UpdatedUtc = DateTime.UtcNow;
                 }
-                if (item.Network is { } net && !await db.TrafficNetworks.AnyAsync(x => x.Cidr == net.Cidr, ct))
+                if (item.Kind == "fixnet" && item.Network is { } fix && await db.TrafficNetworks.FirstOrDefaultAsync(x => x.Cidr == fix.Cidr, ct) is { } old)
+                {
+                    old.Label = fix.Label; old.Kind = fix.Kind; old.CountryIso2 = fix.CountryIso2; old.City = fix.City; old.Lat = fix.Lat; old.Lon = fix.Lon;
+                    old.UpdatedBy = http.User.Identity?.Name; old.UpdatedUtc = DateTime.UtcNow;
+                }
+                else if (item.Network is { } net && !await db.TrafficNetworks.AnyAsync(x => x.Cidr == net.Cidr, ct))
                 {
                     net.UpdatedBy = http.User.Identity?.Name; net.UpdatedUtc = DateTime.UtcNow;
                     db.TrafficNetworks.Add(net);
@@ -287,16 +337,72 @@ public static class TrafficApi
     }
 
     /// <summary>Where a server is drawn: its own place, a named network that covers its address, the country of its public address, the default place, your time zone.</summary>
-    internal static object PlaceOfServer(int id, TrafficGeo.ServerAddress addr, IReadOnlyDictionary<int, TrafficSite> sites, IReadOnlyList<NamedNetwork> nets, TrafficPlaces.Home? home)
+    /// <summary>
+    /// Where a server is drawn. Only evidence counts: its own setting, a named network covering its address, the country of its public
+    /// address, beside its own application servers (where most of its clients' traffic comes from), the default place. Never the
+    /// browser's time zone: that drew worldwide servers at the viewer's home (everything "from India").
+    /// </summary>
+    internal static object PlaceOfServer(int id, TrafficGeo.ServerAddress addr, IReadOnlyDictionary<int, TrafficSite> sites, IReadOnlyList<NamedNetwork> nets, GeoPlace? nearClients)
     {
         if (sites.TryGetValue(id, out var s)) return new { source = "set", s.Label, s.AzureRegion, iso = s.CountryIso2, Lat = (double?)s.Lat, Lon = (double?)s.Lon };
         if (addr.Ip is not null && PlaceResolver.Resolve(addr.Ip, nets, GeoIpTable.Empty) is { Kind: PlaceKind.Network } n && (n.Lat is not null || n.Iso2 is not null))
             return new { source = "network", Label = n.Label + (n.City is null ? "" : " (" + n.City + ")"), AzureRegion = (string?)null, iso = n.Iso2, n.Lat, n.Lon };
         if (!addr.Local && !addr.Private && addr.Iso is { } cc)
             return new { source = "ip", Label = (addr.Cloud ? "Cloud endpoint in " : "Address in ") + TrafficReport.CountryName(cc), AzureRegion = (string?)null, iso = (string?)cc, Lat = (double?)null, Lon = (double?)null };
-        if (sites.GetValueOrDefault(-1) is { } d) return new { source = "default", d.Label, d.AzureRegion, iso = d.CountryIso2, Lat = (double?)d.Lat, Lon = (double?)d.Lon };
-        if (home is not null) return new { source = "auto", Label = "Your network (" + home.City + ", from your time zone)", AzureRegion = (string?)null, iso = (string?)home.Iso2, Lat = (double?)home.Lat, Lon = (double?)home.Lon };
+        var d = sites.GetValueOrDefault(-1);
+        var onOwnNetwork = addr.Local || addr.Private;
+        if (d is not null && onOwnNetwork) return new { source = "default", d.Label, d.AzureRegion, iso = d.CountryIso2, Lat = (double?)d.Lat, Lon = (double?)d.Lon };
+        if (nearClients is { } c)
+            return new { source = "clients", Label = "Beside its application servers: " + c.Label, AzureRegion = (string?)null, iso = c.Iso2, c.Lat, c.Lon };
+        if (d is not null) return new { source = "default", d.Label, d.AzureRegion, iso = d.CountryIso2, Lat = (double?)d.Lat, Lon = (double?)d.Lon };
         return new { source = "none", Label = "Not placed", AzureRegion = (string?)null, iso = (string?)null, Lat = (double?)null, Lon = (double?)null };
+    }
+
+    /// <summary>
+    /// Per server, the place most of its client traffic came from in the last 24 hours (applications run next to their database), counting
+    /// only clients with a real place (a named network or the IP table; never this machine, private ranges or unknown addresses).
+    /// </summary>
+    internal static async Task<Dictionary<int, GeoPlace>> NearClientsAsync(AppDbContext db, Func<string, GeoPlace> resolve, CancellationToken ct)
+    {
+        var rows = new List<(int TargetId, string ClientAddr, long N)>();
+        try
+        {
+            await using var conn = new SqlConnection(db.Database.GetConnectionString());
+            await conn.OpenAsync(ct);
+            await using var cmd = new SqlCommand("""
+                SELECT TOP (5000) TargetId, ClientAddr, SUM(PacketsIn + PacketsOut) AS N FROM rpt.TrafficHourly
+                WHERE HourUtc >= DATEADD(HOUR, -24, SYSUTCDATETIME()) GROUP BY TargetId, ClientAddr ORDER BY N DESC OPTION (MAXDOP 1);
+                """, conn) { CommandTimeout = 15 };
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct)) rows.Add((r.GetInt32(0), r.GetString(1), r.GetInt64(2)));
+        }
+        catch (SqlException) { return new(); }   // only a placement hint: the page still opens
+        var result = new Dictionary<int, GeoPlace>();
+        foreach (var g in rows.GroupBy(r => r.TargetId))
+        {
+            var byPlace = new Dictionary<string, (GeoPlace P, long N)>(StringComparer.Ordinal);
+            foreach (var r in g)
+            {
+                var p = resolve(r.ClientAddr);
+                if (p.Kind is not (PlaceKind.Geo or PlaceKind.Network) || (p.Lat is null && p.Iso2 is null)) continue;
+                var cur = byPlace.GetValueOrDefault(p.Key);
+                byPlace[p.Key] = (p, cur.N + r.N);
+            }
+            if (byPlace.Count > 0) result[g.Key] = byPlace.Values.OrderByDescending(x => x.N).First().P;
+        }
+        return result;
+    }
+
+    private static UInt128 First(string cidr) => IpMath.TryParseCidr(cidr, out var f, out _, out _, out _) ? f : default;
+
+    /// <summary>Places an earlier Auto-configure guessed from the browser's time zone that the IP table contradicts, and the default place it set.</summary>
+    internal static (List<TrafficNetwork> Networks, TrafficSite? Default) Guesses(IEnumerable<TrafficNetwork> networks, TrafficSite? fallback, GeoIpTable table)
+    {
+        var list = networks.Where(n => n.Label.StartsWith("Your network ", StringComparison.Ordinal) && n.Kind == "office"
+                                       && IpMath.TryParseCidr(n.Cidr, out var f, out _, out _, out _) && table.Find(f) is { } hit
+                                       && !hit.Iso2.Equals(n.CountryIso2 ?? "", StringComparison.OrdinalIgnoreCase)).ToList();
+        var d = fallback is not null && fallback.Label.StartsWith("Your network", StringComparison.Ordinal) ? fallback : null;
+        return (list, d);
     }
 
     internal sealed record AutoItem(string Id, string Kind, string Title, string Detail, bool Checked, TrafficSite? Site, TrafficNetwork? Network);
@@ -337,13 +443,33 @@ public static class TrafficApi
             if (nets.Any(n => n.First <= first && n.Last >= last)) continue;   // already named
             var inside = clients.Where(a => IpMath.TryParse(a, out var v) && v >= first && v <= last).ToList();
             if (inside.Count == 0 && g.Count() < 2) continue;
-            var iso = table.Lookup(first);
+            var hit = table.Find(first);
+            var iso = hit?.Iso2;
             var foreign = iso is not null && !iso.Equals(home.Iso2, StringComparison.OrdinalIgnoreCase);
+            var who = $"{g.Count()} server(s) ({string.Join(", ", g.Take(4).Select(x => x.T.Name))}{(g.Count() > 4 ? "…" : "")}) and {inside.Count} client address(es) use this range. ";
+            // Servers and their clients in one public-looking range is either a data-centre network (an Azure or hosting VNet, which runs where
+            // the IP table says) or an office LAN on a public range (which the IP table places wrongly). Only you know which: both are offered,
+            // neither is ticked, and whichever is applied first names the range.
+            if (foreign)
+                items.Add(new AutoItem("dc:" + cidr, "network", $"Treat {cidr} as the servers' data-centre network in {TrafficReport.CountryName(iso)}",
+                    who + $"Choose this if these servers run in a data centre or cloud (an Azure VNet): the IP table puts the range in {TrafficReport.CountryName(iso)}. Its clients are drawn beside their database servers there and their traffic counts as internal.",
+                    false, null, new TrafficNetwork { Cidr = cidr, Label = "Server network " + cidr, Kind = "app", CountryIso2 = iso, City = hit!.City, Lat = hit.Lat, Lon = hit.Lon }));
             items.Add(new AutoItem("net:" + cidr, "network", $"Treat {cidr} as your own network in {home.City}",
-                $"{g.Count()} server(s) ({string.Join(", ", g.Take(4).Select(x => x.T.Name))}{(g.Count() > 4 ? "…" : "")}) and {inside.Count} client address(es) use this range. " +
-                (foreign ? $"The IP table puts it in {TrafficReport.CountryName(iso)}, but servers and their clients sharing one range is how a private network looks. " : "") +
+                who + (foreign ? $"Choose this only if the range is your office or VPN network (the IP table's {TrafficReport.CountryName(iso)} is then wrong). " : "") +
                 "Named, it is drawn at your place and its traffic counts as internal.",
-                foreign, null, new TrafficNetwork { Cidr = cidr, Label = "Your network " + cidr, Kind = "office", CountryIso2 = home.Iso2, City = home.City, Lat = home.Lat, Lon = home.Lon }));
+                false, null, new TrafficNetwork { Cidr = cidr, Label = "Your network " + cidr, Kind = "office", CountryIso2 = home.Iso2, City = home.City, Lat = home.Lat, Lon = home.Lon }));
+        }
+
+        // An earlier Auto-configure placed such a range at your time zone although the IP table puts it elsewhere (database servers drawn in
+        // India while they run in a US data centre): offer to move it back.
+        foreach (var n in await db.TrafficNetworks.AsNoTracking().Where(n => n.Label.StartsWith("Your network ") && n.Kind == "office").ToListAsync(ct))
+        {
+            if (!IpMath.TryParseCidr(n.Cidr, out var first, out _, out _, out _) || table.Find(first) is not { } hit) continue;
+            if (hit.Iso2.Equals(n.CountryIso2 ?? "", StringComparison.OrdinalIgnoreCase)) continue;
+            items.Add(new AutoItem("fix:" + n.Cidr, "fixnet", $"Move {n.Cidr} back to {TrafficReport.CountryName(hit.Iso2)}",
+                $"It is named \"{n.Label}\" and drawn in {TrafficReport.CountryName(n.CountryIso2)}, but the IP table puts it in {TrafficReport.CountryName(hit.Iso2)}. " +
+                "Choose this if the servers in it run in a data centre or cloud (not in your office): moved, they are drawn where they run and their traffic still counts as internal.",
+                false, null, new TrafficNetwork { Cidr = n.Cidr, Label = "Server network " + n.Cidr, Kind = "app", CountryIso2 = hit.Iso2, City = hit.City, Lat = hit.Lat, Lon = hit.Lon }));
         }
         return new AutoPlan(home, items.Count == 0 ? "Nothing to configure: every server already has a place." : null, items);
     }

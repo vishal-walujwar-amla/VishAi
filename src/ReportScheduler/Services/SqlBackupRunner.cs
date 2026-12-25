@@ -25,7 +25,7 @@ public sealed class SqlBackupRunner : ISqlBackupRunner
     public async Task BackupToUrlAsync(SqlConnectionStringBuilder server, string database, string credentialName, string sasSecret,
         string blobUrl, TimeSpan timeout, CancellationToken ct)
     {
-        var b = new SqlConnectionStringBuilder(server.ConnectionString) { ConnectTimeout = Math.Max(server.ConnectTimeout, 30) };
+        var b = new SqlConnectionStringBuilder(server.ConnectionString) { ApplicationName = "VishAi Backup", ConnectTimeout = Math.Max(server.ConnectTimeout, 30) };
         await using var conn = new SqlConnection(b.ConnectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(BackupJob.BuildBackupSql(credentialName, sasSecret, database, blobUrl), conn)
@@ -41,7 +41,7 @@ public sealed class SqlBackupRunner : ISqlBackupRunner
 
     public async Task ImportBacpacAsync(SqlConnectionStringBuilder server, string bacpacPath, string database, TimeSpan timeout, CancellationToken ct, Action<string>? progress = null)
     {
-        var connStr = new SqlConnectionStringBuilder(server.ConnectionString) { InitialCatalog = "master" }.ConnectionString;
+        var connStr = new SqlConnectionStringBuilder(server.ConnectionString) { ApplicationName = "VishAi Backup", InitialCatalog = "master" }.ConnectionString;
         try
         {
             await RunDacAsync(() =>
@@ -62,7 +62,7 @@ public sealed class SqlBackupRunner : ISqlBackupRunner
     public async Task ExportBacpacAsync(SqlConnectionStringBuilder server, string database, string filePath, TimeSpan timeout, CancellationToken ct, Action<string>? progress = null)
     {
         // Connect to the database itself so no access to master is needed (Azure SQL Database logins often have none).
-        var connStr = new SqlConnectionStringBuilder(server.ConnectionString) { InitialCatalog = database, ConnectTimeout = Math.Max(server.ConnectTimeout, 30) }.ConnectionString;
+        var connStr = new SqlConnectionStringBuilder(server.ConnectionString) { ApplicationName = "VishAi Backup", InitialCatalog = database, ConnectTimeout = Math.Max(server.ConnectTimeout, 30) }.ConnectionString;
         try
         {
             await RunDacAsync(() => Hook(new DacServices(connStr), progress).ExportBacpac(filePath, database), timeout, ct, "Exporting the BACPAC");
@@ -100,7 +100,7 @@ public sealed class SqlBackupRunner : ISqlBackupRunner
     }
     public async Task DropDatabaseAsync(SqlConnectionStringBuilder server, string database, CancellationToken ct)
     {
-        var b = new SqlConnectionStringBuilder(server.ConnectionString) { InitialCatalog = "master", ConnectTimeout = 30 };
+        var b = new SqlConnectionStringBuilder(server.ConnectionString) { ApplicationName = "VishAi Backup", InitialCatalog = "master", ConnectTimeout = 30 };
         await using var conn = new SqlConnection(b.ConnectionString);
         await conn.OpenAsync(ct);
         var q = database.Replace("]", "]]");
@@ -114,7 +114,7 @@ public sealed class SqlBackupRunner : ISqlBackupRunner
     /// <summary>Checks that a connection string points at a SQL Server that can act as a staging server. Returns a short summary or throws with the reason.</summary>
     public static async Task<string> CheckStagingAsync(string connectionString, CancellationToken ct)
     {
-        var b = new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master", ConnectTimeout = 15 };
+        var b = new SqlConnectionStringBuilder(connectionString) { ApplicationName = "VishAi Backup", InitialCatalog = "master", ConnectTimeout = 15 };
         await using var conn = new SqlConnection(b.ConnectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(

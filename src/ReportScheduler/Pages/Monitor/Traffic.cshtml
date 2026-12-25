@@ -16,6 +16,7 @@
         <div class="d-flex flex-wrap gap-2 align-items-center">
             <button type="button" class="btn btn-sm btn-outline-secondary" id="trf-help-btn" aria-expanded="false" aria-controls="trf-help">What is measured?</button>
             <a class="btn btn-sm btn-outline-secondary" id="trf-csv" href="#" download>⬇ Clients CSV</a>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="trf-audit-btn" title="One HTML file for the ticked servers and databases and this period: summary, open connections, client machines, countries, findings and how it was measured">📄 Audit report</button>
             <button type="button" class="btn btn-sm btn-primary d-none" id="trf-auto-btn" title="Place the servers and your own networks automatically">⚡ Auto-configure</button>
             <button type="button" class="btn btn-sm btn-outline-primary d-none" id="trf-settings-btn">⚙ Places &amp; networks</button>
         </div>
@@ -80,6 +81,35 @@
     <div id="trf-story" class="trf-story mb-2" aria-live="polite"></div>
     <div id="trf-secbar" class="trf-secbar mb-3" hidden></div>
     <div class="trf-kpis mb-3" id="trf-kpis"></div>
+    <div class="card mb-3" id="trf-live-card">
+        <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <strong>Open connections now</strong>
+            <span class="small text-muted" id="trf-live-sub">read from each server's sessions at the last poll</span>
+            <input type="search" class="form-control form-control-sm ms-auto trf-live-find" id="trf-live-find" placeholder="Filter: server, database, machine, address, login" aria-label="Filter open connections" autocomplete="off">
+        </div>
+        <div class="card-body p-2">
+            <div id="trf-live-sum" class="trf-live-sum"></div>
+            <div class="table-responsive" id="trf-live"></div>
+        </div>
+    </div>
+    <div class="card mb-3" id="trf-hosts-card">
+        <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <strong>Who talks to your databases</strong>
+            <span class="small text-muted" id="trf-hosts-sub">client machine → database server → database</span>
+            <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Which clients">
+                <button type="button" class="btn btn-outline-secondary active" data-hrole="all">All</button>
+                <button type="button" class="btn btn-outline-secondary" data-hrole="app">Applications</button>
+                <button type="button" class="btn btn-outline-secondary" data-hrole="tool">People (tools)</button>
+                <button type="button" class="btn btn-outline-secondary" data-hrole="bad">Suspicious</button>
+            </div>
+        </div>
+        <div class="card-body p-2">
+            <div id="trf-hosts" class="trf-hosts"></div>
+            <div class="trf-legend"><span><span class="trf-h-key app"></span>application server</span><span><span class="trf-h-key tool"></span>person with a SQL tool</span>
+                <span><span class="trf-h-key svc"></span>SQL Server service / job</span><span><span class="trf-h-key self"></span>on the database machine itself</span>
+                <span><span class="trf-h-key bad"></span>suspicious (see Security)</span><span>VishAi's own connections are left out.</span></div>
+        </div>
+    </div>
 
     <div class="row g-3 mb-3">
         <div class="col-12">

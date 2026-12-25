@@ -33,8 +33,12 @@ public sealed class TrafficCollector : BackgroundService
         WHERE c.parent_connection_id IS NULL
           AND s.is_user_process = 1
           AND s.session_id <> @@SPID
-          AND ISNULL(s.program_name, N'') NOT LIKE N'VishAi%';
+          AND ISNULL(s.program_name, N'') NOT LIKE N'VishAi%'
+          AND ISNULL(s.program_name, N'') NOT LIKE N'ReportScheduler%';
         """;
+
+    // Not filtered by host name: a client chooses its own HOST_NAME, so an attacker could hide by copying this machine's name.
+    // Every connection the app opens carries an application name starting with "VishAi" (reports: "ReportScheduler") instead.
 
     /// <summary>Azure SQL connected to master: the user databases to read (connections are visible per database there).</summary>
     public const string AzureDatabasesSql = "SELECT TOP (@n) name FROM sys.databases WHERE name <> N'master' AND state_desc = N'ONLINE' ORDER BY name;";

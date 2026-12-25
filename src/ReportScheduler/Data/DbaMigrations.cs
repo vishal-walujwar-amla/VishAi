@@ -734,6 +734,105 @@ public static class DbaMigrations
             "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_DbaMetricSample_Latest' AND object_id = OBJECT_ID('rpt.DbaMetricSample')) CREATE INDEX IX_DbaMetricSample_Latest ON rpt.DbaMetricSample (TargetId, Metric, CollectedUtc DESC) INCLUDE (Scope, Value, Value2);",
         }),
         new("guard-001-guardrails", "Guardrails: lock switch, production labels, saved connections locked by default, every server locked (the administrator ticks Allow changes again), tamper-evident audit trails", GuardStatements()),
+        new("web-001-web-traffic", "Website traffic: production webstore addresses, hit sources (Cloudflare, logs, tracking script, Google Analytics), visitor and page buckets, suspicious requests", new[]
+        {
+            """
+            CREATE TABLE rpt.WebSites (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebSites PRIMARY KEY,
+                Domain NVARCHAR(253) NOT NULL,
+                Client NVARCHAR(128) NOT NULL,
+                TargetId INT NULL,
+                DatabaseName NVARCHAR(128) NULL,
+                IsActive BIT NOT NULL,
+                Manual BIT NOT NULL,
+                FirstSeenUtc DATETIME2(0) NOT NULL,
+                LastSeenUtc DATETIME2(0) NOT NULL,
+                BeaconKey NVARCHAR(32) NOT NULL,
+                Lat FLOAT NULL, Lon FLOAT NULL, PlaceLabel NVARCHAR(100) NULL);
+            """,
+            "CREATE UNIQUE INDEX UX_WebSites_Domain ON rpt.WebSites(Domain);",
+            "CREATE UNIQUE INDEX UX_WebSites_BeaconKey ON rpt.WebSites(BeaconKey);",
+            """
+            CREATE TABLE rpt.WebSources (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebSources PRIMARY KEY,
+                Kind NVARCHAR(10) NOT NULL,
+                Name NVARCHAR(100) NOT NULL,
+                Enabled BIT NOT NULL,
+                ConfigJson NVARCHAR(4000) NULL,
+                SecretProtected NVARCHAR(MAX) NULL,
+                SecretHint NVARCHAR(10) NULL,
+                CreatedUtc DATETIME2(0) NOT NULL,
+                CreatedBy NVARCHAR(100) NULL,
+                LastPollUtc DATETIME2(0) NULL,
+                LastOkUtc DATETIME2(0) NULL,
+                LastError NVARCHAR(1000) NULL,
+                WatermarkUtc DATETIME2(0) NULL,
+                Ingested BIGINT NOT NULL);
+            """,
+            """
+            CREATE TABLE rpt.WebHits (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebHits PRIMARY KEY NONCLUSTERED,
+                BucketUtc DATETIME2(0) NOT NULL,
+                SiteId INT NOT NULL,
+                Source NVARCHAR(10) NOT NULL,
+                Ip NVARCHAR(64) NOT NULL,
+                PlaceKey NVARCHAR(200) NOT NULL,
+                PlaceLabel NVARCHAR(200) NOT NULL,
+                Country NVARCHAR(2) NOT NULL,
+                City NVARCHAR(100) NOT NULL,
+                Lat FLOAT NULL, Lon FLOAT NULL,
+                Agent NVARCHAR(60) NOT NULL,
+                IsBot BIT NOT NULL,
+                Requests BIGINT NOT NULL, Visitors BIGINT NOT NULL, Bytes BIGINT NOT NULL,
+                Errors4xx BIGINT NOT NULL, Errors5xx BIGINT NOT NULL, Blocked BIGINT NOT NULL,
+                Posts BIGINT NOT NULL, Logins BIGINT NOT NULL, Checkouts BIGINT NOT NULL, Attacks BIGINT NOT NULL);
+            """,
+            "CREATE CLUSTERED INDEX CX_WebHits ON rpt.WebHits(BucketUtc, SiteId);",
+            """
+            CREATE TABLE rpt.WebVisits (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebVisits PRIMARY KEY NONCLUSTERED,
+                HourUtc DATETIME2(0) NOT NULL,
+                SiteId INT NOT NULL,
+                Source NVARCHAR(10) NOT NULL,
+                Ip NVARCHAR(64) NOT NULL,
+                Path NVARCHAR(400) NOT NULL,
+                Requests BIGINT NOT NULL, Errors BIGINT NOT NULL, Bytes BIGINT NOT NULL, Attacks BIGINT NOT NULL);
+            """,
+            "CREATE CLUSTERED INDEX CX_WebVisits ON rpt.WebVisits(HourUtc, SiteId);",
+            "CREATE INDEX IX_WebVisits_Ip ON rpt.WebVisits(Ip, HourUtc) INCLUDE (SiteId, Source, Path, Requests, Errors, Bytes, Attacks);",
+            """
+            CREATE TABLE rpt.WebEvents (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebEvents PRIMARY KEY NONCLUSTERED,
+                Utc DATETIME2(0) NOT NULL,
+                LastUtc DATETIME2(0) NOT NULL,
+                SiteId INT NULL,
+                Source NVARCHAR(10) NOT NULL,
+                Ip NVARCHAR(64) NOT NULL,
+                Country NVARCHAR(2) NOT NULL,
+                Kind NVARCHAR(20) NOT NULL,
+                Severity INT NOT NULL,
+                Method NVARCHAR(10) NOT NULL,
+                Host NVARCHAR(253) NOT NULL,
+                Path NVARCHAR(400) NOT NULL,
+                Query NVARCHAR(400) NOT NULL,
+                Status INT NOT NULL,
+                Agent NVARCHAR(300) NOT NULL,
+                Detail NVARCHAR(300) NOT NULL,
+                Count INT NOT NULL);
+            """,
+            "CREATE CLUSTERED INDEX CX_WebEvents ON rpt.WebEvents(Utc);",
+            """
+            CREATE TABLE rpt.WebLogCursors (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebLogCursors PRIMARY KEY,
+                SourceId INT NOT NULL,
+                Name NVARCHAR(800) NOT NULL,
+                Offset BIGINT NOT NULL,
+                ETag NVARCHAR(100) NULL,
+                Fields NVARCHAR(2000) NULL,
+                UpdatedUtc DATETIME2(0) NOT NULL);
+            """,
+            "CREATE INDEX IX_WebLogCursors_Source ON rpt.WebLogCursors(SourceId, UpdatedUtc);",
+        }),
     };
 
     /// <summary>

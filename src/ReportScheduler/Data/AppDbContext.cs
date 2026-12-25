@@ -100,6 +100,12 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<TrafficSite> TrafficSites => Set<TrafficSite>();
     public DbSet<TrafficGeoDb> TrafficGeoDbs => Set<TrafficGeoDb>();
     public DbSet<TrafficLoginFailure> TrafficLoginFailures => Set<TrafficLoginFailure>();
+    public DbSet<WebSite> WebSites => Set<WebSite>();
+    public DbSet<WebFeed> WebSources => Set<WebFeed>();
+    public DbSet<WebHit> WebHits => Set<WebHit>();
+    public DbSet<WebVisit> WebVisits => Set<WebVisit>();
+    public DbSet<WebEvent> WebEvents => Set<WebEvent>();
+    public DbSet<WebLogCursor> WebLogCursors => Set<WebLogCursor>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<VishAiSettings> VishAiSettings => Set<VishAiSettings>();
@@ -416,6 +422,12 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         b.Entity<TrafficSite>(e => { e.ToTable("TrafficSites"); e.HasKey(x => x.TargetId); e.Property(x => x.TargetId).ValueGeneratedNever(); });
         b.Entity<TrafficGeoDb>(e => { e.ToTable("TrafficGeoDb"); e.Property(x => x.Id).ValueGeneratedNever(); });
         b.Entity<TrafficLoginFailure>(e => e.ToTable("TrafficLoginFailures"));
+        b.Entity<WebSite>(e => e.ToTable("WebSites"));
+        b.Entity<WebFeed>(e => e.ToTable("WebSources"));
+        b.Entity<WebHit>(e => e.ToTable("WebHits"));
+        b.Entity<WebVisit>(e => e.ToTable("WebVisits"));
+        b.Entity<WebEvent>(e => e.ToTable("WebEvents"));
+        b.Entity<WebLogCursor>(e => e.ToTable("WebLogCursors"));
 
         b.Entity<AppUser>(e =>
         {

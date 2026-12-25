@@ -37,6 +37,7 @@ builder.Services.Configure<ReportingOptions>(builder.Configuration.GetSection("R
 builder.Services.Configure<BackupOptions>(builder.Configuration.GetSection("Backup"));
 builder.Services.Configure<MonitorOptions>(builder.Configuration.GetSection("Monitor"));
 builder.Services.Configure<ReportScheduler.Services.Monitoring.Traffic.TrafficOptions>(builder.Configuration.GetSection("Traffic"));
+builder.Services.Configure<ReportScheduler.Services.Monitoring.Web.WebOptions>(builder.Configuration.GetSection("WebTraffic"));
 
 // ---- Data (scheduler's own Azure SQL database) ----
 builder.Services.AddDbContext<AppDbContext>(o =>
@@ -161,6 +162,15 @@ builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.Traffi
 builder.Services.AddScoped<ReportScheduler.Services.Monitoring.Traffic.TrafficAnalyzer>();
 builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Services.Monitoring.Traffic.TrafficCollector>());
+// Website traffic: the production webstores of every client (wbst_<client>_pr), their browsing hits and security findings.
+builder.Services.AddHttpClient("web-traffic", c => c.Timeout = TimeSpan.FromSeconds(90));
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Web.WebSiteCache>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Web.WebHostPlaces>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Web.WebBeaconBuffer>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Web.WebIngestor>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Web.WebTrafficService>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Web.WebCollector>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Services.Monitoring.Web.WebCollector>());
 builder.Services.AddHttpClient("traffic-geoip", c => c.Timeout = TimeSpan.FromMinutes(3));
 builder.Services.AddScoped<MonitorAuditor>();
 ReportScheduler.Services.Guardrails.AbuseLimits.AddAbuseLimits(builder.Services);
@@ -385,7 +395,8 @@ app.Use(async (ctx, next) =>
         "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; worker-src 'self'; manifest-src 'self'";
     // The Database traffic globe loads map tiles (NASA GIBS, OpenStreetMap or the configured tile server): only that page may reach
     // those hosts, and it sends its origin (never the path) as referrer, which the OpenStreetMap tile servers require.
-    if (ctx.Request.Path.StartsWithSegments(ReportScheduler.Services.Monitoring.Traffic.TrafficMap.PagePath, StringComparison.OrdinalIgnoreCase))
+    if (ctx.Request.Path.StartsWithSegments(ReportScheduler.Services.Monitoring.Traffic.TrafficMap.PagePath, StringComparison.OrdinalIgnoreCase)
+        || ctx.Request.Path.StartsWithSegments(ReportScheduler.Services.Monitoring.Web.WebApi.PagePath, StringComparison.OrdinalIgnoreCase))
     {
         var map = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<ReportScheduler.Services.Monitoring.Traffic.TrafficOptions>>().Value;
         h["Content-Security-Policy"] = ReportScheduler.Services.Monitoring.Traffic.TrafficMap.Csp(h["Content-Security-Policy"].ToString(), ReportScheduler.Services.Monitoring.Traffic.TrafficMap.Hosts(map));
@@ -445,6 +456,7 @@ ReportScheduler.Services.ZnodeUpgrade.ZupApi.MapZnodeUpgradeApi(app);
 ReportScheduler.Services.PostMigration.PmApi.MapPostMigrationApi(app);
 app.MapMonitorApi();
 ReportScheduler.Services.Monitoring.Traffic.TrafficApi.MapTrafficApi(app);
+ReportScheduler.Services.Monitoring.Web.WebApi.MapWebApi(app);
 ReportScheduler.Services.VishAiHost.VishAiApi.MapVishAiApi(app);
 ReportScheduler.Services.Sage.SageApi.MapSageApi(app);
 app.MapInsightsApi();

@@ -20,6 +20,9 @@ public sealed class SharedResultCache<T> where T : class
 
     public int Count => _items.Count;
 
+    /// <summary>Forgets every finished value (after new data was added), so the next caller calculates again.</summary>
+    public void Clear() { foreach (var kv in _items) if (kv.Value.Task.IsCompleted) _items.TryRemove(kv); }
+
     public async Task<(T Value, DateTime AtUtc)> GetAsync(string key, bool fresh, Func<Task<T>> compute, CancellationToken ct)
     {
         var now = _clock();

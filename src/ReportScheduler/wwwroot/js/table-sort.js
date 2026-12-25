@@ -120,7 +120,7 @@
     n = Math.max(0, Math.min(n, pages - 1)); t.__vaPage = n;
     visible.forEach(function (g, i) { if (i < n * PAGE || i >= (n + 1) * PAGE) g.forEach(function (r) { r.classList.add('va-pg-hide'); }); });
     if (!bar) {
-      bar = t.__vaPager = document.createElement('nav'); bar.className = 'va-pager'; bar.setAttribute('aria-label', 'Table pages');
+      bar = t.__vaPager = document.createElement('nav'); bar.className = 'va-pager'; bar.setAttribute('aria-label', 'Table pages'); bar.__vaTable = t;
       bar.innerHTML = '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-pg="-1" aria-label="Previous page">‹ Previous</button><span class="small text-muted" aria-live="polite"></span><button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-pg="1" aria-label="Next page">Next ›</button>';
       var wrap = t.closest('.table-responsive') || t; wrap.parentNode.insertBefore(bar, wrap.nextSibling);
       bar.addEventListener('click', function (e) { var b = e.target.closest('[data-pg]'); if (b) page(t, (t.__vaPage || 0) + Number(b.getAttribute('data-pg'))); });
@@ -139,6 +139,8 @@
   var pending = null;
   function scan() {
     pending = null;
+    // A page that rebuilds a table (refresh) leaves the old table's pager behind: remove pagers whose table is gone, else they pile up.
+    Array.prototype.forEach.call(document.querySelectorAll('nav.va-pager'), function (bar) { if (bar.__vaTable && !bar.__vaTable.isConnected) bar.remove(); });
     Array.prototype.forEach.call(document.querySelectorAll('main table.table'), function (t) {
       prepare(t);
       var sig = signature(t); if (t.__vaPgSig !== sig) { t.__vaPgSig = sig; page(t, t.__vaPage || 0); }
