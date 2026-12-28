@@ -10,7 +10,7 @@ from qa_common import Qa, BASE
 
 LOCALDB = r"(localdb)\MSSQLLocalDB"
 TARGET_DB = "VishAiGuardQaTarget"
-SERVER = "QA guard LocalDB"
+SERVER = "QA-guard | LocalDB CWAC |Munro | Pipe"   # pipes and uneven spaces, like real server names
 qa = Qa("guardrails")
 p = qa.page
 
@@ -71,7 +71,11 @@ try:
     row.locator("[data-allow]").check()
     p.wait_for_timeout(1500)
     g = api("GET", "/api/admin/guardrails")["body"]
-    qa.check([t for t in g["targets"] if t["ref"] == ref][0]["allowChanges"], "Allow changes switched on after typing the server name")
+    qa.check([t for t in g["targets"] if t["ref"] == ref][0]["allowChanges"], "Allow changes switched on with one confirmation (name with | and spaces)")
+    qa.check(p.locator('[data-all="on"]').count() == 1 and p.locator('[data-all="off"]').count() == 1, "the page offers Allow changes on / off for every server")
+    ok = api("POST", "/api/admin/guardrails/target", {"ref": ref, "production": False, "confirm": "qa-guard|localdb cwac|munro|pipe"})
+    qa.check(ok["status"] == 200, f"a typed name matches whatever the spaces and capitals ({ok['status']})")
+    api("POST", "/api/admin/guardrails/target", {"ref": ref, "production": True})
     bad = api("POST", "/api/admin/guardrails/target", {"ref": ref, "production": False, "confirm": "wrong"})
     qa.check(bad["status"] == 400 and bad["body"].get("needsConfirm"), "marking a server as not production needs its name")
 

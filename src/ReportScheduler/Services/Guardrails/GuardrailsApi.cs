@@ -8,7 +8,8 @@ using ReportScheduler.Services.Monitoring;
 namespace ReportScheduler.Services.Guardrails;
 
 public sealed record GuardLockBody(bool Lock, string? Reason, string? Confirm);
-public sealed record GuardTargetBody(string? Ref, bool? AllowChanges, bool? Production, string? Confirm);
+public sealed record GuardTargetBody(string? Ref, bool? AllowChanges, bool? Production, string? Confirm, bool Confirmed = false);
+public sealed record GuardAllBody(bool AllowChanges, bool Confirmed);
 
 /// <summary>/api/admin/guardrails (Admin › Guardrails): the lock switch, Allow changes and production labels of every target, the audit chain check
 /// and the gate's recent decisions. Administrators only (policy and <c>ViewerAccess</c> deny on /api/admin); every write needs the request header,
@@ -88,10 +89,11 @@ public static class GuardrailsApi
             else { var c = await db.MigrationConnections.FirstOrDefaultAsync(x => x.Id == id, ct); if (c is not null) { name = c.Name; currentAllow = c.AllowChanges; setAllow = x => c.AllowChanges = x; } }
             if (name is null || setAllow is null) return Results.NotFound(new { error = "Target not found." });
 
-            // Loosening a guard (allowing changes, or marking a server as not production) needs the server's name typed.
+            // Loosening a guard (allowing changes, or marking a server as not production) is confirmed by the administrator: a Yes in the
+            // dialog (Confirmed) or the server name typed (spaces and capitals ignored). This page is administrators only.
             var loosens = b.AllowChanges == true && !currentAllow || b.Production == false;
-            if (loosens && !string.Equals((b.Confirm ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase))
-                return Results.BadRequest(new { error = $"Type the server name \"{name}\" to confirm.", needsConfirm = true, confirmTarget = name });
+            if (loosens && !b.Confirmed && !ConfirmText.Matches(b.Confirm, name))
+                return Results.BadRequest(new { error = $"Confirm the change for \"{name}\".", needsConfirm = true, confirmTarget = name });
 
             var changes = new List<string>();
             if (b.AllowChanges is { } allow && allow != currentAllow) { setAllow(allow); changes.Add(allow ? "Allow changes on" : "Allow changes off"); }
@@ -106,6 +108,21 @@ public static class GuardrailsApi
             await audit.WriteRequiredAsync(user.Identity?.Name, null, null, "GuardSetting", null, true, 0, $"{r} \"{name}\": {string.Join(", ", changes)}");
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { changed = true });
+        });
+
+        // Allow changes on (or off) for every registered server, vault server and saved connection at once. Administrators only, audited.
+        // The application database is never a target (the write gate refuses it whatever this says), nor are forbidden commands.
+        api.MapPost("/targets/all", async (GuardAllBody b, AppDbContext db, MonitorAuditor audit, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            if (!b.Confirmed) return Results.BadRequest(new { error = "Confirm the change.", needsConfirm = true });
+            var n = 0;
+            foreach (var t in await db.TargetDatabases.Where(x => x.AllowChanges != b.AllowChanges).ToListAsync(ct)) { t.AllowChanges = b.AllowChanges; n++; }
+            foreach (var v in await db.VaultServers.Where(x => x.AllowChanges != b.AllowChanges).ToListAsync(ct)) { v.AllowChanges = b.AllowChanges; n++; }
+            foreach (var c in await db.MigrationConnections.Where(x => x.AllowChanges != b.AllowChanges).ToListAsync(ct)) { c.AllowChanges = b.AllowChanges; n++; }
+            if (n == 0) return Results.Ok(new { changed = 0 });
+            await audit.WriteRequiredAsync(user.Identity?.Name, null, null, "GuardSetting", null, true, 0, $"Allow changes {(b.AllowChanges ? "on" : "off")} on every server ({n} changed)");
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { changed = n });
         });
 
         api.MapGet("/verify", async (AppDbContext db, IConfiguration config, IDataProtectionProvider dp, CancellationToken ct) =>

@@ -3,6 +3,12 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+
+## 2026-12-28 Guardrails: Allow changes for administrators
+- Fixed: Allow changes could not be confirmed for servers whose names hold `|` and uneven spaces (exact text compare). `ConfirmText.Matches` (spaces/case ignored) is now used by `GuardrailsApi`, `WriteGate.Decide` and `DbaActionService` (disruptive actions).
+- Admin › Guardrails: a Yes/No dialog replaces typing the name; new buttons "Allow changes on every server" / "Turn off on every server" (`POST /api/admin/guardrails/targets/all`, audited). Forbidden commands, the application-database rule and audit still apply.
+- Tests: guardrails + DBA action tests 156 passed (new `ConfirmTextTests`); browser `qa_guardrails.py` 28/28 (scratch LocalDB `VishAiTrafficQa`, server name with pipes). The every-server buttons were not clicked in the browser test.
+
 ## Completed 2026-12-28: many databases at once (not deployed, not committed)
 - **Bulk DBA actions**: any database-scoped, non-disruptive action (backup, index maintenance, statistics, CHECKDB, …) on up to 200 server+database pairs; each one previewed, gated, run and audited on its own; confirm by typing the number of databases. From the Command center Maintenance panel and the Databases page (tick boxes + Run on selected).
 - **Maintenance scan** on the Command center: backups (same cadence rule as the alerts), fragmented indexes, missing indexes, stale statistics per database; fixes in one click for the ticked databases; new action **Create an index** for missing-index suggestions. Databases the monitoring login cannot open are skipped with a note.

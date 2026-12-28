@@ -156,7 +156,7 @@ public sealed class WriteGate
         if (risk.Forbidden) return No("forbidden", "Refused, never allowed from this tool: " + risk.Describe(SqlRiskKind.Forbidden) + ".");
         var needs = target.Production || risk.Destructive;
         var confirmTarget = string.IsNullOrWhiteSpace(req.Database) ? target.Name : req.Database!.Trim();
-        if (needs && !req.Confirmed && !string.Equals((req.ConfirmText ?? "").Trim(), confirmTarget, StringComparison.OrdinalIgnoreCase))
+        if (needs && !req.Confirmed && !ConfirmText.Matches(req.ConfirmText, confirmTarget))
         {
             var why = (target.Production ? $"\"{target.Name}\" is a production server" : "") +
                       (target.Production && risk.Destructive ? ", and " : "") +

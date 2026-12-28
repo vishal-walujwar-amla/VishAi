@@ -45,12 +45,23 @@
     var f = S.find.toLowerCase();
     var rows = list.filter(function (t) { return !f || (t.name + ' ' + (t.host || '') + ' ' + t.kind).toLowerCase().indexOf(f) >= 0; });
     if (!list.length) { $('gr-targets').innerHTML = '<div class="text-muted small">No servers are registered yet.</div>'; return; }
-    $('gr-targets').innerHTML = '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Server</th><th>Kind</th><th>Host</th><th>Allow changes</th><th>Production</th></tr></thead><tbody>' +
+    var on = list.filter(function (t) { return t.allowChanges; }).length;
+    $('gr-targets').innerHTML = '<div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="small text-muted">Allow changes is on for <b>' + on + '</b> of ' + list.length + ' server(s).</span>' +
+      '<button type="button" class="btn btn-sm btn-outline-warning ms-auto no-busy" data-all="on">Allow changes on every server</button><button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-all="off">Turn off on every server</button></div>' +
+      '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Server</th><th>Kind</th><th>Host</th><th>Allow changes</th><th>Production</th></tr></thead><tbody>' +
       rows.map(function (t) {
         return '<tr><td class="fw-semibold">' + esc(t.name) + '</td><td class="small text-muted">' + esc(t.kind) + (t.environment ? ' · ' + esc(t.environment) : '') + '</td><td class="small text-muted text-break">' + esc(t.host || '') + '</td>' +
           '<td><div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-allow="' + esc(t.ref) + '"' + (t.allowChanges ? ' checked' : '') + ' aria-label="Allow changes on ' + esc(t.name) + '"><span class="small ' + (t.allowChanges ? 'text-warning-emphasis fw-semibold' : 'text-muted') + '">' + (t.allowChanges ? 'allowed' : 'locked') + '</span></div></td>' +
           '<td><div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-prod="' + esc(t.ref) + '"' + (t.production ? ' checked' : '') + ' aria-label="Production: ' + esc(t.name) + '"><span class="small text-muted">' + (t.production ? 'production' : 'not production') + (t.labelled ? '' : ' (default)') + '</span></div></td></tr>';
       }).join('') + '</tbody></table></div>' + (rows.length < list.length ? '<div class="small text-muted mt-1">' + (list.length - rows.length) + ' hidden by the search.</div>' : '');
+    root.querySelectorAll('[data-all]').forEach(function (b) {
+      b.onclick = function () {
+        var allow = b.dataset.all === 'on';
+        if (!confirm(allow ? 'Allow changes on EVERY server?\n\nDBAs can then run actions, scripts and upgrades everywhere without asking. Forbidden commands (DROP DATABASE, SHUTDOWN, xp_cmdshell) stay refused, the application database stays protected, and every change is audited.' : 'Turn Allow changes off on every server?')) return;
+        b.disabled = true;
+        api('POST', '/targets/all', { allowChanges: allow, confirmed: true }).then(function (r) { msg((r.changed || 0) + ' server(s) changed.', allow ? 'warning' : 'success'); load(); }).catch(function (e) { b.disabled = false; msg(e.message, 'danger'); });
+      };
+    });
     root.querySelectorAll('[data-allow]').forEach(function (el) { el.onchange = function () { change(el.dataset.allow, { allowChanges: el.checked }, el); }; });
     root.querySelectorAll('[data-prod]').forEach(function (el) { el.onchange = function () { change(el.dataset.prod, { production: el.checked }, el); }; });
   }
@@ -59,9 +70,9 @@
     var t = S.data.targets.filter(function (x) { return x.ref === ref; })[0];
     var loosens = body.allowChanges === true || body.production === false;
     if (loosens) {
-      var typed = prompt((body.allowChanges ? 'Allow changes on ' : 'Mark as NOT production: ') + t.name + '\n\nType the server name to confirm:', '');
-      if (typed === null) { el.checked = !el.checked; return; }
-      body.confirm = typed.trim();
+      // One click for the administrator: a Yes is the confirmation (it is audited); no name to type.
+      if (!confirm((body.allowChanges ? 'Allow changes on ' : 'Mark as NOT production: ') + t.name + '?\n\nDBA actions, the query console, upgrades and scripts may then change this server. Forbidden commands stay refused and every change is audited.')) { el.checked = !el.checked; return; }
+      body.confirmed = true;
     }
     el.disabled = true;
     api('POST', '/target', body).then(function () { msg('Saved: ' + t.name + '.', 'success'); load(); }).catch(function (e) { el.checked = !el.checked; el.disabled = false; msg(e.message, 'danger'); });

@@ -100,9 +100,9 @@ public sealed class DbaActionService
             return (null, null, msg);
         }
         if (!r.Confirm) return (null, "Confirm that you reviewed the SQL before running it.", null);
-        if (def.Destructive && !string.Equals(r.ConfirmName?.Trim(), t.Name, StringComparison.Ordinal))
+        if (def.Destructive && !ReportScheduler.Services.Guardrails.ConfirmText.Matches(r.ConfirmName, t.Name))
         {
-            var msg = $"This action is disruptive. Type the server name exactly ('{t.Name}') to confirm.";
+            var msg = $"This action is disruptive. Type the server name ('{t.Name}') to confirm; spaces and capitals do not matter.";
             await _audit.WriteAsync(user, t, plan.Database, "DbaAction", plan.Sql, false, 0, "Refused: server name not confirmed.");
             return (null, null, msg);
         }

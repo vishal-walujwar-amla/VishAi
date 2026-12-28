@@ -386,3 +386,20 @@ public class GuardrailsLocalDbTests : IAsyncLifetime
         Assert.False(wrong.Ok);
     }
 }
+
+public sealed class ConfirmTextTests
+{
+    [Theory]
+    [InlineData("9x-MVSport | Clarkwire CWAC |Munro | Dexko", "9x-MVSport | Clarkwire CWAC |Munro | Dexko")]
+    [InlineData("9x-mvsport|clarkwire cwac|munro|dexko", "9x-MVSport | Clarkwire CWAC |Munro | Dexko")]
+    [InlineData("  9x-MVSport  |  Clarkwire CWAC | Munro | Dexko ", "9x-MVSport | Clarkwire CWAC |Munro | Dexko")]
+    [InlineData("ACL-417", "acl-417")]
+    public void Matches_ignoring_spaces_and_case(string typed, string name) => Assert.True(ConfirmText.Matches(typed, name));
+
+    [Theory]
+    [InlineData("9x-MVSport Clarkwire CWAC Munro Dexko", "9x-MVSport | Clarkwire CWAC |Munro | Dexko")]
+    [InlineData("9x-MVSport", "9x-MVSport | Clarkwire CWAC |Munro | Dexko")]
+    [InlineData("", "")]
+    [InlineData(null, "ACL-417")]
+    public void Refuses_anything_else(string? typed, string name) => Assert.False(ConfirmText.Matches(typed, name));
+}
