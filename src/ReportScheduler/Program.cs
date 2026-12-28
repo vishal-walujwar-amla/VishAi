@@ -115,6 +115,7 @@ builder.Services.AddHostedService<ReportScheduler.Services.Site24x7.Site24x7Coll
 // ---- Monitoring: fleet health polling, DBA panels, guarded query console, AI performance tuning ----
 builder.Services.AddHttpClient("claude", c => c.Timeout = TimeSpan.FromSeconds(180));
 builder.Services.AddSingleton<IClaudeClient, ClaudeClient>();
+builder.Services.AddSingleton<NetworkZones>();
 builder.Services.AddSingleton<MonitorTargets>();
 builder.Services.AddSingleton<MonitorService>();
 builder.Services.AddSingleton<FleetState>();
@@ -129,6 +130,7 @@ builder.Services.AddScoped<DbaActionService>();
 builder.Services.AddScoped<DbaActionJob>();
 builder.Services.AddSingleton<HealthCheckService>();
 builder.Services.AddSingleton<DatabaseHealthService>();
+builder.Services.AddScoped<DatabaseCpuService>();
 builder.Services.Configure<ReportScheduler.Services.Dba.DbaOptions>(builder.Configuration.GetSection(ReportScheduler.Services.Dba.DbaOptions.Section));
 builder.Services.AddScoped<ReportScheduler.Services.Dba.DbaPolicyService>();
 builder.Services.AddScoped<ReportScheduler.Services.Dba.DbaStatusService>();

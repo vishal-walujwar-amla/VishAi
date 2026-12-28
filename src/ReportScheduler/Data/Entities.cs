@@ -16,6 +16,12 @@ public class TargetDatabase
     public bool MonitorEnabled { get; set; }
     /// <summary>Free-text tile group: Production, Staging, Development ... Used to build the "Production servers" tile.</summary>
     public string? MonitorGroup { get; set; }
+    /// <summary>Network the server is reached through (for example "EST" or "CST" for a VPN, "Azure"). Detected from the server's time zone unless set by hand.</summary>
+    public string? NetworkZone { get; set; }
+    /// <summary>True while <see cref="NetworkZone"/> is the detected value; false once someone set it by hand (detection never overrides that).</summary>
+    public bool NetworkZoneAuto { get; set; } = true;
+    /// <summary>The time zone the server reported on its last successful poll ("Eastern Standard Time", "UTC-05:00").</summary>
+    public string? ServerTimeZone { get; set; }
     /// <summary>Admin gate: when false the query console, session kill and AI "Apply" refuse to change anything on this server.</summary>
     public bool AllowChanges { get; set; }
 

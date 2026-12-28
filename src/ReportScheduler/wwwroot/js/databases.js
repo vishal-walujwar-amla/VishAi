@@ -32,7 +32,7 @@
       meta.push(['Tier', esc([d.tier, d.objective].filter(Boolean).join(' · ') || '–')]);
       if (d.elasticPool) meta.push(['Elastic pool', esc(d.elasticPool) + (num(d.poolCpuPct) !== null ? ' · CPU ' + Math.round(d.poolCpuPct) + '% · storage ' + Math.round(d.poolStoragePct || 0) + '%' : '')]);
       if (num(d.maxSizeMb)) meta.push(['Storage limit', fmtSize(d.maxSizeMb) + (num(d.usedPct) !== null ? ' · ' + d.usedPct + '% used' : '')]);
-      if (num(d.cpuPct) !== null) meta.push(['CPU / Data IO / Log IO', Math.round(d.cpuPct) + '% · ' + Math.round(d.dataIoPct || 0) + '% · ' + Math.round(d.logWritePct || 0) + '%']);
+      if (num(d.cpuPct) !== null) meta.push(['CPU / Data IO / Log IO', (canCpu(d) ? cpuLink(d, '<b>' + Math.round(d.cpuPct) + '%</b>') : Math.round(d.cpuPct) + '%') + ' · ' + Math.round(d.dataIoPct || 0) + '% · ' + Math.round(d.logWritePct || 0) + '%']);
       if (num(d.workersPct) !== null) meta.push(['Workers / Sessions', Math.round(d.workersPct) + '% · ' + Math.round(d.sessionsPct || 0) + '%']);
     } else {
       meta.push(['Data / Log', fmtSize(d.dataMb) + ' / ' + fmtSize(d.logMb)]);
@@ -42,7 +42,9 @@
       meta.push(['Last CHECKDB', d.lastCheckDb ? ago(d.lastCheckDb) : 'never']);
       if (num(d.logUsedPct) !== null) meta.push(['Log used', Math.round(d.logUsedPct) + '%']);
     }
-    var findings = (d.findings || []).slice(0, 4).map(function (f) { return '<span class="srv-chip ' + (d.health === 'crit' ? 'crit' : 'warn') + '" title="' + esc(f) + '">' + esc(f) + '</span>'; }).join('') +
+    var findings = (d.findings || []).slice(0, 4).map(function (f) {
+      if (/^CPU\b/i.test(f) && canCpu(d)) return '<a href="#" class="srv-chip ' + (d.health === 'crit' ? 'crit' : 'warn') + ' text-decoration-none" ' + cpuAttrs(d) + ' title="See what is using the CPU">' + esc(f) + ' ›</a>';
+      return '<span class="srv-chip ' + (d.health === 'crit' ? 'crit' : 'warn') + '" title="' + esc(f) + '">' + esc(f) + '</span>'; }).join('') +
       ((d.findings || []).length > 4 ? '<span class="srv-chip">+' + (d.findings.length - 4) + '</span>' : '');
     var id = 'db-' + d.targetId + '-' + d.name;
     return '<div class="db-tile card p-3 h-100 health-' + esc(d.health) + '" data-tile-id="' + esc(id) + '">' +
@@ -54,8 +56,13 @@
       (!az && num(d.logUsedPct) !== null ? '<div class="small text-muted mt-1 va-hide-s">Log used</div><div class="va-hide-s">' + bar(d.logUsedPct, 80, 90, d.logUsedPct + '% of the log') + '</div>' : '') + '</div>' +
       '<dl class="srv-details va-hide-s">' + meta.map(function (r) { return '<div><dt>' + r[0] + '</dt><dd>' + r[1] + '</dd></div>'; }).join('') + '</dl>' +
       '<div class="mt-2" style="min-height:24px">' + (findings || (d.health === 'ignored' ? '<span class="srv-chip">Left out of alerts</span>' : '<span class="srv-chip">All good</span>')) + '</div>' +
-      '<div class="small mt-1 va-hide-s db-links"><a href="/Monitor/Instance?id=' + d.targetId + '">Server</a><a href="/Insights/Advisor?targetId=' + d.targetId + '&db=' + encodeURIComponent(d.name) + '">📈 Advisor</a><a href="/Insights/Quality?targetId=' + d.targetId + '&db=' + encodeURIComponent(d.name) + '">🛡 Quality</a>' + profilerLink(d) + '</div></div>';
+      '<div class="small mt-1 va-hide-s db-links"><a href="/Monitor/Instance?id=' + d.targetId + '">Server</a><a href="/Insights/Advisor?targetId=' + d.targetId + '&db=' + encodeURIComponent(d.name) + '">📈 Advisor</a><a href="/Insights/Quality?targetId=' + d.targetId + '&db=' + encodeURIComponent(d.name) + '">🛡 Quality</a>' + cpuLink(d) + profilerLink(d) + '</div></div>';
   }
+
+  /** "CPU & activity" opens the CPU drill-down (db-cpu.js): running requests, CPU history, top queries, waits. Only online databases. */
+  function cpuAttrs(d) { return 'data-dbcpu="' + esc(d.targetId) + '" data-dbname="' + esc(d.name) + '" data-dbserver="' + esc(d.serverName || '') + '"'; }
+  function canCpu(d) { return !!window.VADbCpu && (!d.state || d.state === 'ONLINE'); }
+  function cpuLink(d, label, cls) { return canCpu(d) ? '<a href="#" class="' + (cls || '') + '" ' + cpuAttrs(d) + ' title="What is using the CPU of ' + esc(d.name) + ': running requests, CPU history, top queries, waits">' + (label || '⚡ CPU & activity') + '</a>' : ''; }
 
   /** "Profiler" opens SQL Profiler on this database and starts tracing it; shown only to people whose menu has SQL Profiler, never for system databases. */
   function profilerLink(d, cls) {
@@ -79,7 +86,7 @@
     var h = '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>' + (canBulk() ? '<th style="width:1.5rem"><input class="form-check-input" type="checkbox" data-dall aria-label="Select all shown"></th>' : '') + cols.map(function (c) {
       return '<th><a href="#" class="text-decoration-none text-reset" data-sort="' + c[0] + '">' + c[1] + (sort.key === c[0] ? (sort.dir > 0 ? ' ▲' : ' ▼') : '') + '</a></th>'; }).join('') + '</tr></thead><tbody>';
     items.forEach(function (d) {
-      h += '<tr class="health-' + esc(d.health) + '">' + (canBulk() ? '<td>' + selBox(d) + '</td>' : '') + '<td class="fw-semibold">' + esc(d.name) + (profilerLink(d) ? '<div class="small fw-normal">' + profilerLink(d) + '</div>' : '') + '</td>' + (showServer ? '<td>' + esc(d.serverName) + '</td>' : '') + '<td>' + chip(d.health) + '</td><td>' + esc(d.state) + '</td>' +
+      h += '<tr class="health-' + esc(d.health) + '">' + (canBulk() ? '<td>' + selBox(d) + '</td>' : '') + '<td class="fw-semibold">' + esc(d.name) + (profilerLink(d) || canCpu(d) ? '<div class="small fw-normal d-flex gap-2">' + cpuLink(d, '⚡ CPU') + profilerLink(d) + '</div>' : '') + '</td>' + (showServer ? '<td>' + esc(d.serverName) + '</td>' : '') + '<td>' + chip(d.health) + '</td><td>' + esc(d.state) + '</td>' +
         '<td class="text-end">' + fmtSize(d.sizeMb) + '</td><td class="text-end">' + fmtSize(d.dataMb) + '</td><td class="text-end">' + fmtSize(d.logMb) + '</td><td>' + esc(d.recovery || '–') + '</td><td>' + (d.compatLevel || '–') + '</td>' +
         '<td>' + (d.backupKnown === false ? '–' : ago(d.lastFull)) + '</td><td>' + (d.backupKnown === false ? '–' : ago(d.lastLog)) + '</td><td>' + (d.lastCheckDb ? ago(d.lastCheckDb) : '–') + '</td>' +
         '<td class="text-end">' + (num(d.logUsedPct) !== null ? Math.round(d.logUsedPct) + '%' : '–') + '</td><td class="small">' + esc((d.findings || []).join('; ')) + '</td></tr>';
@@ -172,6 +179,7 @@
     }
 
     box.addEventListener('click', function (e) {
+      var cp = e.target.closest('[data-dbcpu]'); if (cp) { e.preventDefault(); window.VADbCpu.open({ targetId: Number(cp.getAttribute('data-dbcpu')), database: cp.getAttribute('data-dbname'), server: cp.getAttribute('data-dbserver') }); return; }
       var h = e.target.closest('[data-h]'); if (h) { f.health = h.getAttribute('data-h'); toolbar(); body(); return; }
       var m = e.target.closest('[data-mode]'); if (m) { f.mode = m.getAttribute('data-mode'); try { localStorage.setItem('va-dbview', JSON.stringify({ mode: f.mode, system: f.system, ignored: f.ignored })); } catch (x) { /* ignore */ } toolbar(); body(); return; }
       var s = e.target.closest('[data-sort]'); if (s) { e.preventDefault(); var k = s.getAttribute('data-sort'); sort = { key: k, dir: sort.key === k ? -sort.dir : (k === 'name' || k === 'serverName' ? 1 : -1) }; body(); return; }

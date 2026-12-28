@@ -36,6 +36,8 @@ public class EditModel : PageModel
         /// <summary>Show this server on the Monitoring tiles.</summary>
         public bool MonitorEnabled { get; set; }
         [StringLength(50)] public string? MonitorGroup { get; set; }
+        /// <summary>Network zone (EST / CST VPN, Azure). Blank = detected from the server's time zone.</summary>
+        [StringLength(40), RegularExpression(@"^[A-Za-z0-9 ()+:._-]*$", ErrorMessage = "Use letters, digits, spaces and ( ) + : . _ - only.")] public string? NetworkZone { get; set; }
         /// <summary>Lets the console, session kill and AI "Apply" change this server. Off by default.</summary>
         public bool AllowChanges { get; set; }
     }
@@ -44,6 +46,8 @@ public class EditModel : PageModel
     public string? CurrentSummary { get; private set; }
     public string? TestResult { get; private set; }
     public bool TestOk { get; private set; }
+    /// <summary>What the server last reported: its time zone and the zone detected from it (shown next to the Network field).</summary>
+    public string? DetectedZone { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(int? id)
     {
@@ -53,8 +57,10 @@ public class EditModel : PageModel
         Input = new InputModel
         {
             Id = d.Id, Name = d.Name, Description = d.Description, IsActive = d.IsActive,
-            MonitorEnabled = d.MonitorEnabled, MonitorGroup = d.MonitorGroup, AllowChanges = d.AllowChanges
+            MonitorEnabled = d.MonitorEnabled, MonitorGroup = d.MonitorGroup, AllowChanges = d.AllowChanges,
+            NetworkZone = d.NetworkZoneAuto ? null : d.NetworkZone
         };
+        DetectedZone = d.ServerTimeZone is null ? null : $"{d.ServerTimeZone}" + (d.NetworkZoneAuto && d.NetworkZone is not null ? $" → {d.NetworkZone}" : "");
         CurrentSummary = _protector.Describe(d.ConnectionStringProtected);
         LoadSaved(d.ConnectionStringProtected);
         return Page();
@@ -127,6 +133,10 @@ public class EditModel : PageModel
         entity.MonitorEnabled = Input.MonitorEnabled;
         entity.MonitorGroup = string.IsNullOrWhiteSpace(Input.MonitorGroup) ? null : Input.MonitorGroup.Trim();
         entity.AllowChanges = Input.AllowChanges;
+        // Blank = let the poller detect it from the server's time zone; a value typed here is kept and never replaced by detection.
+        var zone = string.IsNullOrWhiteSpace(Input.NetworkZone) ? null : Input.NetworkZone.Trim();
+        if (zone is null) { if (!entity.NetworkZoneAuto) entity.NetworkZone = null; entity.NetworkZoneAuto = true; }
+        else { entity.NetworkZone = zone; entity.NetworkZoneAuto = false; }
         if (existing is null) _db.TargetDatabases.Add(entity);
 
         try

@@ -101,6 +101,13 @@
                             <datalist id="va-groups"><option>Production</option><option>Staging</option><option>Development</option><option>Test</option></datalist>
                             <div class="form-text">Servers in the group <b>Production</b> appear on the "Production servers" tile.</div>
                         </div>
+                        <div class="col-md-6">
+                            <label class="form-label small mb-1">Network (VPN)</label>
+                            <input asp-for="Input.NetworkZone" class="form-control form-control-sm" list="va-zones" placeholder="Detected automatically" maxlength="40" />
+                            <datalist id="va-zones"><option>EST</option><option>CST</option><option>MST</option><option>PST</option><option>Azure</option></datalist>
+                            <span asp-validation-for="Input.NetworkZone" class="text-danger small"></span>
+                            <div class="form-text">Servers reached through the same VPN share a network. When none of them answer, the Command center shows "EST network not connected" once instead of every server as offline. Leave empty to detect it from the server's time zone (Eastern = EST, Central = CST)@(Model.DetectedZone is null ? "" : "; last reported: " + Model.DetectedZone).</div>
+                        </div>
                     </div>
                     <div class="form-check">
                         <input asp-for="Input.AllowChanges" class="form-check-input" />

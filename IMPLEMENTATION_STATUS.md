@@ -4,6 +4,13 @@ Session handoff file 2 of 3. Update it at the end of every session or milestone 
 No secrets in this file.
 
 
+
+## 2026-12-28 Database CPU drill-down; EST/CST network zones (VPN)
+- CPU & activity dialog on every database tile (`/api/monitor/dbcpu`, `db-cpu.js`): running requests, CPU history, top CPU queries, waits, verdict with steps; Kill for those allowed. Azure SQL (per database, master fallback) and SQL Server (server CPU + database share).
+- Network zones: detected from each server's time zone (EST/CST/...), or set on the server form; a zone whose servers all stop answering is "not connected (VPN)": state `vpn`, no offline alerts, one line on the Command center (servers hidden, Show them, Group by: Network), Dashboard figure, and every monitoring connection to it fails at once with the reason.
+- Tests: `DatabaseCpuTests` 8, `NetworkZonesTests` 14 pass; wider monitoring set 477/478 (the known `DbaPerfLocalDbTests.Index_advice...` failure, same on the previous commit); browser `qa_cpu_vpn.py` 24/24, `qa_themes.py` on /Monitor, /Monitor/Databases, /Dashboard, /Databases/Edit 10/10.
+- Not covered: the write modules (ZnodeUpgrade, Post Migration, script jobs, DB Migration, Profiler, Toolkit) do not use zones yet; no zone alert e-mail. Not verified against the real EST/CST VPNs.
+
 ## 2026-12-28 Guardrails: Allow changes for administrators
 - Fixed: Allow changes could not be confirmed for servers whose names hold `|` and uneven spaces (exact text compare). `ConfirmText.Matches` (spaces/case ignored) is now used by `GuardrailsApi`, `WriteGate.Decide` and `DbaActionService` (disruptive actions).
 - Admin › Guardrails: a Yes/No dialog replaces typing the name; new buttons "Allow changes on every server" / "Turn off on every server" (`POST /api/admin/guardrails/targets/all`, audited). Forbidden commands, the application-database rule and audit still apply.
@@ -387,19 +394,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-28 14:57 build: Build succeeded. | 0 Error(s)
-- 2026-12-28 14:57 tests (FullyQualifiedName~BulkMaintenance|FullyQualifiedName~MaintenanceScan|FullyQualifiedName~DbaActionPlanTests): Passed!  - Failed:     0, Passed:    27, Skipped:     0, Total:    27, Duration: 12 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-28 17:29 build: Build succeeded. | 0 Error(s)
+- 2026-12-28 17:29 tests (FullyQualifiedName~DatabaseCpu|FullyQualifiedName~NetworkZones): Passed!  - Failed:     0, Passed:    22, Skipped:     0, Total:    22, Duration: 13 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\qa\qa_bulk_maintenance.py (2026-12-28 14:52)
-  - src\ReportScheduler\Services\Monitoring\Maintenance\MaintenanceScan.cs (2026-12-28 14:49)
-  - tests\ReportScheduler.Tests\DbaActionTests.cs (2026-12-28 14:30)
-  - tests\ReportScheduler.Tests\BulkMaintenanceTests.cs (2026-12-28 14:10)
-  - src\ReportScheduler\wwwroot\js\investigate.js (2026-12-28 14:07)
-  - src\ReportScheduler\Pages\Shared\_Investigate.cshtml (2026-12-28 14:07)
-  - src\ReportScheduler\Services\Monitoring\Audit\InvestigationRuns.cs (2026-12-28 14:06)
-  - src\ReportScheduler\Data\OpsRunEntities.cs (2026-12-28 14:06)
-  - src\ReportScheduler\Data\DbaMigrations.cs (2026-12-28 14:06)
-  - src\ReportScheduler\Pages\Monitor\Databases.cshtml (2026-12-28 14:06)
-  - src\ReportScheduler\wwwroot\js\databases.js (2026-12-28 14:06)
-  - src\ReportScheduler\Pages\Monitor\Index.cshtml (2026-12-28 14:05)
+  - tests\qa\qa_cpu_vpn.py (2026-12-28 17:24)
+  - src\ReportScheduler\wwwroot\js\db-cpu.js (2026-12-28 17:24)
+  - tests\ReportScheduler.Tests\NetworkZonesTests.cs (2026-12-28 17:04)
+  - src\ReportScheduler\Pages\Databases\Edit.cshtml (2026-12-28 17:03)
+  - src\ReportScheduler\Pages\Databases\Edit.cshtml.cs (2026-12-28 17:03)
+  - src\ReportScheduler\wwwroot\js\command.js (2026-12-28 17:02)
+  - src\ReportScheduler\wwwroot\css\site.css (2026-12-28 17:01)
+  - src\ReportScheduler\wwwroot\js\monitor.js (2026-12-28 17:01)
+  - src\ReportScheduler\wwwroot\js\dashboard.js (2026-12-28 17:01)
+  - src\ReportScheduler\Services\Monitoring\MonitorApi.cs (2026-12-28 17:01)
+  - src\ReportScheduler\Services\DashboardApi.cs (2026-12-28 17:01)
+  - src\ReportScheduler\Services\Monitoring\NetworkZones.cs (2026-12-28 17:00)
 <!-- HANDOFF:VERIFY:END -->

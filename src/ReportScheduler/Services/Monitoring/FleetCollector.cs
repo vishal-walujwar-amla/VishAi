@@ -20,8 +20,10 @@ public sealed class InstanceStatus
     public bool IsAzure { get; set; }
     public bool IsBuiltIn { get; set; }
     public bool AllowChanges { get; set; }
-    /// <summary>pending | ok | warn | crit | offline</summary>
+    /// <summary>pending | ok | warn | crit | offline | vpn (its network zone, e.g. the EST VPN, is not connected)</summary>
     public string State { get; set; } = "pending";
+    /// <summary>Network zone (EST / CST VPN, Azure) or null when unknown.</summary>
+    public string? Zone { get; set; }
     public List<string> Alerts { get; set; } = new();
     /// <summary>The conditions found on the last poll, with their severity (1 warning, 2 critical), for the tile chips.</summary>
     public List<Finding> Findings { get; set; } = new();
@@ -82,11 +84,14 @@ public sealed class FleetCollector : BackgroundService
     private readonly ConcurrentDictionary<int, List<double>> _cpu = new();
     private readonly RateTracker _rates = new();
     private readonly SemaphoreSlim _refreshNow = new(0, 1);
+    private readonly NetworkZones _zones;
+    private readonly ConcurrentDictionary<int, bool> _zoneRead = new();
 
     public FleetCollector(MonitorTargets targets, MonitorService monitor, FleetState state, IOptions<MonitorOptions> opt, MonitorSettingsService settings,
-        AlertEngine alerts, MetricsStore store, ILogger<FleetCollector> log)
+        AlertEngine alerts, MetricsStore store, ILogger<FleetCollector> log, NetworkZones? zones = null)
     {
         _targets = targets; _monitor = monitor; _state = state; _opt = opt.Value; _settings = settings; _alerts = alerts; _store = store; _log = log;
+        _zones = zones ?? targets.Zones;
     }
 
     /// <summary>Ask the loop to poll now instead of waiting for the next tick.</summary>
@@ -121,19 +126,67 @@ public sealed class FleetCollector : BackgroundService
         var thresholds = await _settings.GetAsync(ct);
         var samples = new ConcurrentBag<MonitorSample>();
         using var gate = new SemaphoreSlim(Math.Max(1, _opt.MaxConcurrentPolls));
-        await Task.WhenAll(targets.Select(async t =>
+        var results = new ConcurrentDictionary<int, (InstanceStatus Status, List<AlertCandidate> Found, bool NetworkFailure)>();
+
+        // A zone that was down (its VPN not connected): try only one of its servers, the one tried longest ago, with a short connect timeout.
+        var wasDown = _zones.All.Where(z => z.Down).Select(z => z.Zone).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var waiting = new Dictionary<string, List<MonitorTarget>>(StringComparer.OrdinalIgnoreCase);
+        var probes = new HashSet<int>();
+        foreach (var g in targets.Where(t => t.Zone is not null && wasDown.Contains(t.Zone)).GroupBy(t => t.Zone!, StringComparer.OrdinalIgnoreCase))
+        {
+            var probe = g.OrderBy(t => _state.Get(t.Id)?.LastPolledUtc ?? DateTime.MinValue).First();
+            probes.Add(probe.Id);
+            waiting[g.Key] = g.Where(t => t.Id != probe.Id).ToList();
+        }
+        var skipped = waiting.Values.SelectMany(l => l).Select(t => t.Id).ToHashSet();
+
+        async Task PollMany(IEnumerable<MonitorTarget> list) => await Task.WhenAll(list.Select(async t =>
         {
             await gate.WaitAsync(ct);
-            try
-            {
-                var (status, found) = await PollOneCoreAsync(t, thresholds, ct);
-                _state.Set(status);
-                samples.Add(ToSample(status));
-                try { await _alerts.ProcessAsync(t.Id, t.Name, found, reachable: status.State != "offline", ct); }
-                catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "Alert processing failed for {Target}.", t.Name); }
-            }
+            try { results[t.Id] = await PollOneCoreAsync(t, thresholds, ct, probe: probes.Contains(t.Id)); }
             finally { gate.Release(); }
         }));
+
+        await PollMany(targets.Where(t => !skipped.Contains(t.Id)));
+        // A probe answered: that VPN is back, so its other servers are polled now rather than a poll later.
+        var back = targets.Where(t => probes.Contains(t.Id) && results.TryGetValue(t.Id, out var r) && r.Status.State != "offline").Select(t => t.Zone!).ToList();
+        if (back.Count > 0) await PollMany(back.SelectMany(z => waiting[z]));
+
+        // Judge the zones on this poll's outcomes, before any alert: a whole VPN going away is one fact, not one outage per server.
+        var now = DateTime.UtcNow;
+        var judged = ZoneRules.Judge(targets.Select(t => (t.Zone, results.ContainsKey(t.Id),
+            results.TryGetValue(t.Id, out var r) && r.Status.State != "offline", results.TryGetValue(t.Id, out var r2) && r2.NetworkFailure)), wasDown);
+        foreach (var (zone, down, _, servers) in judged)
+        {
+            var prev = _zones.Get(zone);
+            _zones.Set(new ZoneStatus(zone, down, down ? (prev is { Down: true } ? prev.SinceUtc : now) : null, now, servers,
+                down ? "No server of this zone answered." : null));
+            if (down && prev is not { Down: true }) _log.LogWarning("Network zone {Zone} is not connected: none of its {Count} servers answer.", zone, servers);
+            else if (!down && prev is { Down: true }) _log.LogInformation("Network zone {Zone} is connected again.", zone);
+        }
+        _zones.RetainOnly(judged.Select(j => j.Zone).ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+        foreach (var t in targets)
+        {
+            if (t.Zone is not null && _zones.Get(t.Zone) is { Down: true } z)
+            {
+                // Behind a disconnected VPN: no sample, no alert (neither raised nor cleared), one clear reason on the tile.
+                var prev = _state.Get(t.Id);
+                _state.Set(new InstanceStatus
+                {
+                    Id = t.Id, Name = t.Name, Group = t.Group, Server = t.Server, Database = t.Connection.InitialCatalog, Zone = t.Zone,
+                    IsBuiltIn = t.IsBuiltIn, AllowChanges = t.AllowChanges, Platform = prev?.Platform, IsAzure = prev?.IsAzure ?? false,
+                    State = "vpn", Error = ZoneRules.DownMessage(z), LastPolledUtc = results.ContainsKey(t.Id) ? now : prev?.LastPolledUtc,
+                    Findings = new List<Finding> { new("vpn", ZoneRules.Label(z.Zone) + " not connected", 1) }, CpuHistory = prev?.CpuHistory ?? new List<double>()
+                });
+                continue;
+            }
+            if (!results.TryGetValue(t.Id, out var res)) continue;
+            _state.Set(res.Status);
+            samples.Add(ToSample(res.Status));
+            try { await _alerts.ProcessAsync(t.Id, t.Name, res.Found, reachable: res.Status.State != "offline", ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "Alert processing failed for {Target}.", t.Name); }
+        }
         await _store.WriteAsync(samples, ct);
     }
 
@@ -143,12 +196,15 @@ public sealed class FleetCollector : BackgroundService
         return (await PollOneCoreAsync(t, thresholds, ct)).Status;
     }
 
-    private async Task<(InstanceStatus Status, List<AlertCandidate> Found)> PollOneCoreAsync(MonitorTarget t, AlertThresholds thresholds, CancellationToken ct)
+    /// <param name="probe">The one server tried in a zone that was down: a short connect timeout, so a still-missing VPN costs seconds.</param>
+    private async Task<(InstanceStatus Status, List<AlertCandidate> Found, bool NetworkFailure)> PollOneCoreAsync(MonitorTarget t, AlertThresholds thresholds, CancellationToken ct, bool probe = false)
     {
+        using var _bypass = NetworkZones.Bypass();   // the poller is the judge of the zones, so it always tries
+        var opened = false; var networkFailure = false;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var s = new InstanceStatus
         {
-            Id = t.Id, Name = t.Name, Group = t.Group, Server = t.Server, Database = t.Connection.InitialCatalog,
+            Id = t.Id, Name = t.Name, Group = t.Group, Server = t.Server, Database = t.Connection.InitialCatalog, Zone = t.Zone,
             IsBuiltIn = t.IsBuiltIn, AllowChanges = t.AllowChanges, LastPolledUtc = DateTime.UtcNow
         };
         var found = new List<AlertCandidate>();
@@ -168,13 +224,19 @@ public sealed class FleetCollector : BackgroundService
 
             // A network blip must not read as an outage: one more try after a short pause when the connection itself fails.
             SqlConnection conn;
-            try { conn = await _targets.OpenAsync(t, null, timeout.Token); }
-            catch (Exception first) when (first is not OperationCanceledException && ConnectionChecker.IsTransient(first))
+            if (probe) conn = await _targets.OpenAsync(t, null, timeout.Token, connectTimeout: 8);
+            else
             {
-                await Task.Delay(2000, timeout.Token);
-                conn = await _targets.OpenAsync(t, null, timeout.Token);
+                try { conn = await _targets.OpenAsync(t, null, timeout.Token); }
+                catch (Exception first) when (first is not OperationCanceledException && ConnectionChecker.IsTransient(first))
+                {
+                    await Task.Delay(2000, timeout.Token);
+                    conn = await _targets.OpenAsync(t, null, timeout.Token);
+                }
             }
             await using var _conn = conn;
+            opened = true;
+            await DetectZoneAsync(t, conn, platform, s, timeout.Token);
 
             // One small query at a time. A missing permission means "reachable but limited", never "offline": the server answered.
             async Task Step(string key, bool optional)
@@ -266,6 +328,8 @@ public sealed class FleetCollector : BackgroundService
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
+            // Before the connection opened, silence (no route, refused, timed out) points at the network; an error the server sent back does not.
+            networkFailure = !opened && (ZoneRules.IsNetworkFailure(ex) || ex is OperationCanceledException);
             s.State = "offline";
             s.Error = MonitorService.FriendlyError(ex);
             s.Alerts = new List<string> { "Unreachable: " + s.Error };
@@ -285,7 +349,30 @@ public sealed class FleetCollector : BackgroundService
             while (hist.Count > Math.Max(10, _opt.HistoryPoints)) hist.RemoveAt(0);
             s.CpuHistory = hist.ToList();
         }
-        return (s, found);
+        return (s, found, networkFailure);
+    }
+
+    /// <summary>
+    /// Reads the time zone the server runs in, once per server per start (or while it has no zone), and stores the zone it implies
+    /// (Eastern = EST, Central = CST, Azure SQL Database = Azure). A zone set by hand is never replaced. Never fails the poll.
+    /// </summary>
+    private async Task DetectZoneAsync(MonitorTarget t, SqlConnection conn, SqlPlatform platform, InstanceStatus s, CancellationToken ct)
+    {
+        if (t.IsBuiltIn || (t.Zone is not null && _zoneRead.ContainsKey(t.Id))) return;
+        try
+        {
+            var offset = Convert.ToInt32(await SqlRunner.ScalarAsync(conn, "SELECT DATEPART(TZOFFSET, SYSDATETIMEOFFSET())", 10, ct) ?? 0, CultureInfo.InvariantCulture);
+            string? name = null;
+            try { name = await SqlRunner.ScalarAsync(conn, "SELECT CURRENT_TIMEZONE()", 10, ct) as string; }   // SQL Server 2019+ and Azure only
+            catch (SqlException) { }
+            var zone = ZoneRules.FromServer(offset, name, platform, DateTime.UtcNow);
+            var tz = name ?? $"UTC{(offset < 0 ? "-" : "+")}{Math.Abs(offset) / 60:00}:{Math.Abs(offset) % 60:00}";
+            _zoneRead[t.Id] = true;
+            s.Metrics["server_time_zone"] = tz;
+            if (t.Zone is null) s.Zone = zone;
+            await _zones.RecordDetectedAsync(t.Id, zone, tz, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogDebug(ex, "Time zone of {Target} could not be read.", t.Name); }
     }
 
 

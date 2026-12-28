@@ -78,6 +78,7 @@ public static class DashboardApi
                     return Task.FromResult<object>(new
                     {
                         status = "ok", servers = all.Count, ok = Count("ok"), warn = Count("warn"), crit = Count("crit"), offline = Count("offline"), pending = Count("pending"),
+                        vpn = Count("vpn"), vpnZones = all.Where(s => s.State == "vpn" && s.Zone is not null).Select(s => s.Zone!).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(z => z).ToList(),
                         lastPollUtc = polled.Max(s => s.LastPolledUtc), attention
                     });
                 });

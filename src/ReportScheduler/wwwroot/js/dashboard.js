@@ -45,7 +45,8 @@
     var m = d.monitoring, a = d.alerts, r = d.reports, b = d.backups, x = d.dba, sv = d.servers;
 
     if (m) {
-      if (m.status === 'ok') kpis.appendChild(kpi('Servers healthy', n(m.ok) + ' / ' + n(m.servers), (m.crit + m.offline) ? n(m.crit + m.offline) + ' critical or offline' + (m.warn ? ', ' + n(m.warn) + ' warning' : '') : m.warn ? n(m.warn) + ' with warnings' : 'All monitored servers healthy', (m.crit + m.offline) ? 'crit' : m.warn ? 'warn' : 'ok', '/Monitor'));
+      if (m.status === 'ok' && m.vpn) kpis.appendChild(kpi('VPN not connected', n(m.vpn) + ' server(s)', (m.vpnZones || []).join(', ') + ' network: connect the VPN to see these servers', 'warn', '/Monitor'));
+      if (m.status === 'ok') kpis.appendChild(kpi('Servers healthy', n(m.ok) + ' / ' + n(m.servers - (m.vpn || 0)), (m.crit + m.offline) ? n(m.crit + m.offline) + ' critical or offline' + (m.warn ? ', ' + n(m.warn) + ' warning' : '') : m.warn ? n(m.warn) + ' with warnings' : 'All monitored servers healthy', (m.crit + m.offline) ? 'crit' : m.warn ? 'warn' : 'ok', '/Monitor'));
       else kpis.appendChild(kpi('Servers', m.status === 'error' ? 'Error' : '—', m.message, m.status === 'error' ? 'crit' : '', '/Monitor'));
     }
     if (a) {

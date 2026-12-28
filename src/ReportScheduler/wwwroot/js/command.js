@@ -5,7 +5,9 @@
   if (!M || !VAC) return;
   var esc = M.esc, api = M.api, $ = M.$, $all = M.$all;
 
-  var STATE_ORDER = { crit: 4, offline: 3, warn: 2, pending: 1, ok: 0 };
+  var STATE_ORDER = { crit: 4, offline: 3, warn: 2, pending: 1, ok: 0, vpn: -1 };
+  /** The group a server is shown under: its Monitor group, or its network zone (EST / CST VPN, Azure) when grouped by network. */
+  function zoneLabel(z) { return !z ? 'Network not known yet' : /^azure$/i.test(z) ? 'Azure (internet)' : z + ' network'; }
   var DEFAULT_T = { cpuWarn: 75, cpuCrit: 90, osMemWarn: 90, osMemCrit: 95, diskWarnPct: 20, diskCritPct: 10, ioWarn: 75, ioCrit: 90 };
 
   function num(v) { return v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v); }
@@ -77,6 +79,14 @@
   }
 
   function tile(s, t, alertCounts, big) {
+    if (s.state === 'vpn') {
+      // Behind a disconnected VPN: no stale gauges, just why and what to do.
+      return '<div class="srv-tile card p-3 state-vpn" data-tile-id="srv-' + s.id + '"><div class="fw-semibold d-flex align-items-center gap-1" style="min-width:0">' + M.dot('vpn') +
+        '<a class="stretched-link text-reset text-decoration-none text-truncate" href="/Monitor/Instance?id=' + s.id + '">' + esc(s.name) + '</a></div>' +
+        '<div class="small text-muted text-truncate">' + esc(s.platform || '') + (s.platform ? ' · ' : '') + esc(zoneLabel(s.zone)) + '</div>' +
+        '<div class="small mt-2">🔌 ' + esc(s.error || 'VPN not connected') + '</div>' +
+        '<div class="mt-1" style="font-size:.7rem"><span class="text-muted">' + esc(s.server) + '</span></div></div>';
+    }
     var ac = alertCounts[s.id] || { warn: 0, crit: 0 };
     var open = ac.warn + ac.crit;
     return '<div class="srv-tile card p-3 state-' + esc(s.state) + '" data-tile-id="srv-' + s.id + '">' +
@@ -96,7 +106,9 @@
   function commandPage(root) {
     var fixedGroup = root.getAttribute('data-group') || '';
     var saved = {}; try { saved = JSON.parse(localStorage.getItem('va-cc-filter') || '{}'); } catch (e) { /* ignore */ }
-    var f = { group: fixedGroup || saved.group || '', q: '', platform: saved.platform || '', problems: !!saved.problems, sort: saved.sort || 'state' };
+    var f = { group: fixedGroup || saved.group || '', q: '', platform: saved.platform || '', problems: !!saved.problems, sort: saved.sort || 'state', by: saved.by === 'zone' ? 'zone' : 'group', showVpn: false };
+    var zones = [];
+    function keyOf(s) { return f.by === 'zone' ? zoneLabel(s.zone) : s.group; }
     var items = [], alertCounts = {}, thresholds = DEFAULT_T, latest = [], timer = null, collapsed = {};
     try { collapsed = JSON.parse(localStorage.getItem('va-cc-collapsed') || '{}'); } catch (e) { /* ignore */ }
     var hours = Number(localStorage.getItem('va-group-hours')) || 6;
@@ -114,16 +126,17 @@
     fromUrl();
     if (window.VAState) VAState.onPop(function () { f.group = fixedGroup ? f.group : ''; f.q = ''; f.platform = ''; f.problems = false; f.sort = 'state'; fromUrl(); render(); });
 
-    function save() { try { localStorage.setItem('va-cc-filter', JSON.stringify({ group: fixedGroup ? '' : f.group, platform: f.platform, problems: f.problems, sort: f.sort })); } catch (e) { /* ignore */ } }
+    function save() { try { localStorage.setItem('va-cc-filter', JSON.stringify({ group: fixedGroup ? '' : f.group, platform: f.platform, problems: f.problems, sort: f.sort, by: f.by })); } catch (e) { /* ignore */ } }
     function visible() {
       var q = f.q.toLowerCase();
       return items.filter(function (s) {
         if (fixedGroup && s.group !== fixedGroup) return false;
-        if (!fixedGroup && f.group && s.group !== f.group) return false;
+        if (!fixedGroup && f.group && keyOf(s) !== f.group) return false;
+        if (s.state === 'vpn' && !f.showVpn) return false;
         if (f.platform === 'azure' && !/Azure/.test(s.platform || '')) return false;
         if (f.platform === 'sql' && (!s.platform || /Azure/.test(s.platform))) return false;
         if (f.problems && s.state === 'ok') return false;
-        if (q && (s.name + ' ' + s.server + ' ' + s.group).toLowerCase().indexOf(q) < 0) return false;
+        if (q && (s.name + ' ' + s.server + ' ' + s.group + ' ' + (s.zone || '')).toLowerCase().indexOf(q) < 0) return false;
         return true;
       });
     }
@@ -201,7 +214,7 @@
     }
 
     function filters(all) {
-      var groups = {}; all.forEach(function (s) { (groups[s.group] = groups[s.group] || []).push(s); });
+      var groups = {}; all.forEach(function (s) { (groups[keyOf(s)] = groups[keyOf(s)] || []).push(s); });
       var pills = '';
       if (!fixedGroup) {
         pills = '<button class="cc-pill ' + (!f.group ? 'active' : '') + '" data-group="">All servers (' + all.length + ')</button>' +
@@ -210,6 +223,7 @@
       return '<div class="d-flex flex-wrap gap-2 align-items-center mb-3">' + pills +
         '<span class="ms-auto d-flex flex-wrap gap-2 align-items-center"><input class="form-control form-control-sm" style="width:170px" id="cc-q" placeholder="Search servers…" value="' + esc(f.q) + '">' +
         '<select class="form-select form-select-sm w-auto" id="cc-platform"><option value="">All platforms</option><option value="sql"' + (f.platform === 'sql' ? ' selected' : '') + '>SQL Server</option><option value="azure"' + (f.platform === 'azure' ? ' selected' : '') + '>Azure SQL</option></select>' +
+        (fixedGroup ? '' : '<select class="form-select form-select-sm w-auto" id="cc-by" title="Group the servers by their Monitor group or by the network (VPN) they are reached through"><option value="group">Group by: Monitor group</option><option value="zone"' + (f.by === 'zone' ? ' selected' : '') + '>Group by: Network (VPN)</option></select>') +
         '<select class="form-select form-select-sm w-auto" id="cc-sort"><option value="state">Worst first</option><option value="name"' + (f.sort === 'name' ? ' selected' : '') + '>Name</option><option value="cpu"' + (f.sort === 'cpu' ? ' selected' : '') + '>CPU</option></select>' +
         '<span class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="cc-problems"' + (f.problems ? ' checked' : '') + '><label class="form-check-label small" for="cc-problems">Problems only</label></span></span></div>';
     }
@@ -217,12 +231,12 @@
     function render() {
       if (window.VATiles && (VATiles.isEditing('command-cards') || VATiles.isEditing('command-servers'))) return;   // never rebuild under the user's hands
       var list = visible().sort(sorter);
-      var all = items.filter(function (s) { return !fixedGroup || s.group === fixedGroup; });
+      var all = items.filter(function (s) { return (!fixedGroup || s.group === fixedGroup) && s.state !== 'vpn'; });
       var head = $('#cc-top', root);
-      head.innerHTML = overview(all);
+      head.innerHTML = vpnBanner() + overview(all);
       $('#cc-filters', root).innerHTML = filters(items);
       var q = $('#cc-q', root); if (document.activeElement && document.activeElement.id === 'cc-q') { /* keep focus handled by not re-rendering input while typing */ }
-      var byGroup = {}; list.forEach(function (s) { (byGroup[s.group] = byGroup[s.group] || []).push(s); });
+      var byGroup = {}; list.forEach(function (s) { (byGroup[keyOf(s)] = byGroup[keyOf(s)] || []).push(s); });
       var html = '';
       if (!items.length) html = '<div class="card p-4 text-center"><div class="fs-5 mb-1">No servers are monitored yet</div><div class="text-muted mb-3">Add your production servers and they appear here as live tiles.</div><div><a class="btn btn-primary" href="/Databases/Edit">+ Add server</a></div></div>';
       else if (!list.length) html = '<div class="text-muted p-3">Nothing matches these filters.</div>';
@@ -231,7 +245,7 @@
         var open = collapsed[g] ? '' : ' open';
         html += '<details class="mb-2 cc-group" data-g="' + esc(g) + '"' + open + '><summary class="grp-head" style="cursor:pointer;list-style:none">' + M.dot(w) + '<h5>' + esc(g) + '</h5>' +
           '<span class="text-muted small">' + plural(arr.length, 'server') + (cnt.crit ? ' · <b class="text-danger">' + cnt.crit + ' critical</b>' : '') + (cnt.offline ? ' · <b class="text-danger">' + cnt.offline + ' unreachable</b>' : '') + (cnt.warn ? ' · <b class="text-warning-emphasis">' + cnt.warn + ' warning</b>' : '') + '</span>' +
-          (fixedGroup ? '' : '<a class="btn btn-sm btn-outline-primary ms-auto" href="/Monitor/Group?name=' + encodeURIComponent(g) + '">Group page →</a>') + '</summary>' +
+          (fixedGroup || f.by === 'zone' ? '' : '<a class="btn btn-sm btn-outline-primary ms-auto" href="/Monitor/Group?name=' + encodeURIComponent(g) + '">Group page →</a>') + '</summary>' +
           '<div class="va-grid" style="--va-min:290px" data-layout-key="command-servers" data-default-size="m">' + arr.map(function (s) { return tile(s, thresholds, alertCounts, !!fixedGroup); }).join('') + '</div></details>';
       });
       $('#cc-tiles', root).innerHTML = html;
@@ -240,12 +254,25 @@
       var lu = $('#cc-updated', root); if (lu) lu.textContent = polled ? 'Updated ' + M.ago(polled) : '';
     }
 
+    /** One line per network zone whose VPN is not connected: its servers are left out of the counts and hidden unless shown. */
+    function vpnBanner() {
+      var down = zones.filter(function (z) { return z.down; });
+      if (!down.length) return '';
+      return down.map(function (z) {
+        var n = items.filter(function (s) { return s.state === 'vpn' && (s.zone || '').toLowerCase() === String(z.zone).toLowerCase() && (!fixedGroup || s.group === fixedGroup); }).length;
+        if (!n) return '';
+        return '<div class="alert alert-secondary d-flex flex-wrap align-items-center gap-2 py-2 mb-2" data-vpn-zone="' + esc(z.zone) + '"><span>🔌 <b>' + esc(z.label) + ' not connected (VPN).</b> ' + n + ' server(s) ' + (f.showVpn ? 'shown greyed out' : 'hidden') +
+          ' and left out of the counts and alerts' + (z.sinceUtc ? ', since ' + esc(M.ago(z.sinceUtc)) : '') + '. Connect the ' + esc(z.zone) + ' VPN; VishAi checks again on every poll.</span>' +
+          '<button type="button" class="btn btn-sm btn-outline-secondary ms-auto no-busy" data-vpn-show>' + (f.showVpn ? 'Hide them' : 'Show them') + '</button></div>';
+      }).join('');
+    }
+
     async function loadSummary() { try { var s = await api('/alerts/summary'); latest = (s.latest || []).filter(function (a) { return !a.acked && (!fixedGroup || items.some(function (i) { return i.id === a.targetId && i.group === fixedGroup; })); }); } catch (e) { /* the bell shows the error */ } }
 
     async function load() {
       try {
         var d = await api('/fleet');
-        items = d.items || []; alertCounts = d.alerts || {}; thresholds = Object.assign({}, DEFAULT_T, d.thresholds || {});
+        items = d.items || []; zones = d.zones || []; alertCounts = d.alerts || {}; thresholds = Object.assign({}, DEFAULT_T, d.thresholds || {});
         M.show($('#cc-disabled', root), !d.enabled);
         await loadSummary(); render();
         if (fixedGroup) loadGroupCharts();
@@ -281,6 +308,7 @@
     }
 
     root.addEventListener('click', function (e) {
+      if (e.target.closest('[data-vpn-show]')) { f.showVpn = !f.showVpn; render(); return; }
       var g = e.target.closest('[data-group]'); if (g && !fixedGroup) { f.group = g.getAttribute('data-group'); save(); toUrl(true); render(); return; }
       var hr = e.target.closest('[data-hours]'); if (hr) { hours = Number(hr.getAttribute('data-hours')); try { localStorage.setItem('va-group-hours', hours); } catch (err) { /* ignore */ } chartKey = ''; $('#grp-charts', root).dataset.ready = ''; loadGroupCharts(); return; }
       if (e.target.closest('#btn-refresh')) { var b = e.target.closest('#btn-refresh'); b.disabled = true; api('/fleet/refresh', {}).then(function () { setTimeout(function () { b.disabled = false; load(); }, 2500); }); }
@@ -290,6 +318,7 @@
     function renderTilesOnly() { var keep = $('#cc-q', root); var v = keep ? keep.value : ''; var sel = keep ? keep.selectionStart : 0; render(); var q2 = $('#cc-q', root); if (q2) { q2.focus(); q2.setSelectionRange(sel, sel); } }
     root.addEventListener('change', function (e) {
       if (e.target.id === 'cc-platform') { f.platform = e.target.value; save(); toUrl(true); render(); }
+      else if (e.target.id === 'cc-by') { f.by = e.target.value === 'zone' ? 'zone' : 'group'; f.group = ''; save(); toUrl(true); render(); }
       else if (e.target.id === 'cc-sort') { f.sort = e.target.value; save(); toUrl(true); render(); }
       else if (e.target.id === 'cc-problems') { f.problems = e.target.checked; save(); toUrl(true); render(); }
     });

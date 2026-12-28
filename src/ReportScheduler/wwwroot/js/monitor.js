@@ -78,7 +78,7 @@
     return '<svg class="spark" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="' + pts + '"/></svg>';
   }
 
-  var STATE_LABEL = { ok: 'Healthy', warn: 'Warning', crit: 'Critical', offline: 'Offline', pending: 'Checking…' };
+  var STATE_LABEL = { ok: 'Healthy', warn: 'Warning', crit: 'Critical', offline: 'Offline', pending: 'Checking…', vpn: 'VPN not connected' };
   function dot(state) { return '<span class="state-dot state-' + esc(state) + '" title="' + esc(STATE_LABEL[state] || state) + '"></span>'; }
 
   // Click-to-expand for long text cells (queries, plans, XML).

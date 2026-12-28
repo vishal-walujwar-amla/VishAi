@@ -183,6 +183,8 @@ a.mon-tile:hover { color: inherit; }
 .state-dot.state-ok { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .2); }
 .state-dot.state-warn { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, .25); }
 .state-dot.state-crit, .state-dot.state-offline { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .25); }
+.state-dot.state-vpn { background: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, .3); }
+.srv-tile.state-vpn { border-left-color: #94a3b8 !important; opacity: .8; }
 .mon-spark { color: var(--va-1); display: inline-block; vertical-align: middle; }
 .spark { display: block; }
 .mon-fleet td { vertical-align: top; }

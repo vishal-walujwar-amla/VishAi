@@ -40,13 +40,14 @@ public static class MonitorApi
             return await next(ctx);
         });
 
-        api.MapGet("/fleet", async (FleetState state, Microsoft.Extensions.Options.IOptions<MonitorOptions> opt, AppDbContext db, MonitorSettingsService settings, CancellationToken ct) =>
+        api.MapGet("/fleet", async (FleetState state, NetworkZones zones, Microsoft.Extensions.Options.IOptions<MonitorOptions> opt, AppDbContext db, MonitorSettingsService settings, CancellationToken ct) =>
         {
             var counts = await db.MonitorAlerts.AsNoTracking().Where(a => a.ClosedUtc == null && a.ClearedUtc == null)
                 .GroupBy(a => new { a.TargetId, a.Severity }).Select(g => new { g.Key.TargetId, g.Key.Severity, N = g.Count() }).ToListAsync(ct);
             var alerts = counts.GroupBy(c => c.TargetId).ToDictionary(g => g.Key.ToString(),
                 g => new { warn = g.Where(c => c.Severity == "warn").Sum(c => c.N), crit = g.Where(c => c.Severity == "crit").Sum(c => c.N) });
-            return Results.Ok(new { enabled = opt.Value.Enabled, pollSeconds = opt.Value.PollSeconds, items = state.All, alerts, thresholds = await settings.GetAsync(ct) });
+            var zoneList = zones.All.Select(z => new { z.Zone, label = ZoneRules.Label(z.Zone), z.Down, z.SinceUtc, z.CheckedUtc, z.Servers, message = z.Down ? ZoneRules.DownMessage(z) : null });
+            return Results.Ok(new { enabled = opt.Value.Enabled, pollSeconds = opt.Value.PollSeconds, items = state.All, alerts, zones = zoneList, thresholds = await settings.GetAsync(ct) });
         });
 
         api.MapPost("/fleet/refresh", (FleetCollector collector) => { collector.RequestRefresh(); return Results.Ok(new { ok = true }); });
@@ -66,6 +67,18 @@ public static class MonitorApi
                 database = t.Connection.InitialCatalog, platform, error,
                 panels = panels.Select(p => new { p.Key, p.Label, p.Group, p.DatabaseScoped })
             });
+        });
+
+        // What is using one database's CPU: running requests, CPU history, top queries, waits and a verdict. Read-only.
+        // Statement text keeps its literal values only for administrators (values in a WHERE clause are customer data).
+        api.MapGet("/dbcpu", async (HttpContext http, int targetId, string database, MonitorTargets targets, DatabaseCpuService cpu, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(database) || !MonitorTargets.IsValidDatabaseName(database)) return Results.BadRequest(new { error = "Choose a database." });
+            var t = await targets.GetAsync(targetId, ct);
+            if (t is null) return Results.NotFound(new { error = "Server not found." });
+            var rep = await cpu.AnalyzeAsync(t, database.Trim(), redact: !http.User.IsInRole("Admin"), ct);
+            rep.CanKill = ReportScheduler.Pages.NavCatalog.CanCall(http.User, "POST", "/api/monitor/kill");
+            return Results.Ok(rep);
         });
 
         // Every database of a server with its size and a health verdict (Azure SQL: read from master, so the whole logical server is listed).

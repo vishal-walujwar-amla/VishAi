@@ -7,7 +7,8 @@ using ReportScheduler.Data;
 namespace ReportScheduler.Services.Monitoring;
 
 /// <summary>A server the Monitoring module can talk to. Id 0 is the scheduler's own database (built in).</summary>
-public sealed record MonitorTarget(int Id, string Name, string Group, SqlConnectionStringBuilder Connection, bool AllowChanges, bool IsBuiltIn)
+/// <param name="Zone">Network zone the server is reached through (EST / CST VPN, Azure), or null when unknown.</param>
+public sealed record MonitorTarget(int Id, string Name, string Group, SqlConnectionStringBuilder Connection, bool AllowChanges, bool IsBuiltIn, string? Zone = null)
 {
     public string Server => Connection.DataSource;
 }
@@ -32,9 +33,12 @@ public sealed class MonitorTargets
     private readonly IConfiguration _config;
     private readonly MonitorOptions _opt;
 
-    public MonitorTargets(IServiceScopeFactory scopes, ConnectionProtector protector, IConfiguration config, IOptions<MonitorOptions> opt)
+    /// <summary>Network zones (VPNs): a connection to a server whose zone is down fails at once instead of timing out.</summary>
+    public NetworkZones Zones { get; }
+
+    public MonitorTargets(IServiceScopeFactory scopes, ConnectionProtector protector, IConfiguration config, IOptions<MonitorOptions> opt, NetworkZones? zones = null)
     {
-        _scopes = scopes; _protector = protector; _config = config; _opt = opt.Value;
+        _scopes = scopes; _protector = protector; _config = config; _opt = opt.Value; Zones = zones ?? new NetworkZones(scopes);
     }
 
     private SqlConnectionStringBuilder Harden(string connectionString)
@@ -85,13 +89,14 @@ public sealed class MonitorTargets
 
     private MonitorTarget From(TargetDatabase t) =>
         new(t.Id, t.Name, string.IsNullOrWhiteSpace(t.MonitorGroup) ? "Other" : t.MonitorGroup!.Trim(),
-            Harden(_protector.Unprotect(t.ConnectionStringProtected)), t.AllowChanges, false);
+            Harden(_protector.Unprotect(t.ConnectionStringProtected)), t.AllowChanges, false, string.IsNullOrWhiteSpace(t.NetworkZone) ? null : t.NetworkZone.Trim());
 
     public static bool IsValidDatabaseName(string? name) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= 128 && !name.Any(char.IsControl);
 
     public async Task<SqlConnection> OpenAsync(MonitorTarget t, string? database, CancellationToken ct, int connectTimeout = 0)
     {
+        Zones.ThrowIfDown(t);
         var b = new SqlConnectionStringBuilder(t.Connection.ConnectionString);
         if (IsValidDatabaseName(database)) b.InitialCatalog = database!.Trim();
         if (connectTimeout > 0) b.ConnectTimeout = connectTimeout;

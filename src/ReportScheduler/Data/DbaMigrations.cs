@@ -875,6 +875,12 @@ public static class DbaMigrations
             """,
             "CREATE INDEX IX_InvestigationRuns_Created ON rpt.InvestigationRuns(CreatedUtc DESC);",
         }),
+        new("net-001-network-zones", "Network zone of each monitored server (EST / CST VPN, Azure): set by hand or detected from the server's time zone", new[]
+        {
+            "IF COL_LENGTH('rpt.TargetDatabases', 'NetworkZone') IS NULL ALTER TABLE rpt.TargetDatabases ADD NetworkZone NVARCHAR(40) NULL;",
+            "IF COL_LENGTH('rpt.TargetDatabases', 'NetworkZoneAuto') IS NULL ALTER TABLE rpt.TargetDatabases ADD NetworkZoneAuto BIT NOT NULL CONSTRAINT DF_TargetDatabases_NetworkZoneAuto DEFAULT 1;",
+            "IF COL_LENGTH('rpt.TargetDatabases', 'ServerTimeZone') IS NULL ALTER TABLE rpt.TargetDatabases ADD ServerTimeZone NVARCHAR(100) NULL;",
+        }),
     };
 
     /// <summary>

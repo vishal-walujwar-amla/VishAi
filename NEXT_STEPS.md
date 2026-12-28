@@ -2,6 +2,11 @@
 
 Session handoff file 3 of 3. Work top to bottom. Before changing anything: read the files named in a task and check they still match this description (do not rebuild what exists, do not overwrite unrelated changes). No secrets here.
 
+
+## Network zones: follow-ups (2026-12-28)
+- Check on the live app that EST/CST servers got their zone (Servers › edit shows "last reported"); set any never-reached server's Network by hand.
+- Optional: make the write modules (`EndpointResolver` m: refs, `ZupService`, `PmService`, `SjService`, `CaptureService`, `ToolkitApi`) refuse a down zone with the same message; optional zone e-mail ("EST VPN not connected" once).
+
 ## Session start checklist
 1. Read `PROJECT_CONTEXT.md`, `IMPLEMENTATION_STATUS.md`, this file and `CLAUDE.md`.
 2. `git status` and `git log -5` if a repository exists (none at the time of writing: compare file timestamps instead, `Get-ChildItem -Recurse src,tests -File | Sort LastWriteTime -Desc | Select -First 30`).
