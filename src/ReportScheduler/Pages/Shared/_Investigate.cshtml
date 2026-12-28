@@ -7,6 +7,12 @@
             <div class="col-md-4"><label class="form-label small mb-1" for="iv-db">Database</label><select id="iv-db" class="form-select form-select-sm"></select></div>
             <div class="col-md-4"><div class="small text-muted" id="iv-now"></div></div>
         </div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+            <button type="button" class="btn btn-sm btn-outline-primary no-busy" id="iv-add">➕ Add this database to the list</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary no-busy" id="iv-add-all">➕ Add every database of this server</button>
+            <span class="small text-muted">Investigate many databases (on any servers) at once: add each one, then press Investigate.</span>
+        </div>
+        <div id="iv-list" class="d-flex flex-wrap gap-1 mt-2"></div>
         <div class="row g-2 align-items-end mt-1">
             <div class="col-md-3"><label class="form-label small mb-1" for="iv-from">From <span class="text-muted">(server time)</span></label><input id="iv-from" type="datetime-local" class="form-control form-control-sm"></div>
             <div class="col-md-3"><label class="form-label small mb-1" for="iv-to">To <span class="text-muted">(server time)</span></label><input id="iv-to" type="datetime-local" class="form-control form-control-sm"></div>
@@ -26,11 +32,20 @@
                 <div class="form-check"><input class="form-check-input" type="checkbox" id="iv-data" checked><label class="form-check-label small" for="iv-data">Also start the data audit (deleted / inserted rows from the transaction log)</label></div>
             </div>
         </div>
+        <div class="row g-2 mt-1 align-items-end">
+            <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="iv-mailme" checked><label class="form-check-label small" for="iv-mailme">E-mail me the report when it is done <span class="text-muted" id="iv-myemail"></span></label></div></div>
+            <div class="col-md-8"><label class="form-label small mb-1" for="iv-mail">Also e-mail <span class="text-muted">(optional, separated by ;)</span></label><input id="iv-mail" class="form-control form-control-sm" placeholder="security@company.com; dba-team@company.com" autocomplete="off"></div>
+        </div>
         <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
             <button class="btn btn-danger no-busy" id="iv-run" type="button">🛡️ Investigate</button>
             <span id="iv-msg" class="small"></span>
-            <span class="small text-muted ms-auto">Read-only: nothing is changed on the server. The report is not stored; download it to keep it.</span>
+            <span class="small text-muted ms-auto">Read-only: nothing is changed on the server. With e-mail or several databases it runs in the background: you may leave the page, and the report is kept (encrypted) under Investigations.</span>
         </div>
     </div>
+    <div class="card p-3 mb-3" id="iv-runs-card">
+        <div class="d-flex align-items-center gap-2"><div class="fw-semibold">Investigations</div><span class="small text-muted">background runs, newest first</span><button type="button" class="btn btn-sm btn-outline-secondary ms-auto no-busy" id="iv-runs-refresh">↻</button></div>
+        <div id="iv-runs" class="mt-2 small text-muted">Loading…</div>
+    </div>
+    <div id="iv-pick" class="mb-2"></div>
     <div id="iv-out"></div>
 </div>

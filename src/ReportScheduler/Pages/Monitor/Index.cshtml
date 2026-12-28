@@ -21,6 +21,7 @@
 
     <div data-layout-host="command-cards"></div>
     <div id="cc-top"></div>
+    @if (NavCatalog.CanCall(User, "GET", "/api/monitor/actions/maint/latest")) { <div id="cc-maint"></div> }
 
     @await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).Where(g => g.Key == NavCatalog.Monitor || g.Key == NavCatalog.Intelligence), new ViewDataDictionary(ViewData) { { "compact", true } })
 
@@ -40,4 +41,7 @@
     <script src="~/js/alert-fix.js" asp-append-version="true"></script>
     <script src="~/js/command.js" asp-append-version="true"></script>
     <script src="~/js/dbload.js" asp-append-version="true"></script>
+    <script src="~/js/dba.js" asp-append-version="true"></script>
+    <script src="~/js/bulk-actions.js" asp-append-version="true"></script>
+    <script src="~/js/maintenance.js" asp-append-version="true"></script>
 }

@@ -291,6 +291,20 @@ PRINT CONCAT(N'Done: ', @done, N' index(es) maintained.');";
             i => { var db = i.Database(); var obj = Sql.Obj(i.Text("schema"), i.Text("table")); var st = i.Text("stats", required: false); var mode = i.Choice("mode", "FULLSCAN", "SAMPLE 50 PERCENT", "SAMPLE 25 PERCENT", "SAMPLE 10 PERCENT", "DEFAULT");
                 return new ActionPlan($"UPDATE STATISTICS {obj}{(st.Length > 0 ? " " + Sql.Q(st) : "")}{(mode == "DEFAULT" ? "" : " WITH " + mode)};", db, 3600, $"Update statistics on {obj} ({mode})"); }),
 
+        new("index_create", "Create an index", "Indexes & statistics", "Creates a nonclustered index, for example one SQL Server reported as missing. Key columns first (equality, then inequality), then included columns.",
+            new[] { Db(), Schema, Table, new ActionParam("columns", "Key columns (comma separated)", ParamType.Text, Help: "CustomerId, OrderDate"),
+                    new ActionParam("include", "Included columns (comma separated)", ParamType.Text, false), new ActionParam("name", "Index name (empty = generated)", ParamType.Text, false),
+                    new ActionParam("online", "Online", ParamType.Bool, false, "false") }, true, false, All,
+            i => { var db = i.Database(); var obj = Sql.Obj(i.Text("schema"), i.Text("table"));
+                var keys = IndexColumns(i.Text("columns"), "key"); var inc = IndexColumns(i.Text("include", required: false), "included");
+                if (keys.Count == 0) throw new ActionValidationException("Give at least one key column.");
+                if (inc.Intersect(keys, StringComparer.OrdinalIgnoreCase).Any()) throw new ActionValidationException("A column cannot be both a key and an included column.");
+                var name = i.Text("name", required: false);
+                if (name.Length == 0) name = GeneratedIndexName(i.Text("table"), keys, inc);
+                if (name.Length > 128) throw new ActionValidationException("The index name is longer than 128 characters.");
+                var sql = $"CREATE NONCLUSTERED INDEX {Sql.Q(name)} ON {obj} ({string.Join(", ", keys.Select(Sql.Q))})" + (inc.Count > 0 ? $" INCLUDE ({string.Join(", ", inc.Select(Sql.Q))})" : "") + (i.Bool("online") ? " WITH (ONLINE = ON)" : "") + ";";
+                return new ActionPlan(sql, db, 4 * 3600, $"Create index {name} on {obj}", new[] { "Every index slows inserts and updates on the table a little and takes space: create the ones that are used often." }); }),
+
         new("update_stats_all", "Update statistics for the whole database (sp_updatestats)", "Indexes & statistics", "Updates every statistic that has changed. Cheap and safe after a big load.",
             new[] { Db() }, true, false, All, i => { var db = i.Database(); return new ActionPlan("EXEC sys.sp_updatestats;", db, 4 * 3600, $"sp_updatestats in {db}"); }),
 
@@ -477,6 +491,29 @@ PRINT CONCAT(N'Done: ', @done, N' index(es) maintained.');";
     }.Concat(SecurityCatalog()).ToList();
 
     private static readonly Dictionary<string, ActionDef> Index = Catalog.ToDictionary(a => a.Key, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Column names from a comma-separated list, brackets removed (the missing-index views return <c>[A], [B]</c>); each is re-quoted when the SQL is built.</summary>
+    internal static List<string> IndexColumns(string? list, string what)
+    {
+        var cols = new List<string>();
+        foreach (var raw in (list ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var c = raw.StartsWith('[') && raw.EndsWith(']') && raw.Length > 2 ? raw[1..^1].Replace("]]", "]") : raw;
+            if (c.Length is 0 or > 128 || c.Any(char.IsControl)) throw new ActionValidationException($"'{raw}' is not a valid {what} column name.");
+            if (cols.Contains(c, StringComparer.OrdinalIgnoreCase)) throw new ActionValidationException($"Column '{c}' is listed twice.");
+            cols.Add(c);
+        }
+        if (cols.Count > 32) throw new ActionValidationException($"At most 32 {what} columns.");
+        return cols;
+    }
+
+    /// <summary>IX_&lt;table&gt;_&lt;first key&gt;_&lt;6 hex&gt;: readable and stable for the same suggestion.</summary>
+    internal static string GeneratedIndexName(string table, IReadOnlyList<string> keys, IReadOnlyList<string> inc)
+    {
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(table + "|" + string.Join(",", keys) + "|" + string.Join(",", inc))))[..6];
+        string Part(string s) => new string(s.Where(ch => char.IsLetterOrDigit(ch) || ch == '_').Take(40).ToArray());
+        return $"IX_{Part(table)}_{Part(keys[0])}_{hash}";
+    }
 
     public static ActionDef? Find(string key) => Index.TryGetValue(key ?? "", out var d) ? d : null;
 }

@@ -198,6 +198,9 @@ builder.Services.AddScoped<TuningAdvisor>();
 builder.Services.AddScoped<TuningJob>();
 builder.Services.AddSingleton<ChangeAuditService>();
 builder.Services.AddScoped<SecurityInvestigator>();
+builder.Services.AddScoped<ReportScheduler.Services.Monitoring.Audit.InvestigationJob>();
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Maintenance.MaintenanceScanner>();
+builder.Services.AddScoped<ReportScheduler.Services.Monitoring.Maintenance.MaintenanceScanJob>();
 builder.Services.AddScoped<ChangeAuditRunner>();
 builder.Services.AddScoped<ChangeAuditJob>();
 

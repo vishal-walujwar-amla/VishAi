@@ -13,6 +13,12 @@ Session handoff file 3 of 3. Work top to bottom. Before changing anything: read 
 - Browser QA for the shell: `tests/qa/qa_shell.py` (needs `QA_BASE`, `QA_USER`, `QA_PASSWORD`, optional `QA_VIEWER`, `QA_VIEWER_PASSWORD`).
 - Not yet done: a git repository (the user plans to commit after review).
 
+## Many databases at once (2026-12-28) — deploy, verify, commit
+- Command center › Maintenance › Scan all servers; then Backups / Fragmentation / Statistics: tick databases, run. Databases page: tick, Run on selected. Investigate: add several databases, e-mail me.
+- E-mail needs SMTP configured (Configure page) and an e-mail address on the account (or typed in the form).
+- LocalDB clean-up (optional, owner's choice): 21 leftover test databases on `(localdb)\MSSQLLocalDB` cannot be opened (files gone); they slow `DbaPerfLocalDbTests` and make its index-advice test fail.
+- Acceptance: `py tests/qa/qa_bulk_maintenance.py` on a scratch database (QA_SQL_SERVER, QA_SQL_DB, QA_PASSWORD) passes.
+
 ## Places, open connections, audit reports (2026-12-25) — verify on Docker, then commit
 - Database traffic: an administrator clicks **Fix places** (banner) once; servers then sit at their IP-table country or beside their application servers. Check **Open connections now** lists the connections per database, and **📄 Audit report** downloads.
 - Website traffic: within a few minutes of start-up webstores appear where their domain is hosted (Webstores tab › Hosted at). Countries tab › Webstore × country. **📄 Audit report** downloads.

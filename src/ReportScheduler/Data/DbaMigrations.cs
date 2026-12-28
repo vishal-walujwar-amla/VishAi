@@ -833,6 +833,48 @@ public static class DbaMigrations
             """,
             "CREATE INDEX IX_WebLogCursors_Source ON rpt.WebLogCursors(SourceId, UpdatedUtc);",
         }),
+
+        new("ops-001-maintenance-investigations", "Maintenance scans (backups, fragmentation, missing indexes, statistics) and background security investigations of many databases", new[]
+        {
+            """
+            CREATE TABLE rpt.MaintenanceScans (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_MaintenanceScans PRIMARY KEY,
+                Status NVARCHAR(30) NOT NULL,
+                CreatedBy NVARCHAR(256) NULL,
+                CreatedUtc DATETIME2(0) NOT NULL,
+                StartedUtc DATETIME2(0) NULL,
+                FinishedUtc DATETIME2(0) NULL,
+                Scope NVARCHAR(2000) NULL,
+                Done INT NOT NULL CONSTRAINT DF_MaintenanceScans_Done DEFAULT 0,
+                Total INT NOT NULL CONSTRAINT DF_MaintenanceScans_Total DEFAULT 0,
+                ResultJson NVARCHAR(MAX) NULL,
+                Error NVARCHAR(2000) NULL);
+            """,
+            "CREATE INDEX IX_MaintenanceScans_Created ON rpt.MaintenanceScans(CreatedUtc DESC);",
+            """
+            CREATE TABLE rpt.InvestigationRuns (
+                Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_InvestigationRuns PRIMARY KEY,
+                Status NVARCHAR(30) NOT NULL,
+                CreatedBy NVARCHAR(256) NULL,
+                CreatedUtc DATETIME2(0) NOT NULL,
+                StartedUtc DATETIME2(0) NULL,
+                FinishedUtc DATETIME2(0) NULL,
+                TargetsJson NVARCHAR(MAX) NOT NULL,
+                FromTime DATETIME2(0) NOT NULL,
+                ToTime DATETIME2(0) NOT NULL,
+                KeywordsJson NVARCHAR(2000) NULL,
+                ScanData BIT NOT NULL,
+                DataAudit BIT NOT NULL CONSTRAINT DF_InvestigationRuns_DataAudit DEFAULT 0,
+                EmailTo NVARCHAR(1000) NULL,
+                EmailStatus NVARCHAR(400) NULL,
+                Done INT NOT NULL CONSTRAINT DF_InvestigationRuns_Done DEFAULT 0,
+                Total INT NOT NULL CONSTRAINT DF_InvestigationRuns_Total DEFAULT 0,
+                Summary NVARCHAR(MAX) NULL,
+                ReportProtected NVARCHAR(MAX) NULL,
+                Error NVARCHAR(2000) NULL);
+            """,
+            "CREATE INDEX IX_InvestigationRuns_Created ON rpt.InvestigationRuns(CreatedUtc DESC);",
+        }),
     };
 
     /// <summary>

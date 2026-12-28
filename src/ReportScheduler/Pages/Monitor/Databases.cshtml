@@ -15,5 +15,6 @@
 
 @section Scripts {
     <script src="~/js/monitor.js" asp-append-version="true"></script>
+    @if (NavCatalog.CanCall(User, "POST", "/api/monitor/actions/bulk/run")) { <script src="~/js/bulk-actions.js" asp-append-version="true"></script> }
     <script src="~/js/databases.js" asp-append-version="true"></script>
 }

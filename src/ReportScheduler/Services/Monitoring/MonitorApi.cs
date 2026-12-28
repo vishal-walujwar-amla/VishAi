@@ -260,6 +260,8 @@ public static class MonitorApi
             }
         });
 
+        api.MapInvestigationRuns();
+
         api.MapGet("/changes/runs", async (int? targetId, int? take, AppDbContext db, CancellationToken ct) =>
         {
             var q = db.ChangeAuditRuns.AsNoTracking().AsQueryable();

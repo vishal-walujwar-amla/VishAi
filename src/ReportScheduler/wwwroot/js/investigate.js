@@ -49,17 +49,99 @@
   root.addEventListener('click', function (e) { var b = e.target.closest('[data-iv-range]'); if (b) setRange(Number(b.getAttribute('data-iv-range'))); });
 
   // ------------------------------------------------------------------ run
+  // The list of databases for one background investigation (any servers).
+  var LIST = [];
+  function drawList() {
+    $('iv-list').innerHTML = LIST.length ? '<span class="small text-muted me-1">' + LIST.length + ' database(s):</span>' + LIST.map(function (x, i) {
+      return '<span class="badge text-bg-secondary fw-normal">' + esc(x.server + ' / ' + x.database) + ' <button type="button" class="btn-close btn-close-white ms-1" style="font-size:.55rem" data-iv-rm="' + i + '" aria-label="Remove"></button></span>'; }).join('') +
+      ' <button type="button" class="btn btn-sm btn-link p-0 ms-1" data-iv-clear>clear</button>' : '';
+  }
+  function addOne(targetId, server, database) {
+    if (LIST.some(function (x) { return x.targetId === targetId && x.database.toLowerCase() === database.toLowerCase(); })) return;
+    if (LIST.length >= 50) { $('iv-msg').textContent = 'At most 50 databases in one investigation.'; return; }
+    LIST.push({ targetId: targetId, server: server, database: database });
+  }
+  var SYSTEM_DBS = ['master', 'model', 'msdb', 'tempdb'];
+  $('iv-add').addEventListener('click', function () { if (!dbSel.value) return; addOne(Number(sel.value), sel.options[sel.selectedIndex].text, dbSel.value); drawList(); });
+  $('iv-add-all').addEventListener('click', function () {
+    Array.prototype.forEach.call(dbSel.options, function (o) { if (SYSTEM_DBS.indexOf(o.value.toLowerCase()) < 0 && o.value !== 'Loading…') addOne(Number(sel.value), sel.options[sel.selectedIndex].text, o.value); });
+    drawList();
+  });
+  root.addEventListener('click', function (e) {
+    var rm = e.target.closest('[data-iv-rm]'); if (rm) { LIST.splice(Number(rm.getAttribute('data-iv-rm')), 1); drawList(); return; }
+    if (e.target.closest('[data-iv-clear]')) { LIST = []; drawList(); }
+  });
+
   $('iv-run').addEventListener('click', function () {
     var kws = $('iv-kw').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    if (!dbSel.value) return ($('iv-msg').textContent = 'Choose a database.');
+    if (!LIST.length && !dbSel.value) return ($('iv-msg').textContent = 'Choose a database.');
     if (!$('iv-from').value || !$('iv-to').value) return ($('iv-msg').textContent = 'Choose the time range.');
-    $('iv-run').disabled = true; $('iv-msg').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Investigating… this reads the catalog, the whole statement history, open sessions, trace, error log' + ($('iv-deep') && $('iv-deep').checked ? ' and a sample of table data' : '') + ' and can take a minute or two.';
-    $('iv-out').innerHTML = '';
-    post('/changes/investigate', { targetId: Number(sel.value), database: dbSel.value, from: $('iv-from').value, to: $('iv-to').value, keywords: kws, includeDataAudit: $('iv-data').checked, scanData: !$('iv-deep') || $('iv-deep').checked }, { vaLabel: 'Security investigation of ' + dbSel.value, vaKey: 'investigate' })
+    var mailMe = $('iv-mailme').checked, extra = $('iv-mail').value.trim();
+    var deep = !$('iv-deep') || $('iv-deep').checked;
+    if (LIST.length || mailMe || extra) {
+      // Background: many databases and/or an e-mail. The page may be left; the run is listed under Investigations.
+      var targets = LIST.length ? LIST : [{ targetId: Number(sel.value), server: sel.options[sel.selectedIndex].text, database: dbSel.value }];
+      $('iv-run').disabled = true; $('iv-msg').textContent = 'Starting…';
+      post('/changes/investigations', { targets: targets.map(function (t) { return { targetId: t.targetId, database: t.database }; }), from: $('iv-from').value, to: $('iv-to').value, keywords: kws, scanData: deep,
+          includeDataAudit: $('iv-data').checked, emailMe: mailMe, emailTo: extra })
+        .then(function (r) {
+          $('iv-msg').innerHTML = '<span class="text-success">Investigation #' + r.id + ' started on ' + targets.length + ' database(s).</span> ' +
+            ((r.emailTo || []).length ? 'The report will be e-mailed to ' + esc(r.emailTo.join(', ')) + '.' : mailMe ? '<span class="text-warning-emphasis">Your account has no e-mail address, so it will not be e-mailed: add one under your account, or type an address.</span>' : '');
+          LIST = []; drawList(); openRun = r.id; loadRuns();
+        })
+        .catch(function (e) { $('iv-msg').innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; })
+        .then(function () { $('iv-run').disabled = false; });
+      return;
+    }
+    $('iv-run').disabled = true; $('iv-msg').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Investigating… this reads the catalog, the whole statement history, open sessions, trace, error log' + (deep ? ' and a sample of table data' : '') + ' and can take a minute or two.';
+    $('iv-out').innerHTML = ''; $('iv-pick').innerHTML = '';
+    post('/changes/investigate', { targetId: Number(sel.value), database: dbSel.value, from: $('iv-from').value, to: $('iv-to').value, keywords: kws, includeDataAudit: $('iv-data').checked, scanData: deep }, { vaLabel: 'Security investigation of ' + dbSel.value, vaKey: 'investigate' })
       .then(function (r) { report = r; $('iv-msg').textContent = ''; draw(); })
       .catch(function (e) { $('iv-msg').innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; })
       .then(function () { $('iv-run').disabled = false; });
   });
+
+  // ------------------------------------------------------------------ background investigations
+  var openRun = Number(new URLSearchParams(location.search).get('run')) || null, runsTimer = null, shownRun = null;
+  var RUN_CLS = { Succeeded: 'success', CompletedWithErrors: 'warning', Failed: 'danger', Running: 'primary', Queued: 'secondary' };
+  function loadRuns() {
+    clearTimeout(runsTimer);
+    get('/changes/investigations?take=15').then(function (list) {
+      $('iv-runs').innerHTML = list.length ? '<div class="table-responsive"><table class="table table-sm align-middle mb-0" data-no-sort><thead><tr><th>#</th><th>Started</th><th>By</th><th>Databases</th><th>State</th><th>Result</th><th>E-mail</th><th></th></tr></thead><tbody>' +
+        list.map(function (r) {
+          var busy = r.status === 'Queued' || r.status === 'Running';
+          return '<tr><td>' + r.id + '</td><td>' + esc(fmt(r.createdUtc)) + ' UTC</td><td>' + esc(r.createdBy || '') + '</td><td>' + r.done + ' / ' + r.total + '</td><td><span class="badge text-bg-' + (RUN_CLS[r.status] || 'secondary') + '">' + esc(r.status) + '</span>' +
+            (busy ? ' <span class="spinner-border spinner-border-sm"></span>' : '') + '</td><td class="small" style="white-space:pre-line">' + esc(r.summary || r.error || '') + '</td><td class="small">' + esc(r.emailStatus || (r.emailTo ? 'to ' + r.emailTo.replace(/;/g, ', ') : '')) + '</td><td class="text-nowrap">' +
+            (busy ? '' : '<button type="button" class="btn btn-sm btn-outline-primary no-busy" data-iv-open="' + r.id + '">Open</button> <a class="btn btn-sm btn-outline-secondary" href="/api/monitor/changes/investigations/' + r.id + '/report.html">⬇ HTML</a>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : 'No background investigation yet.';
+      if (list.some(function (r) { return r.status === 'Queued' || r.status === 'Running'; })) runsTimer = setTimeout(loadRuns, 4000);
+      if (openRun && list.some(function (r) { return r.id === openRun && r.status !== 'Queued' && r.status !== 'Running'; })) { var id = openRun; openRun = null; showRun(id); }
+    }).catch(function (e) { $('iv-runs').textContent = e.message; });
+  }
+  function showRun(id) {
+    get('/changes/investigations/' + id).then(function (r) {
+      shownRun = r;
+      var parts = r.parts || [];
+      if (!parts.length) { $('iv-pick').innerHTML = '<div class="text-muted small">Investigation #' + r.id + ' has no report to show' + (r.error ? ': ' + esc(r.error) : '.') + '</div>'; $('iv-out').innerHTML = ''; return; }
+      $('iv-pick').innerHTML = '<div class="d-flex flex-wrap align-items-center gap-2"><b>Investigation #' + r.id + '</b><span class="small text-muted">' + parts.length + ' database(s) · pick one:</span>' + parts.map(function (p, i) {
+        var v = p.report ? p.report.verdict : 'not run';
+        return '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-iv-part="' + i + '">' + esc(p.server + ' / ' + p.database) + ' <span class="badge" style="background:' + (COLORS[v] || '#6c757d') + '">' + esc(v) + '</span></button>';
+      }).join('') + '</div>';
+      showPart(0);
+    }).catch(function (e) { $('iv-pick').innerHTML = '<span class="text-danger small">' + esc(e.message) + '</span>'; });
+  }
+  function showPart(i) {
+    var p = shownRun && shownRun.parts[i]; if (!p) return;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-iv-part]'), function (b) { b.classList.toggle('active', Number(b.getAttribute('data-iv-part')) === i); });
+    if (!p.report) { $('iv-out').innerHTML = '<div class="alert alert-warning">' + esc(p.server + ' / ' + p.database) + ' was not investigated: ' + esc(p.error) + '</div>'; return; }
+    report = p.report; draw();
+  }
+  root.addEventListener('click', function (e) {
+    var o = e.target.closest('[data-iv-open]'); if (o) { showRun(Number(o.getAttribute('data-iv-open'))); $('iv-pick').scrollIntoView({ behavior: 'smooth' }); return; }
+    var pt = e.target.closest('[data-iv-part]'); if (pt) showPart(Number(pt.getAttribute('data-iv-part')));
+  });
+  $('iv-runs-refresh').addEventListener('click', loadRuns);
+  loadRuns();
 
   // ------------------------------------------------------------------ rendering (used on the page and in the downloaded file)
   function badge(sev) { sev = sevName(sev); return '<span class="iv-sev" style="background:' + (COLORS[sev] || COLORS.Info) + '">' + esc(sev) + '</span>'; }

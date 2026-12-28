@@ -3,6 +3,13 @@
 Session handoff file 2 of 3. Update it at the end of every session or milestone (`scripts/Update-Handoff.ps1` refreshes the verification block automatically).
 No secrets in this file.
 
+## Completed 2026-12-28: many databases at once (not deployed, not committed)
+- **Bulk DBA actions**: any database-scoped, non-disruptive action (backup, index maintenance, statistics, CHECKDB, …) on up to 200 server+database pairs; each one previewed, gated, run and audited on its own; confirm by typing the number of databases. From the Command center Maintenance panel and the Databases page (tick boxes + Run on selected).
+- **Maintenance scan** on the Command center: backups (same cadence rule as the alerts), fragmented indexes, missing indexes, stale statistics per database; fixes in one click for the ticked databases; new action **Create an index** for missing-index suggestions. Databases the monitoring login cannot open are skipped with a note.
+- **Security investigation**: many databases (any servers) in one background run; the report is e-mailed (summary in the body, full HTML attached, no statement text), kept encrypted, listed under Investigations, downloadable; `?run=<id>` opens it.
+- Migration `ops-001-maintenance-investigations` (`rpt.MaintenanceScans`, `rpt.InvestigationRuns`).
+- Tests: `BulkMaintenanceTests` 9/9 (incl. LocalDB scan queries); full suite 2086/2089: `DbaCollectorProcessTests` (known flaky) and `DbaPerfLocalDbTests.Index_advice…` fail; the latter fails identically on commit 45a6c51 (environment: 21 broken leftover test databases on LocalDB with HAS_DBACCESS = 0). Browser `qa_bulk_maintenance.py` 25/25, `qa_themes.py` on /Monitor, /Monitor/Investigate, /Monitor/Databases 10/10.
+
 ## Completed 2026-12-25: real places and open connections (Database traffic + Website traffic; not committed)
 - Nothing is drawn at the viewer's location any more. Database servers: set place, named network, public address, default place (private servers only), else beside their busiest application servers of the last 24 h, else not placed. **Fix places** banner moves earlier "Your network" guesses (40.13.0.0/16 drawn in India) to their IP-table place.
 - Webstores: placed where their domain is hosted (DNS + offline IP table, every 6 h), else at an evidence-placed database server, else listed as unplaced.
@@ -374,19 +381,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-25 10:06 build: Build succeeded. | 0 Error(s)
-- 2026-12-25 10:06 tests (FullyQualifiedName~Traffic|FullyQualifiedName~WebTraffic): Passed!  - Failed:     0, Passed:   195, Skipped:     0, Total:   195, Duration: 13 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-28 14:57 build: Build succeeded. | 0 Error(s)
+- 2026-12-28 14:57 tests (FullyQualifiedName~BulkMaintenance|FullyQualifiedName~MaintenanceScan|FullyQualifiedName~DbaActionPlanTests): Passed!  - Failed:     0, Passed:    27, Skipped:     0, Total:    27, Duration: 12 s - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\qa\qa_web_traffic.py (2026-12-25 10:02)
-  - tests\qa\qa_traffic.py (2026-12-25 10:02)
-  - tests\ReportScheduler.Tests\TrafficSecurityTests.cs (2026-12-25 09:57)
-  - tests\ReportScheduler.Tests\TrafficServerPlaceTests.cs (2026-12-25 09:56)
-  - src\ReportScheduler\wwwroot\js\web-traffic.js (2026-12-25 09:54)
-  - src\ReportScheduler\Pages\Monitor\WebTraffic.cshtml (2026-12-25 09:54)
-  - src\ReportScheduler\Services\Monitoring\Web\WebApi.cs (2026-12-25 09:53)
-  - src\ReportScheduler\Program.cs (2026-12-25 09:53)
-  - src\ReportScheduler\Services\Monitoring\Web\WebService.cs (2026-12-25 09:53)
-  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-25 09:52)
-  - src\ReportScheduler\Pages\Monitor\Traffic.cshtml (2026-12-25 09:52)
-  - src\ReportScheduler\wwwroot\css\traffic.css (2026-12-25 09:51)
+  - tests\qa\qa_bulk_maintenance.py (2026-12-28 14:52)
+  - src\ReportScheduler\Services\Monitoring\Maintenance\MaintenanceScan.cs (2026-12-28 14:49)
+  - tests\ReportScheduler.Tests\DbaActionTests.cs (2026-12-28 14:30)
+  - tests\ReportScheduler.Tests\BulkMaintenanceTests.cs (2026-12-28 14:10)
+  - src\ReportScheduler\wwwroot\js\investigate.js (2026-12-28 14:07)
+  - src\ReportScheduler\Pages\Shared\_Investigate.cshtml (2026-12-28 14:07)
+  - src\ReportScheduler\Services\Monitoring\Audit\InvestigationRuns.cs (2026-12-28 14:06)
+  - src\ReportScheduler\Data\OpsRunEntities.cs (2026-12-28 14:06)
+  - src\ReportScheduler\Data\DbaMigrations.cs (2026-12-28 14:06)
+  - src\ReportScheduler\Pages\Monitor\Databases.cshtml (2026-12-28 14:06)
+  - src\ReportScheduler\wwwroot\js\databases.js (2026-12-28 14:06)
+  - src\ReportScheduler\Pages\Monitor\Index.cshtml (2026-12-28 14:05)
 <!-- HANDOFF:VERIFY:END -->

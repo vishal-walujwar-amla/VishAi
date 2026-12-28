@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using ReportScheduler.Services.Monitoring.Maintenance;
 using ReportScheduler.Data;
 
 namespace ReportScheduler.Services.Monitoring.Actions;
@@ -60,6 +61,9 @@ public static class DbaApi
                 sets = string.IsNullOrEmpty(r.ResultJson) ? (System.Text.Json.JsonElement?)null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(r.ResultJson)
             });
         });
+
+        api.MapBulkActions();
+        api.MapMaintenanceScan();
 
         api.MapGet("/health", async (int targetId, string? database, MonitorTargets targets, HealthCheckService health, CancellationToken ct) =>
         {

@@ -46,7 +46,7 @@
       ((d.findings || []).length > 4 ? '<span class="srv-chip">+' + (d.findings.length - 4) + '</span>' : '');
     var id = 'db-' + d.targetId + '-' + d.name;
     return '<div class="db-tile card p-3 h-100 health-' + esc(d.health) + '" data-tile-id="' + esc(id) + '">' +
-      '<div class="d-flex justify-content-between align-items-start gap-2"><div style="min-width:0"><div class="fw-semibold text-truncate" title="' + esc(d.name) + '">🗄 ' + esc(d.name) + '</div>' +
+      '<div class="d-flex justify-content-between align-items-start gap-2"><div style="min-width:0"><div class="fw-semibold text-truncate" title="' + esc(d.name) + '">' + selBox(d) + '🗄 ' + esc(d.name) + '</div>' +
       '<div class="small text-muted text-truncate">' + (showServer ? esc(d.serverName) + ' · ' : '') + esc(d.state) + (d.isReadOnly ? ' · read-only' : '') + '</div></div>' + chip(d.health) + '</div>' +
       '<div class="my-2"><div class="d-flex align-items-baseline justify-content-between"><span class="fs-4 fw-bold">' + fmtSize(d.sizeMb) + '</span><span class="small text-muted va-hide-s">' + (maxMb ? Math.round(pct) + '% of the largest' : '') + '</span></div>' +
       '<div class="cat-bar"><i style="width:' + pct + '%;background:var(--va-1)"></i></div>' +
@@ -63,14 +63,23 @@
     return '<a class="' + (cls || '') + '" href="/Profiler?ref=m:' + d.targetId + '&db=' + encodeURIComponent(d.name) + '&start=1" title="Open SQL Profiler on ' + esc(d.name) + ' and start tracing its stored procedures">🔬 Profiler</a>';
   }
 
+  // ---------------------------------------------------------------- selection (many databases at once, through VABulk in bulk-actions.js)
+  var SEL = {};
+  function selKey(d) { return d.targetId + '|' + d.name; }
+  function canBulk() { return !!window.VABulk; }
+  function selBox(d) {
+    if (!canBulk() || (d.state && d.state !== 'ONLINE')) return '';
+    return '<input class="form-check-input me-1" type="checkbox" data-dsel="' + esc(selKey(d)) + '"' + (SEL[selKey(d)] ? ' checked' : '') + ' aria-label="Select ' + esc(d.name) + '">';
+  }
+
   // ---------------------------------------------------------------- list
   function table(items, showServer, sort) {
     var cols = [['name', 'Database'], showServer ? ['serverName', 'Server'] : null, ['health', 'Health'], ['state', 'State'], ['sizeMb', 'Size'], ['dataMb', 'Data'], ['logMb', 'Log'], ['recovery', 'Recovery'],
       ['compatLevel', 'Compat'], ['lastFull', 'Last full'], ['lastLog', 'Last log'], ['lastCheckDb', 'CHECKDB'], ['logUsedPct', 'Log used'], ['findings', 'Findings']].filter(Boolean);
-    var h = '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>' + cols.map(function (c) {
+    var h = '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>' + (canBulk() ? '<th style="width:1.5rem"><input class="form-check-input" type="checkbox" data-dall aria-label="Select all shown"></th>' : '') + cols.map(function (c) {
       return '<th><a href="#" class="text-decoration-none text-reset" data-sort="' + c[0] + '">' + c[1] + (sort.key === c[0] ? (sort.dir > 0 ? ' ▲' : ' ▼') : '') + '</a></th>'; }).join('') + '</tr></thead><tbody>';
     items.forEach(function (d) {
-      h += '<tr class="health-' + esc(d.health) + '"><td class="fw-semibold">' + esc(d.name) + (profilerLink(d) ? '<div class="small fw-normal">' + profilerLink(d) + '</div>' : '') + '</td>' + (showServer ? '<td>' + esc(d.serverName) + '</td>' : '') + '<td>' + chip(d.health) + '</td><td>' + esc(d.state) + '</td>' +
+      h += '<tr class="health-' + esc(d.health) + '">' + (canBulk() ? '<td>' + selBox(d) + '</td>' : '') + '<td class="fw-semibold">' + esc(d.name) + (profilerLink(d) ? '<div class="small fw-normal">' + profilerLink(d) + '</div>' : '') + '</td>' + (showServer ? '<td>' + esc(d.serverName) + '</td>' : '') + '<td>' + chip(d.health) + '</td><td>' + esc(d.state) + '</td>' +
         '<td class="text-end">' + fmtSize(d.sizeMb) + '</td><td class="text-end">' + fmtSize(d.dataMb) + '</td><td class="text-end">' + fmtSize(d.logMb) + '</td><td>' + esc(d.recovery || '–') + '</td><td>' + (d.compatLevel || '–') + '</td>' +
         '<td>' + (d.backupKnown === false ? '–' : ago(d.lastFull)) + '</td><td>' + (d.backupKnown === false ? '–' : ago(d.lastLog)) + '</td><td>' + (d.lastCheckDb ? ago(d.lastCheckDb) : '–') + '</td>' +
         '<td class="text-end">' + (num(d.logUsedPct) !== null ? Math.round(d.logUsedPct) + '%' : '–') + '</td><td class="small">' + esc((d.findings || []).join('; ')) + '</td></tr>';
@@ -119,6 +128,7 @@
         card('Health', '<span class="text-danger">' + c.crit + '</span> / <span class="text-warning-emphasis">' + c.warn + '</span> / <span class="text-success">' + c.ok + '</span>', 'critical / warning / healthy' + (c.ignored ? ' · ' + c.ignored + ' ignored' : '')) + '</div>';
     }
 
+    function nSel() { return all().filter(function (d) { return SEL[selKey(d)]; }).length; }
     function toolbar() {
       var counts = { '': all().length, crit: 0, warn: 0, ok: 0, ignored: 0 }; all().forEach(function (d) { counts[d.health]++; });
       $('#dbv-bar', box).innerHTML = '<input class="form-control form-control-sm" style="width:190px" id="dbv-q" placeholder="Search databases…" value="' + esc(f.q) + '">' +
@@ -126,6 +136,7 @@
         '<span class="form-check form-switch mb-0 ms-2"><input class="form-check-input" type="checkbox" id="dbv-sys"' + (f.system ? ' checked' : '') + '><label class="form-check-label small" for="dbv-sys">System DBs</label></span>' +
         '<span class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="dbv-ign"' + (f.ignored ? ' checked' : '') + '><label class="form-check-label small" for="dbv-ign">Ignored</label></span>' +
         '<span class="ms-auto d-flex gap-2"><div class="btn-group btn-group-sm"><button class="btn btn-outline-secondary no-busy' + (f.mode === 'tiles' ? ' active' : '') + '" data-mode="tiles">▦ Tiles</button><button class="btn btn-outline-secondary no-busy' + (f.mode === 'list' ? ' active' : '') + '" data-mode="list">☰ List</button></div>' +
+        (canBulk() ? '<button class="btn btn-sm btn-primary no-busy" id="dbv-bulk" title="Back up, maintain indexes, update statistics, check integrity… on every ticked database">▶ Run on selected (<span id="dbv-nsel">' + nSel() + '</span>)</button>' : '') +
         '<button class="btn btn-sm btn-outline-secondary no-busy" id="dbv-refresh" title="Read the servers again">↻</button></span>';
     }
 
@@ -164,10 +175,18 @@
       var h = e.target.closest('[data-h]'); if (h) { f.health = h.getAttribute('data-h'); toolbar(); body(); return; }
       var m = e.target.closest('[data-mode]'); if (m) { f.mode = m.getAttribute('data-mode'); try { localStorage.setItem('va-dbview', JSON.stringify({ mode: f.mode, system: f.system, ignored: f.ignored })); } catch (x) { /* ignore */ } toolbar(); body(); return; }
       var s = e.target.closest('[data-sort]'); if (s) { e.preventDefault(); var k = s.getAttribute('data-sort'); sort = { key: k, dir: sort.key === k ? -sort.dir : (k === 'name' || k === 'serverName' ? 1 : -1) }; body(); return; }
+      if (e.target.closest('#dbv-bulk')) {
+        var targets = all().filter(function (d) { return SEL[selKey(d)]; }).map(function (d) { return { targetId: d.targetId, server: d.serverName, database: d.name }; });
+        window.VABulk.open({ targets: targets, title: 'Run on ' + targets.length + ' database(s)' });
+        return;
+      }
       if (e.target.closest('#dbv-refresh')) { var b = e.target.closest('#dbv-refresh'); b.disabled = true; load(true).then(function () { b.disabled = false; }); }
     });
     box.addEventListener('input', function (e) { if (e.target.id === 'dbv-q') { f.q = e.target.value; var pos = e.target.selectionStart; body(); } });
     box.addEventListener('change', function (e) {
+      var k = e.target.getAttribute('data-dsel');
+      if (k !== null) { SEL[k] = e.target.checked; var n = $('#dbv-nsel', box); if (n) n.textContent = nSel(); return; }
+      if (e.target.hasAttribute('data-dall')) { var on = e.target.checked; visible().forEach(function (d) { if (!d.state || d.state === 'ONLINE') SEL[selKey(d)] = on; }); body(); var n2 = $('#dbv-nsel', box); if (n2) n2.textContent = nSel(); return; }
       if (e.target.id === 'dbv-sys') f.system = e.target.checked; else if (e.target.id === 'dbv-ign') f.ignored = e.target.checked; else return;
       try { localStorage.setItem('va-dbview', JSON.stringify({ mode: f.mode, system: f.system, ignored: f.ignored })); } catch (x) { /* ignore */ }
       body();
