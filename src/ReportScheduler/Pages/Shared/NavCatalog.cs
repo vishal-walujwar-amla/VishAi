@@ -136,6 +136,7 @@ public static class NavCatalog
         new("Email delivery", "SMTP or SendGrid settings and a test email.", "✉️", "/Configure", Settings, AdminOnly: true),
         new("Backup settings", "Storage accounts, retention and notification defaults.", "📦", "/Backups/Settings", Settings, AdminOnly: true),
         new("Monitor & AI settings", "Alert thresholds, AI key, model and privacy switches.", "🎛️", "/Monitor/Settings", Settings, AdminOnly: true),
+        new("Claude Desktop connector", "Ask Claude Desktop about your servers, alerts and traffic: VishAi becomes a connector, on your own Claude plan.", "🔌", "/Monitor/ClaudeDesktop", Settings, AdminOnly: true),
         new("DBA policies", "Backup schedule, disk thresholds and alert rules, with overrides per environment, server and database.", "📐", "/Dba/Policies", Settings, AdminOnly: true),
         new("DBA notifications", "Email channels, routing rules and the delivery queue with retries.", "📨", "/Dba/Notifications", Settings, AdminOnly: true, OperatorOk: true),
         new("Downloads & mobile app", "Install the VishAi mobile app on your phone: alerts, one-click fixes and VishAI. Scan a QR code or tap install.", "📱", "/Downloads", Settings),

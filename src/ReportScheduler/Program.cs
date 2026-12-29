@@ -116,7 +116,9 @@ builder.Services.AddHostedService<ReportScheduler.Services.Site24x7.Site24x7Coll
 builder.Services.AddHttpClient("claude", c => c.Timeout = TimeSpan.FromSeconds(180));
 builder.Services.AddSingleton<ClaudeClient>();
 builder.Services.AddSingleton<OtherAiClient>();
-builder.Services.AddSingleton<IClaudeClient, AiRouter>();   // Claude, Gemini or ChatGPT, by the model of the chosen service
+builder.Services.AddSingleton<IClaudeClient, AiRouter>();
+builder.Services.AddScoped<ReportScheduler.Services.Mcp.McpTokenService>();
+builder.Services.AddSingleton<ReportScheduler.Services.Mcp.InternalApi>();   // Claude Desktop connector: runs VishAi endpoints for a token's owner   // Claude, Gemini or ChatGPT, by the model of the chosen service
 builder.Services.AddSingleton<NetworkZones>();
 builder.Services.AddSingleton<MonitorTargets>();
 builder.Services.AddSingleton<MonitorService>();
@@ -462,6 +464,7 @@ ReportScheduler.Services.Profiler.ProfilerApi.MapProfilerApi(app);
 ReportScheduler.Services.ZnodeUpgrade.ZupApi.MapZnodeUpgradeApi(app);
 ReportScheduler.Services.PostMigration.PmApi.MapPostMigrationApi(app);
 app.MapMonitorApi();
+ReportScheduler.Services.Mcp.McpApi.MapMcpApi(app);
 ReportScheduler.Services.Monitoring.Traffic.TrafficApi.MapTrafficApi(app);
 ReportScheduler.Services.Monitoring.Web.WebApi.MapWebApi(app);
 ReportScheduler.Services.VishAiHost.VishAiApi.MapVishAiApi(app);

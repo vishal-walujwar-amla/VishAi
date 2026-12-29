@@ -111,6 +111,24 @@ public class TrafficGeoDb
 /// An address or range a DBA vouched for ("this is our backup server, not an attacker"): its security findings are left out of Database traffic
 /// and Website traffic. Traffic itself is still counted and shown. Created by migration "traf-004-trusted-addresses"; every change is audited.
 /// </summary>
+/// <summary>A personal access token for the Claude Desktop connector (MCP). Only the SHA-256 hash is stored; the token is shown once.</summary>
+public class McpToken
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public string UserName { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string TokenHash { get; set; } = "";
+    /// <summary>The last 4 characters, to tell tokens apart.</summary>
+    public string Hint { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+    public DateTime ExpiresUtc { get; set; }
+    public DateTime? LastUsedUtc { get; set; }
+    public int Calls { get; set; }
+    public DateTime? RevokedUtc { get; set; }
+    public string? RevokedBy { get; set; }
+}
+
 public class TrafficTrusted
 {
     public int Id { get; set; }

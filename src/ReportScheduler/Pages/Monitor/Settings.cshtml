@@ -18,6 +18,7 @@
             <form method="post">
                 <div class="mb-3">
                     <label class="form-label d-block">Which AI answers in VishAi</label>
+                    <div class="alert alert-info py-2 small">Prefer your own Claude plan over an API key? Use the <a href="/Monitor/ClaudeDesktop">Claude Desktop connector</a>: ask Claude Desktop about VishAi directly.</div>
                     <div class="text-muted small mb-2">Used by VishAI chat, the AI Query Assistant, AI tuning and the Webstore brief. Each service needs its own <b>API key</b>: being signed in to the Claude, Gemini or ChatGPT app or website cannot be used by another program.</div>
                     @if (Model.ProviderFromConfig is { } fixedP)
                     {

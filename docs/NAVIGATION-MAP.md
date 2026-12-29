@@ -39,7 +39,7 @@ make the entry visible to a custom role (any = every role).
 | Monitoring | Website traffic | `/Monitor/WebTraffic` | Every signed-in role | any |
 | Monitoring | Alerts | `/Monitor/Alerts` | Every signed-in role | any |
 | Monitoring | Database users & roles | `/Monitor/Users` | Admin | `dba.security` |
-| Monitoring | SQL Agent jobs | `/Monitor/Agents` | Admin | `view.monitor`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings` |
+| Monitoring | SQL Agent jobs | `/Monitor/Agents` | Admin | `view.monitor`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `claude.desktop` |
 | Monitoring | Site24x7 | `/Monitor/Site24x7` | Every signed-in role | any |
 | DBA Intelligence | DBA Intelligence | `/Dba` | Every signed-in role | any |
 | DBA Intelligence | DBA incidents | `/Dba/Incidents` | Every signed-in role | any |
@@ -48,7 +48,7 @@ make the entry visible to a custom role (any = every role).
 | DBA Intelligence | Maintenance windows | `/Dba/Maintenance` | Every signed-in role | any |
 | DBA Intelligence | DBA rule catalog | `/Dba/Rules` | Every signed-in role | any |
 | DBA Intelligence | DBA audit | `/Dba/Audit` | Admin, Operator | `dba.operate` |
-| Query & audit | Query Toolkit | `/Tools/Toolkit` | Admin | `view.reports`, `view.backups`, `view.servers`, `view.monitor`, `view.insights`, `view.vishai`, `view.dba`, `view.profiler`, `view.znode`, `view.scriptjobs`, `view.postmig`, `view.azstorage`, `reports.manage`, `backups.manage`, `servers.manage`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `insights.assistant`, `dba.operate`, `vishai.teach`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback`, `znode.run`, `postmig.run`, `scriptjobs.edit`, `scriptjobs.run`, `azstorage.files`, `azstorage.manage`, `azstorage.delete`, `config.manage` |
+| Query & audit | Query Toolkit | `/Tools/Toolkit` | Admin | `view.reports`, `view.backups`, `view.servers`, `view.monitor`, `view.insights`, `view.vishai`, `view.dba`, `view.profiler`, `view.znode`, `view.scriptjobs`, `view.postmig`, `view.azstorage`, `reports.manage`, `backups.manage`, `servers.manage`, `monitor.alerts`, `monitor.actions`, `dba.security`, `monitor.console`, `monitor.audit`, `monitor.tuning`, `monitor.settings`, `claude.desktop`, `insights.assistant`, `dba.operate`, `vishai.teach`, `profiler.capture`, `profiler.analyze`, `profiler.edit`, `profiler.review`, `profiler.deploy`, `profiler.rollback`, `znode.run`, `postmig.run`, `scriptjobs.edit`, `scriptjobs.run`, `azstorage.files`, `azstorage.manage`, `azstorage.delete`, `config.manage` |
 | Query & audit | Query console | `/Monitor/Console` | Admin | `monitor.console` |
 | Query & audit | Change & delete audit | `/Monitor/Changes` | Admin | `monitor.audit` |
 | Query & audit | Security investigation | `/Monitor/Investigate` | Admin | `monitor.audit` |
@@ -74,6 +74,7 @@ make the entry visible to a custom role (any = every role).
 | Settings | Email delivery | `/Configure` | Admin | `config.manage` |
 | Settings | Backup settings | `/Backups/Settings` | Admin | not grantable |
 | Settings | Monitor & AI settings | `/Monitor/Settings` | Admin | `monitor.settings` |
+| Settings | Claude Desktop connector | `/Monitor/ClaudeDesktop` | Admin | `claude.desktop` |
 | Settings | DBA policies | `/Dba/Policies` | Admin | `view.dba`, `dba.operate` |
 | Settings | DBA notifications | `/Dba/Notifications` | Admin, Operator | `dba.operate` |
 | Settings | Downloads & mobile app | `/Downloads` | Every signed-in role | any |

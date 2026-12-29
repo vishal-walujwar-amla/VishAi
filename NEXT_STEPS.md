@@ -3,6 +3,11 @@
 Session handoff file 3 of 3. Work top to bottom. Before changing anything: read the files named in a task and check they still match this description (do not rebuild what exists, do not overwrite unrelated changes). No secrets here.
 
 
+## Claude Desktop connector (2026-12-29) — connect the real Claude Desktop
+- VishAi › Settings › Claude Desktop connector: create a token, download `vishai-claude-bridge.cjs` to `%USERPROFILE%\.vishai\`, set the path on the page, copy the settings into Claude Desktop (Settings › Developer › Edit Config), restart Claude Desktop, ask "Which servers need attention?". The audit log shows `ClaudeDesktopTool` rows.
+- If Claude Desktop reports the server failed: run the bridge by hand (`node --use-system-ca <file>` with the two variables) and read its stderr; `--use-system-ca` needs Node 22.15+.
+- Rerun: `QA_SQL_SERVER='(localdb)\MSSQLLocalDB' QA_SQL_DB=VishAiTrafficQa QA_PASSWORD=<qa password> py tests/qa/qa_claude_desktop.py` with the app on the scratch database.
+
 ## AI services Gemini / ChatGPT (2026-12-29) — deploy, verify with a real key, commit
 - Deploy a fresh image. Monitor & AI settings: tick Gemini, paste a key from aistudio.google.com (billing on for its Cloud project), Save, Test connection = "Connected to Gemini (Google)". Same for ChatGPT with a platform.openai.com key. Ask VishAI something: the answer footer names the service.
 - Rerun: `QA_SQL_SERVER='(localdb)\MSSQLLocalDB' QA_SQL_DB=VishAiTrafficQa QA_PASSWORD=<qa password> py tests/qa/qa_ai_providers.py` with the app on the scratch database and `Ai__GeminiBaseUrl`/`Ai__OpenAiBaseUrl` = http://127.0.0.1:5198.

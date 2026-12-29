@@ -893,6 +893,26 @@ public static class DbaMigrations
                 CreatedUtc DATETIME2 NOT NULL);
             """,
         }),
+        new("mcp-001-access-tokens", "Personal access tokens for the Claude Desktop connector (only a SHA-256 hash of each token is stored)", new[]
+        {
+            """
+            IF OBJECT_ID('rpt.McpTokens') IS NULL
+            CREATE TABLE rpt.McpTokens (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_McpTokens PRIMARY KEY,
+                UserId INT NOT NULL,
+                UserName NVARCHAR(100) NOT NULL,
+                Name NVARCHAR(80) NOT NULL,
+                TokenHash CHAR(64) NOT NULL CONSTRAINT UQ_McpTokens_Hash UNIQUE,
+                Hint NVARCHAR(12) NOT NULL,
+                CreatedUtc DATETIME2 NOT NULL,
+                ExpiresUtc DATETIME2 NOT NULL,
+                LastUsedUtc DATETIME2 NULL,
+                Calls INT NOT NULL CONSTRAINT DF_McpTokens_Calls DEFAULT 0,
+                RevokedUtc DATETIME2 NULL,
+                RevokedBy NVARCHAR(100) NULL);
+            """,
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_McpTokens_User' AND object_id = OBJECT_ID('rpt.McpTokens')) CREATE INDEX IX_McpTokens_User ON rpt.McpTokens (UserId);",
+        }),
     };
 
     /// <summary>

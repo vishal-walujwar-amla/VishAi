@@ -1,0 +1,93 @@
+@page
+@{ ViewData["Title"] = "Claude Desktop connector"; }
+
+<div id="cd-root" class="cd" data-no-filter>
+    <div class="mb-3">
+        <div class="small"><a asp-page="/Monitor/Settings">← Monitor &amp; AI settings</a></div>
+        <h3 class="mb-0">Claude Desktop connector</h3>
+        <div class="text-muted small">Ask Claude Desktop about your servers, alerts, CPU, traffic and webstores. VishAi becomes a connector inside Claude Desktop, so the questions run on <b>your own Claude plan</b>: no API key in VishAi.</div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-xl-7">
+            <div class="card p-3 mb-3">
+                <h5 class="mb-2">1. Create a personal token</h5>
+                <div class="small text-muted mb-2">The token lets Claude Desktop act as <b>you</b>, with your VishAi rights. It is shown once; VishAi keeps only a fingerprint. Revoke it here at any time.</div>
+                <form id="cd-new" class="row g-2 align-items-end" autocomplete="off">
+                    <div class="col-sm-6"><label class="form-label small mb-1" for="cd-name">Name</label><input id="cd-name" class="form-control" maxlength="80" placeholder="Claude Desktop on my laptop" required /></div>
+                    <div class="col-sm-3"><label class="form-label small mb-1" for="cd-days">Valid for</label>
+                        <select id="cd-days" class="form-select"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></div>
+                    <div class="col-sm-3"><button class="btn btn-primary w-100" type="submit">Create token</button></div>
+                </form>
+                <div id="cd-msg" class="small mt-2" role="status"></div>
+                <div id="cd-once" class="cd-once mt-2" hidden>
+                    <div class="alert alert-warning py-2 small mb-2"><b>Copy this token now.</b> It will not be shown again. It is already filled into the settings below.</div>
+                    <div class="input-group"><input id="cd-token" class="form-control font-monospace" readonly /><button class="btn btn-outline-secondary no-busy" type="button" data-copy="#cd-token">Copy</button></div>
+                </div>
+            </div>
+
+            <div class="card p-3 mb-3">
+                <h5 class="mb-2">2. Download the bridge</h5>
+                <div class="small text-muted mb-2">A small script (no dependencies) that Claude Desktop starts to reach VishAi on this PC. It needs <a href="https://nodejs.org" target="_blank" rel="noopener noreferrer">Node.js</a> 22.15 or newer.</div>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <a class="btn btn-outline-primary" href="/api/mcp/bridge.cjs" download="vishai-claude-bridge.cjs">⬇ Download vishai-claude-bridge.cjs</a>
+                    <span class="small text-muted">Save it, for example, as <code>C:\Users\&lt;you&gt;\.vishai\vishai-claude-bridge.cjs</code>.</span>
+                </div>
+            </div>
+
+            <div class="card p-3 mb-3">
+                <h5 class="mb-2">3. Add VishAi to Claude Desktop</h5>
+                <ol class="small mb-2 ps-3">
+                    <li>In Claude Desktop open <b>Settings › Developer › Edit Config</b>. It opens <code>claude_desktop_config.json</code>.</li>
+                    <li>Put the block below in it (merge it into <code>mcpServers</code> if the file already has other servers) and save.</li>
+                    <li>Quit Claude Desktop completely (tray icon › Quit) and start it again. <b>vishai</b> appears under the tools (🔨) button.</li>
+                </ol>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-7"><label class="form-label small mb-1" for="cd-path">Where you saved the bridge</label><input id="cd-path" class="form-control font-monospace" value="C:\Users\YOU\.vishai\vishai-claude-bridge.cjs" /></div>
+                    <div class="col-md-5"><label class="form-label small mb-1" for="cd-url">VishAi address</label><input id="cd-url" class="form-control font-monospace" /></div>
+                </div>
+                <pre id="cd-config" class="cd-config small mb-2"></pre>
+                <div class="d-flex gap-2 align-items-center flex-wrap">
+                    <button class="btn btn-outline-secondary btn-sm no-busy" type="button" data-copy="#cd-config">Copy settings</button>
+                    <span class="small text-muted">The token is stored in Claude Desktop's settings file on this PC. Anyone who can read that file can use it until you revoke it.</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-5">
+            <div class="card p-3 mb-3">
+                <h5 class="mb-2">What Claude can do</h5>
+                <ul class="small mb-2 ps-3">
+                    <li><b>Read only.</b> Every tool reads, with your VishAi rights. Queries run read-only in a rolled-back transaction.</li>
+                    <li><b>No changes.</b> Fixes come back as proposed T-SQL; you apply them in VishAi (preview, Allow changes, audit).</li>
+                    <li><b>Audited.</b> Every call is written to the audit log as <code>ClaudeDesktopTool</code>.</li>
+                    <li><b>Your data goes to Claude</b> under your claude.ai plan. On a personal plan check <i>Settings › Privacy</i> in Claude; Team and Enterprise plans do not train on your chats.</li>
+                </ul>
+                <details class="small"><summary>Tools (<span id="cd-ntools">…</span>)</summary><ul id="cd-tools" class="mt-2 ps-3 mb-0"></ul></details>
+            </div>
+
+            <div class="card p-3 mb-3">
+                <h5 class="mb-2">Try asking Claude</h5>
+                <ul class="small mb-0 ps-3">
+                    <li>Which servers need attention right now, and why?</li>
+                    <li>Explain the open alerts on the busiest server and what the fix would be.</li>
+                    <li>What is using the CPU of wbst_klrt_pr?</li>
+                    <li>Any suspicious connections or pain points in database traffic today?</li>
+                    <li>Which databases have late backups or missing indexes?</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <div class="card p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+            <h5 class="mb-0">Tokens</h5>
+            <label class="form-check small mb-0" id="cd-all-box" hidden><input type="checkbox" class="form-check-input" id="cd-all" /> Show everyone's tokens</label>
+        </div>
+        <div id="cd-list"><div class="text-muted small">Loading…</div></div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/claude-desktop.js" asp-append-version="true"></script>
+}

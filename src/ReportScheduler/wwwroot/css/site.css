@@ -454,3 +454,6 @@ main .table-responsive, main .va-scroll { max-width: 100%; overflow-x: auto; }
 #ai-card .ai-prov { min-width: 12rem; color: var(--bs-body-color); background: var(--bs-body-bg); border-color: var(--bs-border-color); }
 #ai-card .ai-prov:hover { background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
 #ai-card .ai-prov.active { background: var(--bs-tertiary-bg); color: var(--bs-body-color); border: 2px solid var(--bs-primary); }
+
+/* Claude Desktop connector page (theme variables only) */
+.cd .cd-config { background: var(--bs-tertiary-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); border-radius: .375rem; padding: .75rem; white-space: pre-wrap; word-break: break-all; max-height: 22rem; overflow: auto; }
