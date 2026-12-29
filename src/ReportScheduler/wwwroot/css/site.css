@@ -423,3 +423,29 @@ main .table-responsive, main .va-scroll { max-width: 100%; overflow-x: auto; }
 
 /* A server picker with a long server name must not widen the page on a phone. */
 .va-sel-fit { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+
+/* Command center: arranging servers between groups (command.js) */
+.cc-arranging .srv-tile { cursor: grab; }
+.cc-arranging .srv-tile a, .cc-arranging .srv-tile .stretched-link::after { pointer-events: none; }
+.cc-arranging .srv-tile .cc-pick { position: relative; z-index: 2; pointer-events: auto; }
+.cc-arranging .srv-tile.cc-picked { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
+.cc-arranging details.cc-group { border: 1px dashed transparent; border-radius: .5rem; padding: .25rem; }
+.cc-arranging details.cc-group.cc-drop-hot, .cc-newgroup.cc-drop-hot { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+.cc-newgroup { border: 2px dashed var(--bs-border-color); background: var(--bs-body-bg); color: var(--bs-secondary-color); }
+.cc-selbar { position: sticky; top: .5rem; z-index: 20; background: var(--bs-body-bg); }
+
+/* Pain points (traffic-rca.js) on Database traffic and Website traffic: theme colours only. */
+.va-rca .card-header { background: var(--bs-tertiary-bg); }
+.va-rca-item { border: 1px solid var(--bs-border-color); border-left: 5px solid var(--bs-secondary-color); border-radius: .4rem; padding: .5rem .65rem; margin-bottom: .5rem; background: var(--bs-body-bg); }
+.va-rca-item.va-rca-crit { border-left-color: var(--bs-danger); }
+.va-rca-item.va-rca-warn { border-left-color: var(--bs-warning); }
+.va-rca-item.va-rca-info { border-left-color: var(--bs-info); }
+.va-rca-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+.va-rca-what { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.va-rca-acts { display: flex; flex-wrap: wrap; gap: .35rem; }
+.va-rca-chip { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; padding: .15rem .45rem; border-radius: .3rem; background: var(--bs-secondary-bg); color: var(--bs-body-color); white-space: nowrap; }
+.va-rca-crit .va-rca-chip { background: var(--bs-danger); color: #fff; }
+.va-rca-warn .va-rca-chip { background: var(--bs-warning); color: #212529; }
+.va-rca-more { margin-top: .5rem; padding-top: .5rem; border-top: 1px dashed var(--bs-border-color); }
+.va-rca-sql pre { background: var(--bs-tertiary-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); border-radius: .3rem; padding: .5rem; font-size: .78rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.va-rca-clear { display: flex; gap: .75rem; align-items: flex-start; padding: .5rem; }

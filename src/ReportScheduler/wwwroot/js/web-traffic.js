@@ -166,7 +166,7 @@
     busy = true;
     $('wt-updated').textContent = 'Loading…';
     api('/api/monitor/web?' + query() + (fresh ? '&fresh=true' : ''), { vaLabel: 'Adding up website traffic' }).then(function (j) {
-      D.data = j.report; D.at = j.generatedUtc; $('wt-notices').innerHTML = ''; render();
+      D.data = j.report; D.at = j.generatedUtc; D.trusted = j.trustedFindings || 0; $('wt-notices').innerHTML = ''; render();
     }).catch(function (e) {
       $('wt-notices').innerHTML = '<div class="alert alert-warning small">Could not load the website traffic: ' + esc(e.message) + (D.data ? ' The figures below are from the last load.' : '') + '</div>';
     }).then(function () {
@@ -177,8 +177,18 @@
   function schedule() { clearInterval(timer); timer = setInterval(function () { if (!document.hidden && !document.querySelector('.modal.show')) load(false); }, 60000); }
 
   // ------------------------------------------------------------------ render
+  // Pain points of the webstore databases (traffic-rca.js) and the website findings that are not on the trusted list.
+  function renderRca() {
+    var el = $('wt-rca'); if (!el || !window.VARca) return;
+    if (!el._rca) window.VARca.mount(el, { scope: 'webstores', canEdit: canEdit, onTrusted: function () { load(true); } });
+    var f = D.data ? D.data.findings : [];
+    window.VARca.refresh(el, { trusted: D.trusted || 0, threats: f.map(function (x) {
+      return { id: x.id, severity: x.severity, title: x.title + (x.domain ? ' · ' + x.domain : ''), detail: x.detail, advice: x.advice, evidence: x.evidence, addr: x.ip, server: x.domain || '', database: '' };
+    }) });
+  }
   function render() {
     TIPS = [];
+    renderRca();
     renderSetup();
     renderPick();
     var d = D.data;
@@ -338,7 +348,7 @@
       var p = LL[s.id]; if (!p) return;
       var b = badSite[s.id];
       if (threatsOnly && !b) return;
-      model.servers.push({ id: s.id, name: s.domain, lon: p[0], lat: p[1], prio: 100 - i, bad: b ? b.severity : null, dim: !s.totals.req, halo: 0,
+      model.servers.push({ id: s.id, name: s.domain, lon: p[0], lat: p[1], prio: 100 - i, bad: b ? b.severity : null, dim: !s.totals.req, quiet: !s.totals.req && !b, halo: 0,
         sub: s.client + (s.totals.req ? ' · ' + mx.fmt(val(s.totals)) + ' ' + mx.n.toLowerCase() : ' · no traffic'),
         tip: '<div class="h">🛒 ' + esc(s.domain) + '</div><div class="text-muted mb-1">' + esc(s.client) + (s.database ? ' · ' + esc(s.database) : '') + '<br>' + esc((siteWhere(s) || {}).label || '') + '</div>' + (s.totals.req ? tipRows(s.totals) : '<div>No traffic in this period.</div>') +
           (b ? '<div class="mt-1">' + sev(b.severity) + ' ' + esc(b.title) + '</div>' : '') + '<div class="text-muted small mt-1">Click to show only this webstore.</div>' });
@@ -424,6 +434,7 @@
           '<span class="text-muted small">' + esc(x.domain || '') + '</span><span class="ms-auto small text-muted text-nowrap">' + esc(ago(x.lastUtc)) + ' · ' + esc(num(x.count)) + '×</span></div>' +
           '<div class="small mt-1">' + esc(x.detail) + '</div>' +
           '<div class="small mt-1 d-flex flex-wrap gap-3">' + (x.ip ? '<span>Address: ' + ipBtn(x.ip) + (x.placeLabel || x.iso ? ' <span class="text-muted">' + esc(x.placeLabel || countryName(x.iso)) + '</span>' : '') + '</span>' : '') +
+          (x.ip && canEdit && window.VARca ? '<button type="button" class="btn btn-sm btn-outline-success py-0" data-trust-addr="' + esc(x.ip) + '" title="This machine is known and safe: leave its findings out from now on">✓ Trust</button>' : '') +
           '<span class="text-muted">' + esc(x.tag) + '</span><span class="text-muted">' + esc(when(x.firstUtc)) + ' – ' + esc(when(x.lastUtc)) + '</span></div>' +
           (x.evidence && x.evidence.length ? '<ul class="small mb-0 mt-1 wt-evidence">' + x.evidence.map(function (e) { return '<li><code>' + esc(e) + '</code></li>'; }).join('') + '</ul>' : '') +
           '<details class="small mt-1"><summary>What to do</summary><div class="mt-1">' + esc(x.advice) + '</div></details></div>';
@@ -607,6 +618,7 @@
 
   // ------------------------------------------------------------------ events
   root.addEventListener('click', function (e) {
+    var tr = e.target.closest('[data-trust-addr]'); if (tr) { window.VARca.manage({ canEdit: true, addr: tr.getAttribute('data-trust-addr'), onChange: function () { load(true); } }); return; }
     var t = e.target;
     var b;
     if ((b = t.closest('[data-range]'))) { S.range = b.getAttribute('data-range'); save(); buildFilters(); load(false); return; }

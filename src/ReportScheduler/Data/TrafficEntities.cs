@@ -106,3 +106,18 @@ public class TrafficGeoDb
     public string? UpdatedBy { get; set; }
     public DateTime UpdatedUtc { get; set; }
 }
+
+/// <summary>
+/// An address or range a DBA vouched for ("this is our backup server, not an attacker"): its security findings are left out of Database traffic
+/// and Website traffic. Traffic itself is still counted and shown. Created by migration "traf-004-trusted-addresses"; every change is audited.
+/// </summary>
+public class TrafficTrusted
+{
+    public int Id { get; set; }
+    /// <summary>Normalised CIDR; a single address is stored as /32 (or /128).</summary>
+    public string Cidr { get; set; } = "";
+    /// <summary>Why it is trusted, in the DBA's words (required).</summary>
+    public string Note { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedUtc { get; set; }
+}

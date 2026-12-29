@@ -5,6 +5,23 @@ No secrets in this file.
 
 
 
+## 2026-12-29 Traffic pain points, trusted addresses, Create index (not deployed, not committed)
+- Done: pain points card on Database traffic and Website traffic (`TrafficRca`, `/api/monitor/traffic/rca`, `traffic-rca.js`); collector records idle time and open transactions; trusted addresses (`rpt.TrafficTrusted`, migration `traf-004`, audited) drop findings on both pages; ✓ Trust on findings; stacked "Search this table" boxes fixed in `va-nav.js`; Create index on the server page's Missing indexes rows; dark outline success/danger buttons readable.
+- Tests: `TrafficRcaTests` + traffic/web/webstore suites 237/237 (LocalDB included). Browser: `qa_traffic_rca` 32/32, `qa_traffic` 88/88, `qa_web_traffic` 40/40, `qa_webstore_health` 21/21, themes on Traffic/WebTraffic/Instance 10/10.
+- Not verified against live production traffic; pool and pile-up thresholds are judgement calls (`TrafficRca` constants).
+
+## 2026-12-28 Website traffic: Webstore health + VishAI brief (deployed, not committed)
+- New card at the top of `/Monitor/WebTraffic` (`webstore-health.js`, `Services/Monitoring/Web/WebstoreHealth.cs`): every production webstore (WebSites grouped per server + database) with its database load from the Database traffic collector (`rpt.TrafficHourly` inside the roll-up span, `rpt.TrafficBuckets` outside, `wbst[_]%` only, 8 days): last hour vs its usual (median of the same hour on earlier days), 24 h sparkline with the usual line, CPU per 1000 requests vs usual, peak sessions, client machines (new ones marked). Works without any Cloudflare/log/GA source.
+- `WebstoreJudge.Assess` (pure, 13 tests): down (usually ≥ 50 req/h, under 5% now), drop (3 h under 40%), spike (≥ 500 and 3× usual), CPU per request 2.5× usual (≥ 1 CPU minute in 3 h), new client machine (≥ 100 req, ≥ 2 days history), server offline/VPN, no data.
+- `GET /api/monitor/web/health` (60 s shared cache, Heavy rate limit); `POST /api/monitor/web/health/ai` (Admin / `monitor.settings`, AI rate limit, 10 min cache, audited `WebstoreBrief`): Claude gets only aggregates and finding titles (no machine names, no SQL, `AiScrub.Secrets`); no API key or a failed call = rule-based summary.
+- Globe: webstores without traffic are a small dot without a label (`quiet`), so the map is no longer a wall of "no traffic".
+- Browser `tests/qa/qa_webstore_health.py` 21/21 (plants server id 990001), `qa_web_traffic` 40/40, `qa_themes` on the page 10/10.
+
+## 2026-12-28 Command center: arrange servers and regroup them (deployed, not committed)
+- "⇄ Arrange servers" on the Command center (administrators and custom roles with `monitor.settings`; `data-can-move` from `NavCatalog.CanCall(POST /api/monitor/servers/move)`): drag a tile onto another group (moves it), within its group (reorders, saved by `VATiles`), or onto "＋ New group"; tick several and use "Move to"; ▲▼ reorder groups (saved per user in prefs `command-group-order` + localStorage `va-cc-gorder`); ✎ renames a group for all its servers. Grouped by Network (VPN), Move to sets the server's network by hand (`NetworkZoneAuto = 0`).
+- `ServerGroupsApi.cs`: `POST /api/monitor/servers/move` (≤ 500 ids, group or zone, audited `ServerGroupChanged`, FleetState updated at once) and `POST /api/monitor/groups/rename` (audited `ServerGroupRenamed`). Rights `TrafficRights.CanEdit`; prefixes added to `monitor.settings` in `Permissions.cs`; Viewer/Operator refused by the existing non-GET rule.
+- Tests: `ServerGroupsTests` + navigation/permission set 97/97; browser `tests/qa/qa_arrange.py` 19/19 (fires HTML5 drag events itself: Playwright's mouse drag did not always start one); `qa_themes` on /Monitor 10/10.
+
 ## 2026-12-28 Database CPU drill-down; EST/CST network zones (VPN)
 - CPU & activity dialog on every database tile (`/api/monitor/dbcpu`, `db-cpu.js`): running requests, CPU history, top CPU queries, waits, verdict with steps; Kill for those allowed. Azure SQL (per database, master fallback) and SQL Server (server CPU + database share).
 - Network zones: detected from each server's time zone (EST/CST/...), or set on the server form; a zone whose servers all stop answering is "not connected (VPN)": state `vpn`, no offline alerts, one line on the Command center (servers hidden, Show them, Group by: Network), Dashboard figure, and every monitoring connection to it fails at once with the reason.
@@ -394,19 +411,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-28 17:29 build: Build succeeded. | 0 Error(s)
-- 2026-12-28 17:29 tests (FullyQualifiedName~DatabaseCpu|FullyQualifiedName~NetworkZones): Passed!  - Failed:     0, Passed:    22, Skipped:     0, Total:    22, Duration: 13 s - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-29 18:50 build: Build succeeded. | 0 Error(s)
+- 2026-12-29 18:50 tests (FullyQualifiedName~TrafficRca|FullyQualifiedName~TrafficTests): Passed!  - Failed:     0, Passed:    86, Skipped:     0, Total:    86, Duration: 606 ms - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\qa\qa_cpu_vpn.py (2026-12-28 17:24)
-  - src\ReportScheduler\wwwroot\js\db-cpu.js (2026-12-28 17:24)
-  - tests\ReportScheduler.Tests\NetworkZonesTests.cs (2026-12-28 17:04)
-  - src\ReportScheduler\Pages\Databases\Edit.cshtml (2026-12-28 17:03)
-  - src\ReportScheduler\Pages\Databases\Edit.cshtml.cs (2026-12-28 17:03)
-  - src\ReportScheduler\wwwroot\js\command.js (2026-12-28 17:02)
-  - src\ReportScheduler\wwwroot\css\site.css (2026-12-28 17:01)
-  - src\ReportScheduler\wwwroot\js\monitor.js (2026-12-28 17:01)
-  - src\ReportScheduler\wwwroot\js\dashboard.js (2026-12-28 17:01)
-  - src\ReportScheduler\Services\Monitoring\MonitorApi.cs (2026-12-28 17:01)
-  - src\ReportScheduler\Services\DashboardApi.cs (2026-12-28 17:01)
-  - src\ReportScheduler\Services\Monitoring\NetworkZones.cs (2026-12-28 17:00)
+  - tests\qa\qa_traffic_rca.py (2026-12-29 18:47)
+  - src\ReportScheduler\wwwroot\js\va-nav.js (2026-12-29 18:47)
+  - src\ReportScheduler\wwwroot\css\themes.css (2026-12-29 18:36)
+  - tests\qa\qa_traffic.py (2026-12-29 18:35)
+  - src\ReportScheduler\wwwroot\js\traffic-rca.js (2026-12-29 18:22)
+  - tests\ReportScheduler.Tests\TrafficRcaTests.cs (2026-12-29 18:12)
+  - src\ReportScheduler\wwwroot\css\site.css (2026-12-29 18:11)
+  - src\ReportScheduler\wwwroot\js\web-traffic.js (2026-12-29 18:10)
+  - src\ReportScheduler\Pages\Monitor\WebTraffic.cshtml (2026-12-29 18:10)
+  - src\ReportScheduler\wwwroot\js\traffic.js (2026-12-29 18:09)
+  - src\ReportScheduler\Pages\Monitor\Traffic.cshtml (2026-12-29 18:09)
+  - src\ReportScheduler\Services\Monitoring\Web\WebApi.cs (2026-12-29 18:06)
 <!-- HANDOFF:VERIFY:END -->

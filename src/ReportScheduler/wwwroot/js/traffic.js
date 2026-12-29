@@ -490,8 +490,20 @@
   function render() {
     TIPS = [];
     var d = S.data; if (!d) return;
-    renderNotices(); renderSecBar(); renderKpis(); loadLive(); renderHosts(); renderMap(); renderStory(); renderSideDbs(); renderSources(); renderSideThreats(); renderSecurity();
+    renderNotices(); renderRca(); renderSecBar(); renderKpis(); loadLive(); renderHosts(); renderMap(); renderStory(); renderSideDbs(); renderSources(); renderSideThreats(); renderSecurity();
     renderTimeline(); renderRegions(); renderSankey(); renderBars(); renderClients();
+  }
+
+  // ------------------------------------------------------------------ pain points (traffic-rca.js): what to fix first, then trusted addresses
+  function renderRca() {
+    var el = $('trf-rca'); if (!el || !window.VARca) return;
+    if (!el._rca) window.VARca.mount(el, { canEdit: !!(S.cfg && S.cfg.canEdit), onAnalyse: openAnalysis, onFocus: focusDatabase, onTrusted: function () { load(true); } });
+    el._rca.opts.canEdit = !!(S.cfg && S.cfg.canEdit);
+    var th = threats().map(function (t) {
+      return { id: t.id, severity: t.severity, title: t.title, detail: t.detail, advice: t.advice, evidence: t.evidence, addr: t.addr, targetId: t.targetId,
+        server: t.targetId !== null && t.targetId !== undefined ? serverName(t.targetId) : '', database: t.database, login: t.login, program: t.program, analysable: analysable(t) };
+    });
+    window.VARca.refresh(el, { hide: S.hide, threats: th, trusted: (S.data.security || {}).trusted || 0 });
   }
 
   // ------------------------------------------------------------------ open connections now (last poll of each server)
@@ -1262,6 +1274,7 @@
         '<td class="small text-nowrap" data-label="Last seen" title="' + esc(when(t.lastUtc)) + '">' + esc(ago(t.lastUtc)) + '</td><td class="text-end small" data-label="Count">' + fmtNum(t.count) + '</td>' +
         '<td class="text-nowrap text-end trf-sec-actions">' + (analysable(t) ? '<button type="button" class="btn btn-sm btn-primary" data-analyse="' + esc(t.id) + '" title="What moved, which statements and tables, who is connected now, what the login may read">🔎 Analyse</button> ' : '') +
           '<button type="button" class="btn btn-sm btn-outline-secondary" data-toggle-threat="' + esc(t.id) + '" aria-expanded="' + open + '">' + (open ? 'Hide' : 'What to do') + '</button>' +
+        (canEdit && t.addr && window.VARca ? ' <button type="button" class="btn btn-sm btn-outline-success" data-trust-addr="' + esc(t.addr) + '" title="This machine is known and safe: leave its findings out from now on">✓ Trust</button>' : '') +
         (canEdit && t.canBlock && !blockedNetwork(t.addr) && t.placeKind !== 'local' ? ' <button type="button" class="btn btn-sm btn-outline-danger" data-block="' + esc(t.id) + '" title="Mark this address as blocked: any further traffic or sign-in from it is a critical finding">🚫 Block</button>' : '') + '</td></tr>';
       if (open) h += '<tr class="trf-sec-more"><td class="trf-sec-pad"></td><td colspan="8"><div class="trf-advice"><strong>What to do:</strong> ' + esc(t.advice) + '</div>' +
         (t.evidence && t.evidence.length ? '<ul class="small mb-1 mt-1">' + t.evidence.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') +
@@ -1284,6 +1297,7 @@
     var tg = e.target.closest('[data-toggle-threat]'); if (tg) { var id = tg.getAttribute('data-toggle-threat'); S.open[id] = !S.open[id]; renderSecurity(); return; }
     var ot = e.target.closest('[data-open-threat]');
     if (ot) { var th = threats().find(function (x) { return x.id === ot.getAttribute('data-open-threat'); }); if (th) { S.open[th.id] = true; S.sev = 'all'; renderSecurity(); var r = $('trf-security').querySelector('[data-threat="' + CSS.escape(th.id) + '"]'); if (r) { r.scrollIntoView({ behavior: 'smooth', block: 'center' }); r.classList.add('trf-flash'); setTimeout(function () { r.classList.remove('trf-flash'); }, 1600); } } return; }
+    var tr = e.target.closest('[data-trust-addr]'); if (tr) { window.VARca.manage({ canEdit: true, addr: tr.getAttribute('data-trust-addr'), onChange: function () { load(true); } }); return; }
     var bl = e.target.closest('[data-block]'); if (bl) { blockAddress(threats().find(function (x) { return x.id === bl.getAttribute('data-block'); }), bl); return; }
     var an = e.target.closest('[data-analyse]'); if (an) { openAnalysis(threats().find(function (x) { return x.id === an.getAttribute('data-analyse'); })); }
   });

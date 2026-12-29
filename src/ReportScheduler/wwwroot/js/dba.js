@@ -255,10 +255,28 @@
   // One-click buttons on panel rows
   // ====================================================================================================================
   function btn(key, label, prefill, cls) { return '<button class="btn btn-sm ' + (cls || 'btn-outline-primary') + ' py-0 no-busy" data-act="' + esc(key) + '" data-prefill=\'' + esc(JSON.stringify(prefill || {})) + '\'>' + esc(label) + '</button> '; }
+  function splitName(text) {
+    var out = [], i = 0, t = String(text);
+    while (i < t.length) {
+      if (t[i] === '.') { i++; continue; }
+      if (t[i] !== '[') return [];
+      var j = i + 1, name = '';
+      while (j < t.length) { if (t[j] === ']') { if (t[j + 1] === ']') { name += ']'; j += 2; continue; } break; } name += t[j++]; }
+      if (j >= t.length) return [];
+      out.push(name); i = j + 1;
+    }
+    return out;
+  }
   function rowActions(panel, cols, row, meta) {
     function v(c) { var i = cols.indexOf(c); return i < 0 ? null : row[i]; }
     switch (panel) {
       case 'indexFragmentation': return btn('index_rebuild', 'Rebuild', { schema: v('schema_name'), table: v('table_name'), index: v('index_name') }) + btn('index_reorganize', 'Reorganize', { schema: v('schema_name'), table: v('table_name'), index: v('index_name') }, 'btn-outline-secondary');
+      case 'missingIndexes': {
+        // table_name is "[db].[schema].[table]" (']' inside a name is doubled). Key = equality then inequality columns, as SQL Server advises.
+        var parts = splitName(v('table_name') || ''); if (parts.length < 2) return '';
+        var key = [v('equality_columns'), v('inequality_columns')].filter(function (x) { return x; }).join(', ');
+        return key ? btn('index_create', 'Create index', { database: v('database_name') || (parts.length === 3 ? parts[0] : undefined), schema: parts[parts.length - 2], table: parts[parts.length - 1], columns: key, include: v('included_columns') || '' }) : '';
+      }
       case 'statistics': case 'tableSizes': return btn('update_statistics', 'Update stats', { schema: v('schema_name'), table: v('table_name'), stats: v('stats_name') });
       case 'databases': case 'databaseOptions': case 'backupHistory': { var dn = v('database_name') || v('name'); return dn ? btn('backup', 'Backup', { database: dn }) + btn('checkdb', 'CheckDB', { database: dn }, 'btn-outline-secondary') : ''; }
       case 'databaseFiles': return btn('grow_file', 'Grow', { file: v('logical_name') }) + btn('autogrowth', 'Autogrowth', { file: v('logical_name') }, 'btn-outline-secondary') + btn('shrink_file', 'Shrink', { file: v('logical_name') }, 'btn-outline-warning');

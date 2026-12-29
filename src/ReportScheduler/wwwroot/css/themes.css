@@ -75,6 +75,8 @@
 [data-bs-theme="dark"] .btn-outline-secondary { --bs-btn-color: #c3cad1; --bs-btn-border-color: #6c757d; }
 [data-bs-theme="dark"] .btn-outline-primary { --bs-btn-color: #8bb9fe; --bs-btn-border-color: #3d8bfd; }
 [data-bs-theme="dark"] .btn-outline-dark { --bs-btn-color: var(--bs-body-color); --bs-btn-border-color: var(--bs-border-color); }
+[data-bs-theme="dark"] .btn-outline-success { --bs-btn-color: #75b798; --bs-btn-border-color: #479f76; }
+[data-bs-theme="dark"] .btn-outline-danger { --bs-btn-color: #ea868f; --bs-btn-border-color: #e35d6a; }
 
 /* App panels drawn with fixed light colours: same idea, per class. */
 [data-bs-theme="dark"] .status-Failed { background: rgba(239, 68, 68, .18); color: #fca5a5; }

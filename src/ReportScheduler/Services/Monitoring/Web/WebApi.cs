@@ -17,8 +17,21 @@ namespace ReportScheduler.Services.Monitoring.Web;
 public static class WebApi
 {
     public const string PagePath = "/Monitor/WebTraffic";
+
+    /// <summary>Findings whose address a DBA marked as trusted (Database traffic › Trusted addresses) are left out.</summary>
+    private static async Task<(List<WebFindingDto> Kept, int Trusted)> TrustedAsync(HttpContext http, List<WebFindingDto> findings, CancellationToken ct)
+    {
+        var ranges = await TrafficTrust.GetAsync(http.RequestServices.GetRequiredService<AppDbContext>(), ct);
+        if (ranges.Count == 0) return (findings, 0);
+        var kept = findings.Where(x => TrafficTrust.Covering(ranges, x.Ip) is null).ToList();
+        return (kept, findings.Count - kept.Count);
+    }
+
     private static readonly SharedResultCache<WebReportDto> Cache = new(TimeSpan.FromSeconds(60));
     private static readonly SemaphoreSlim ReportGate = new(3, 3);
+    private static readonly SharedResultCache<WebstoreHealthReport> HealthCache = new(TimeSpan.FromSeconds(60));
+    private static readonly SharedResultCache<BriefDto> BriefCache = new(TimeSpan.FromMinutes(10));
+    public sealed record BriefDto(string Text, bool Ai, string? Model, string? Note, DateTime Utc);
 
     public static void MapWebApi(this WebApplication app)
     {
@@ -49,7 +62,9 @@ public static class WebApi
                     }
                     finally { ReportGate.Release(); }
                 }, ct);
-                return Results.Ok(new { report, generatedUtc = at });
+                // Trusted addresses are applied after the shared result, so vouching for one takes effect at once.
+                var (kept, trusted) = await TrustedAsync(http, report.Findings, ct);
+                return Results.Ok(new { report = trusted == 0 ? report : report with { Findings = kept }, trustedFindings = trusted, generatedUtc = at });
             }
             catch (Exception ex) when (ex is TimeoutException || (ex is Microsoft.Data.SqlClient.SqlException se && se.Number == -2))
             {
@@ -93,6 +108,31 @@ public static class WebApi
             });
         });
 
+        // Webstore health: what each webstore does to its database (Database traffic collector), no web source needed.
+        api.MapGet("/health", async (bool? fresh, IServiceScopeFactory scopes, CancellationToken ct) =>
+        {
+            try
+            {
+                var (report, at) = await HealthCache.GetAsync("all", fresh == true, () => ReadHealthAsync(scopes), ct);
+                return Results.Ok(new { report, generatedUtc = at });
+            }
+            catch (Exception ex) when (ex is TimeoutException || (ex is Microsoft.Data.SqlClient.SqlException se && se.Number == -2))
+            {
+                return Results.Json(new { error = "The application database did not answer in time. Try again in a minute." }, statusCode: 503);
+            }
+        });
+        // The VishAI brief (administrators and "Alert and AI settings", like every write here: it spends API credit). Aggregates only.
+        api.MapPost("/health/ai", async (HttpContext http, bool? fresh, IServiceScopeFactory scopes, Ai.AiConfig ai, Ai.IClaudeClient claude, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var (brief, _) = await BriefCache.GetAsync("all", fresh == true, async () =>
+            {
+                var (report, _) = await HealthCache.GetAsync("all", false, () => ReadHealthAsync(scopes), CancellationToken.None);
+                var (text, isAi, model, note) = await WebstoreBrief.WriteAsync(report, ai, claude, CancellationToken.None);
+                await audit.WriteAsync(http.User.Identity?.Name ?? "?", null, null, "WebstoreBrief", null, true, 0, isAi ? "VishAI brief of " + report.Stores + " webstores (" + model + ")" : "rule-based brief: " + note);
+                return new BriefDto(text, isAi, model, note, DateTime.UtcNow);
+            }, ct);
+            return Results.Ok(brief);
+        });
         api.MapGet("/visitor", async (HttpContext http, string ip, string? range, string? sites, AppDbContext db, CancellationToken ct) =>
         {
             var a = WebAddresses.Clean(ip);
@@ -106,7 +146,7 @@ public static class WebApi
             var f = WebFilter.Of(range, sites, sources, bots, http.User.IsInRole(Roles.Admin));
             var rep = await WebReport.ReadAsync(db, f, o.Value, DateTime.UtcNow, ct);
             var sb = new StringBuilder("Severity,Category,Finding,Detail,What to do,Reference,Address,Country,Place,Webstore,First (UTC),Last (UTC),Count,Evidence\r\n");
-            foreach (var x in rep.Findings)
+            foreach (var x in (await TrustedAsync(http, rep.Findings, ct)).Kept)
                 sb.AppendJoin(',', new[] { x.Severity, x.Category, x.Title, x.Detail, x.Advice, x.Tag, x.Ip ?? "", x.Iso ?? "", x.PlaceLabel ?? "", x.Domain ?? "",
                     x.FirstUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), x.LastUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), N(x.Count), string.Join(" | ", x.Evidence) }.Select(Csv)).Append("\r\n");
             return File(sb, $"website-findings-{f.Range.Key}");
@@ -363,5 +403,17 @@ public static class WebApi
         public override long Seek(long o, SeekOrigin so) => throw new NotSupportedException();
         public override void SetLength(long v) => throw new NotSupportedException();
         public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
+    }
+
+    private static async Task<WebstoreHealthReport> ReadHealthAsync(IServiceScopeFactory scopes)
+    {
+        await ReportGate.WaitAsync(CancellationToken.None);
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            return await WebstoreHealth.ReadAsync(db, scope.ServiceProvider.GetRequiredService<FleetState>(), DateTime.UtcNow, CancellationToken.None);
+        }
+        finally { ReportGate.Release(); }
     }
 }

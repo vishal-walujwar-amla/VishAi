@@ -14,7 +14,7 @@
         <div style="min-width:0">
             <div class="small"><a asp-page="/Monitor/Index">← Command center</a> · <a asp-page="/Monitor/Traffic">🌍 Database traffic</a></div>
             <h3 class="mb-0">🛒 Website traffic</h3>
-            <div class="text-muted small">Who browses the production webstores, from where, which pages they open, and whether anything looks like an attack or phishing.</div>
+            <div class="text-muted small">How every production webstore loads its database right now against its usual level, with VishAI's reading; below it, who browses the stores (once a web source is connected).</div>
         </div>
         <div class="d-flex flex-wrap gap-2 align-items-center">
             <button type="button" class="btn btn-sm btn-outline-secondary" id="wt-help-btn" aria-expanded="false" aria-controls="wt-help">How does it work?</button>
@@ -45,6 +45,28 @@
         attack tools, password guessing, card testing, floods, open redirects, copied or look-alike sites); each one says what to do. Query values of suspicious requests are shown to
         administrators only. Data is kept <span id="wt-keep">30</span> days.
     </div>
+
+    <section id="wt-rca" aria-label="Pain points"></section>
+    <section class="card mb-3 wh" id="wh-card" data-no-filter aria-labelledby="wh-title" data-can-ai="@(TrafficRights.CanEdit(User) ? "1" : "0")">
+        <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <strong id="wh-title">🩺 Webstore health</strong>
+            <span class="small text-muted">each webstore's load on its database (last 24 h) against its usual level · from the database traffic collector, no web source needed</span>
+            <div class="ms-auto d-flex flex-wrap gap-2 align-items-center">
+                <span class="small text-muted" id="wh-updated" aria-live="polite"></span>
+                <select id="wh-show" class="form-select form-select-sm w-auto" aria-label="Which webstores">
+                    <option value="attention">Needs attention</option><option value="all">All webstores</option><option value="busy">Busiest</option><option value="quiet">Quiet or no data</option>
+                </select>
+                <input type="search" id="wh-find" class="form-control form-control-sm wh-find" placeholder="Find a client, domain or database" aria-label="Find a webstore" autocomplete="off">
+                <button type="button" class="btn btn-sm btn-primary" id="wh-ai" title="A senior-DBA reading of these numbers: what needs attention, likely cause, next check">🤖 Ask VishAI</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="wh-refresh" title="Refresh now" aria-label="Refresh webstore health">↻</button>
+            </div>
+        </div>
+        <div class="card-body p-2">
+            <div class="trf-kpis mb-2" id="wh-kpis"></div>
+            <div id="wh-brief" class="wh-brief mb-2" hidden></div>
+            <div id="wh-list" class="table-responsive"></div>
+        </div>
+    </section>
 
     <div id="wt-setup"></div>
 
@@ -178,6 +200,11 @@
 </div>
 
 @section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/db-cpu.js" asp-append-version="true"></script>
+    <script src="~/js/webstore-health.js" asp-append-version="true"></script>
+    <script src="~/js/traffic-rca.js" asp-append-version="true"></script>
     <script src="~/js/web-traffic.js" asp-append-version="true"></script>
     <script type="module" src="~/js/traffic-globe.js" asp-append-version="true"></script>
 }

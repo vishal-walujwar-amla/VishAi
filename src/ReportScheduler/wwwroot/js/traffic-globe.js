@@ -221,7 +221,7 @@ class Globe {
       add([t.lon, t.lat], n, 'center', [0, 0], 300 + (t.rank || 0));
     });
     (m.servers || []).forEach((s) => {
-      const n = el('div', 'trf-g-srv' + (s.bad ? ' bad sev-' + s.bad : '') + (s.dim ? ' dim' : ''));
+      const n = el('div', 'trf-g-srv' + (s.bad ? ' bad sev-' + s.bad : '') + (s.dim ? ' dim' : '') + (s.quiet ? ' quiet' : ''));   // quiet: dot only, name in the tooltip
       n.setAttribute('role', 'button'); n.tabIndex = 0; n.setAttribute('aria-label', s.name + ', ' + (s.sub || ''));
       n.dataset.srv = String(s.id);
       const pin = el('span', 'pin'); if (s.halo) { pin.style.setProperty('--halo', (14 + 22 * s.halo).toFixed(0) + 'px'); pin.classList.add('halo'); }

@@ -81,9 +81,14 @@
     if (rows.length < 4) return;
     t.setAttribute('data-va-filter', '1');
     var wrap = t.closest('.table-responsive') || t;
-    var box = document.createElement('div'); box.className = 'va-tfilter px-3 py-2';
-    box.innerHTML = '<input type="search" class="form-control form-control-sm" style="max-width:340px" placeholder="Search this table…" aria-label="Search this table"><span class="small text-muted ms-2" data-count></span>';
-    wrap.parentNode.insertBefore(box, wrap);
+    // A page that redraws its table (refresh every minute) keeps the same wrapper: reuse its box, never stack a new one above it.
+    var prev = wrap.previousElementSibling, box;
+    if (prev && prev.classList.contains('va-tfilter')) { box = prev.cloneNode(true); prev.replaceWith(box); }
+    else {
+      box = document.createElement('div'); box.className = 'va-tfilter px-3 py-2';
+      box.innerHTML = '<input type="search" class="form-control form-control-sm" style="max-width:340px" placeholder="Search this table…" aria-label="Search this table"><span class="small text-muted ms-2" data-count></span>';
+      wrap.parentNode.insertBefore(box, wrap);
+    }
     var input = box.firstChild, count = box.querySelector('[data-count]'), key = location.pathname + '#' + idx;
     function apply() {
       var q = plain(input.value).trim(), shown = 0;
@@ -106,8 +111,17 @@
       var w = document.createElement('div'); w.className = 'table-responsive'; t.parentNode.insertBefore(w, t); w.appendChild(t);
     });
   }
+  // A box whose table was replaced by other content (or removed) is left behind: drop it.
+  function dropOrphans() {
+    Array.prototype.forEach.call(document.querySelectorAll('main .va-tfilter'), function (b) {
+      var n = b.nextElementSibling;
+      // Kept only while the next element is (or holds) the table it searches; a redrawn table gets its box again from attachTable.
+      var t = n && (n.matches('table') ? n : n.querySelector('table[data-va-filter]'));
+      if (!t || !t.getAttribute('data-va-filter')) b.remove();
+    });
+  }
   function attachAll() {
-    wrapTables(); Array.prototype.forEach.call(document.querySelectorAll('main table.table'), attachTable); }
+    dropOrphans(); wrapTables(); Array.prototype.forEach.call(document.querySelectorAll('main table.table'), attachTable); }
 
   // ------------------------------------------------------------------ 4b. tile search (home, dashboard, hubs)
   function attachTiles() {

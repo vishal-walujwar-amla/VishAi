@@ -225,6 +225,8 @@
   window.VATiles = {
     init: init,
     isEditing: function (key) { return !!(states[key] && states[key].editing); },
+    /** Saves the current order and sizes of a key's tiles (a page that moved tiles itself, e.g. the Command center's arrange mode). */
+    save: function (key) { save(key); },
     layout: function (key) { return state(key).layout; }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

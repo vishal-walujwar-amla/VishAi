@@ -881,6 +881,18 @@ public static class DbaMigrations
             "IF COL_LENGTH('rpt.TargetDatabases', 'NetworkZoneAuto') IS NULL ALTER TABLE rpt.TargetDatabases ADD NetworkZoneAuto BIT NOT NULL CONSTRAINT DF_TargetDatabases_NetworkZoneAuto DEFAULT 1;",
             "IF COL_LENGTH('rpt.TargetDatabases', 'ServerTimeZone') IS NULL ALTER TABLE rpt.TargetDatabases ADD ServerTimeZone NVARCHAR(100) NULL;",
         }),
+        new("traf-004-trusted-addresses", "Addresses a DBA vouched for: their security findings are left out of Database traffic and Website traffic", new[]
+        {
+            """
+            IF OBJECT_ID('rpt.TrafficTrusted') IS NULL
+            CREATE TABLE rpt.TrafficTrusted (
+                Id INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_TrafficTrusted PRIMARY KEY,
+                Cidr NVARCHAR(64) NOT NULL CONSTRAINT UQ_TrafficTrusted_Cidr UNIQUE,
+                Note NVARCHAR(300) NOT NULL,
+                CreatedBy NVARCHAR(100) NULL,
+                CreatedUtc DATETIME2 NOT NULL);
+            """,
+        }),
     };
 
     /// <summary>

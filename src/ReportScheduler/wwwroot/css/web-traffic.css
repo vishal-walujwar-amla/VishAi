@@ -33,3 +33,23 @@
 .wt .wt-ip { font-family: var(--bs-font-monospace); font-size: .82rem; }
 .wt-form .form-label { margin-bottom: .1rem; }
 .wt-count { font-weight: 600; margin-left: .15rem; }
+
+/* Webstore health (webstore-health.js): theme variables only. */
+.wh .wh-find { width: 14rem; }
+.wh-pill { display: inline-block; padding: .05rem .45rem; border-radius: 999px; font-size: .75rem; font-weight: 600; border: 1px solid var(--bs-border-color); background: var(--bs-tertiary-bg); color: var(--bs-body-color); white-space: nowrap; }
+.wh-pill.wh-crit { background: var(--bs-danger-bg-subtle); border-color: var(--bs-danger-border-subtle); color: var(--bs-danger-text-emphasis); }
+.wh-pill.wh-warn { background: var(--bs-warning-bg-subtle); border-color: var(--bs-warning-border-subtle); color: var(--bs-warning-text-emphasis); }
+.wh-pill.wh-info { background: var(--bs-info-bg-subtle); border-color: var(--bs-info-border-subtle); color: var(--bs-info-text-emphasis); }
+.wh-pill.wh-ok { background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle); color: var(--bs-success-text-emphasis); }
+.wh-row { cursor: pointer; }
+.wh-dom { max-width: 18rem; }
+.wh-up { color: var(--bs-warning-text-emphasis); font-weight: 600; }
+.wh-down { color: var(--bs-danger-text-emphasis); font-weight: 600; }
+.wh-spark rect { fill: var(--bs-primary); opacity: .75; }
+.wh-spark polyline { fill: none; stroke: var(--bs-body-color); stroke-width: 1.2; stroke-dasharray: 3 2; opacity: .8; }
+.wh-detail { background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .6rem .75rem; color: var(--bs-body-color); }
+.wh-facts { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
+.wh-brief { background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-left: 4px solid var(--bs-primary); border-radius: .5rem; padding: .6rem .8rem; color: var(--bs-body-color); }
+.wh-brief-text { white-space: pre-wrap; font-size: .9rem; }
+.trf-g-srv.quiet .lbl { display: none; }
+.trf-g-srv.quiet .pin { transform: scale(.6); opacity: .7; }

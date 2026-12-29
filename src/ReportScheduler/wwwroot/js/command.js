@@ -109,6 +109,27 @@
     var f = { group: fixedGroup || saved.group || '', q: '', platform: saved.platform || '', problems: !!saved.problems, sort: saved.sort || 'state', by: saved.by === 'zone' ? 'zone' : 'group', showVpn: false };
     var zones = [];
     function keyOf(s) { return f.by === 'zone' ? zoneLabel(s.zone) : s.group; }
+    // ---- arranging: move servers between groups / networks, rename and order groups (administrators or "monitor.settings")
+    var canMove = root.getAttribute('data-can-move') === '1' && !fixedGroup;
+    var arrange = false, picked = {}, drag = null, keyZone = {};
+    var gOrder = { group: [], zone: [] };
+    try { var go = JSON.parse(localStorage.getItem('va-cc-gorder') || 'null'); if (go) gOrder = { group: go.group || [], zone: go.zone || [] }; } catch (e) { /* ignore */ }
+    fetch('/api/prefs/command-group-order', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (d && d.value && (d.value.group || d.value.zone)) { gOrder = { group: d.value.group || [], zone: d.value.zone || [] }; render(); }
+    }).catch(function () { /* the browser copy still works */ });
+    function saveOrder() {
+      try { localStorage.setItem('va-cc-gorder', JSON.stringify(gOrder)); } catch (e) { /* ignore */ }
+      fetch('/api/prefs/command-group-order', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-VishAi-Request': '1' }, body: JSON.stringify({ value: gOrder }) }).catch(function () { /* ignore */ });
+    }
+    /** Groups in the person's own order first (saved per user), then the rest worst first. */
+    function orderGroups(keys, by) {
+      var ord = gOrder[f.by] || [];
+      return keys.sort(function (a, b) {
+        var ia = ord.indexOf(a), ib = ord.indexOf(b);
+        if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e6 : ia) - (ib < 0 ? 1e6 : ib);
+        return by ? (STATE_ORDER[worst(by[b])] - STATE_ORDER[worst(by[a])]) || a.localeCompare(b) : a.localeCompare(b);
+      });
+    }
     var items = [], alertCounts = {}, thresholds = DEFAULT_T, latest = [], timer = null, collapsed = {};
     try { collapsed = JSON.parse(localStorage.getItem('va-cc-collapsed') || '{}'); } catch (e) { /* ignore */ }
     var hours = Number(localStorage.getItem('va-group-hours')) || 6;
@@ -218,9 +239,10 @@
       var pills = '';
       if (!fixedGroup) {
         pills = '<button class="cc-pill ' + (!f.group ? 'active' : '') + '" data-group="">All servers (' + all.length + ')</button>' +
-          Object.keys(groups).sort().map(function (g) { return '<button class="cc-pill ' + (f.group === g ? 'active' : '') + '" data-group="' + esc(g) + '">' + M.dot(worst(groups[g])) + ' ' + esc(g) + ' (' + groups[g].length + ')</button>'; }).join('');
+          orderGroups(Object.keys(groups), groups).map(function (g) { return '<button class="cc-pill ' + (f.group === g ? 'active' : '') + '" data-group="' + esc(g) + '">' + M.dot(worst(groups[g])) + ' ' + esc(g) + ' (' + groups[g].length + ')</button>'; }).join('');
       }
-      return '<div class="d-flex flex-wrap gap-2 align-items-center mb-3">' + pills +
+      var arr = canMove ? '<button type="button" class="btn btn-sm ' + (arrange ? 'btn-success' : 'btn-outline-primary') + ' no-busy" id="cc-arrange" title="Drag servers to another group, make a new group, rename and order groups">' + (arrange ? '✓ Done arranging' : '⇄ Arrange servers') + '</button>' : '';
+      return '<div class="d-flex flex-wrap gap-2 align-items-center mb-3">' + arr + pills +
         '<span class="ms-auto d-flex flex-wrap gap-2 align-items-center"><input class="form-control form-control-sm" style="width:170px" id="cc-q" placeholder="Search servers…" value="' + esc(f.q) + '">' +
         '<select class="form-select form-select-sm w-auto" id="cc-platform"><option value="">All platforms</option><option value="sql"' + (f.platform === 'sql' ? ' selected' : '') + '>SQL Server</option><option value="azure"' + (f.platform === 'azure' ? ' selected' : '') + '>Azure SQL</option></select>' +
         (fixedGroup ? '' : '<select class="form-select form-select-sm w-auto" id="cc-by" title="Group the servers by their Monitor group or by the network (VPN) they are reached through"><option value="group">Group by: Monitor group</option><option value="zone"' + (f.by === 'zone' ? ' selected' : '') + '>Group by: Network (VPN)</option></select>') +
@@ -230,28 +252,76 @@
 
     function render() {
       if (window.VATiles && (VATiles.isEditing('command-cards') || VATiles.isEditing('command-servers'))) return;   // never rebuild under the user's hands
+      if (drag) return;
+      root.classList.toggle('cc-arranging', arrange);
       var list = visible().sort(sorter);
       var all = items.filter(function (s) { return (!fixedGroup || s.group === fixedGroup) && s.state !== 'vpn'; });
       var head = $('#cc-top', root);
       head.innerHTML = vpnBanner() + overview(all);
       $('#cc-filters', root).innerHTML = filters(items);
       var q = $('#cc-q', root); if (document.activeElement && document.activeElement.id === 'cc-q') { /* keep focus handled by not re-rendering input while typing */ }
-      var byGroup = {}; list.forEach(function (s) { (byGroup[keyOf(s)] = byGroup[keyOf(s)] || []).push(s); });
+      var byGroup = {}; keyZone = {};
+      list.forEach(function (s) { var k = keyOf(s); (byGroup[k] = byGroup[k] || []).push(s); keyZone[k] = s.zone || null; });
+      if (arrange) items.forEach(function (s) { var k = keyOf(s); if (!(k in keyZone)) keyZone[k] = s.zone || null; });
       var html = '';
       if (!items.length) html = '<div class="card p-4 text-center"><div class="fs-5 mb-1">No servers are monitored yet</div><div class="text-muted mb-3">Add your production servers and they appear here as live tiles.</div><div><a class="btn btn-primary" href="/Databases/Edit">+ Add server</a></div></div>';
       else if (!list.length) html = '<div class="text-muted p-3">Nothing matches these filters.</div>';
-      Object.keys(byGroup).sort(function (a, b) { return (STATE_ORDER[worst(byGroup[b])] - STATE_ORDER[worst(byGroup[a])]) || a.localeCompare(b); }).forEach(function (g) {
+      var ordered = orderGroups(Object.keys(byGroup), byGroup);
+      if (arrange) html += selBar(ordered) + '<div class="alert alert-info small py-2 mb-2">Drag a server onto another group (or tick several and use <b>Move to</b>). Drop it on <b>+ New group</b> to make one. Drag inside a group to change the order; ▲ ▼ order the groups; ✎ renames a group. Every move is saved for everyone and audited; the order is yours.</div>';
+      ordered.forEach(function (g, gi) {
         var arr = byGroup[g], w = worst(arr), cnt = { crit: 0, warn: 0, offline: 0 }; arr.forEach(function (s) { if (cnt[s.state] !== undefined) cnt[s.state]++; });
-        var open = collapsed[g] ? '' : ' open';
-        html += '<details class="mb-2 cc-group" data-g="' + esc(g) + '"' + open + '><summary class="grp-head" style="cursor:pointer;list-style:none">' + M.dot(w) + '<h5>' + esc(g) + '</h5>' +
+        var open = collapsed[g] && !arrange ? '' : ' open';
+        var tools = arrange ? '<span class="ms-auto d-flex gap-1 cc-gtools">' +
+          '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-gmove="-1" data-gkey="' + esc(g) + '" title="Move this group up"' + (gi === 0 ? ' disabled' : '') + '>▲</button>' +
+          '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-gmove="1" data-gkey="' + esc(g) + '" title="Move this group down"' + (gi === ordered.length - 1 ? ' disabled' : '') + '>▼</button>' +
+          (f.by === 'group' ? '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-grename="' + esc(g) + '" title="Rename this group">✎ Rename</button>' : '') + '</span>' : '';
+        html += '<details class="mb-2 cc-group" data-g="' + esc(g) + '" data-drop-g="' + esc(g) + '"' + open + '><summary class="grp-head" style="cursor:pointer;list-style:none">' + M.dot(w) + '<h5>' + esc(g) + '</h5>' +
           '<span class="text-muted small">' + plural(arr.length, 'server') + (cnt.crit ? ' · <b class="text-danger">' + cnt.crit + ' critical</b>' : '') + (cnt.offline ? ' · <b class="text-danger">' + cnt.offline + ' unreachable</b>' : '') + (cnt.warn ? ' · <b class="text-warning-emphasis">' + cnt.warn + ' warning</b>' : '') + '</span>' +
-          (fixedGroup || f.by === 'zone' ? '' : '<a class="btn btn-sm btn-outline-primary ms-auto" href="/Monitor/Group?name=' + encodeURIComponent(g) + '">Group page →</a>') + '</summary>' +
-          '<div class="va-grid" style="--va-min:290px" data-layout-key="command-servers" data-default-size="m">' + arr.map(function (s) { return tile(s, thresholds, alertCounts, !!fixedGroup); }).join('') + '</div></details>';
+          (arrange ? tools : fixedGroup || f.by === 'zone' ? '' : '<a class="btn btn-sm btn-outline-primary ms-auto" href="/Monitor/Group?name=' + encodeURIComponent(g) + '">Group page →</a>') + '</summary>' +
+          '<div class="va-grid" style="--va-min:290px" data-layout-key="command-servers" data-default-size="m">' + arr.map(function (s) { return arrangeWrap(s, tile(s, thresholds, alertCounts, !!fixedGroup)); }).join('') + '</div></details>';
       });
+
       $('#cc-tiles', root).innerHTML = html;
       if (window.VATiles) VATiles.init();
       var polled = items.map(function (s) { return s.lastPolledUtc; }).filter(Boolean).sort().pop();
       var lu = $('#cc-updated', root); if (lu) lu.textContent = polled ? 'Updated ' + M.ago(polled) : '';
+    }
+
+    /** In arrange mode a tile is draggable and has a tick box (to move several at once). */
+    function arrangeWrap(s, html) {
+      if (!arrange || s.id === 0) return html;
+      return html.replace('<div class="srv-tile card p-3', '<div draggable="true" data-arr-id="' + s.id + '" class="srv-tile card p-3' + (picked[s.id] ? ' cc-picked' : ''))
+        .replace('<div class="fw-semibold d-flex align-items-center gap-1" style="min-width:0">', '<div class="fw-semibold d-flex align-items-center gap-1" style="min-width:0"><input type="checkbox" class="form-check-input me-1 cc-pick" data-pick="' + s.id + '"' + (picked[s.id] ? ' checked' : '') + ' aria-label="Select ' + esc(s.name) + '">');
+    }
+    function pickedIds() { return Object.keys(picked).filter(function (k) { return picked[k]; }).map(Number); }
+    function selBar(groups) {
+      var n = pickedIds().length;
+      return '<div class="cc-selbar card p-2 mb-2 d-flex flex-row flex-wrap align-items-center gap-2">' +
+        '<div class="cc-newgroup px-3 py-2 rounded" data-drop-new role="button" tabindex="0" title="Drop servers here, or tick servers and click">＋ New ' + (f.by === 'zone' ? 'network' : 'group') + ' (drop here)</div>' +
+        '<b>' + n + ' selected</b>' +
+        '<select class="form-select form-select-sm w-auto" id="cc-moveto"' + (n ? '' : ' disabled') + '>' + groups.map(function (g) { return '<option value="' + esc(g) + '">' + esc(g) + '</option>'; }).join('') +
+        '<option value="__new">＋ New ' + (f.by === 'zone' ? 'network' : 'group') + '…</option></select>' +
+        '<button type="button" class="btn btn-sm btn-primary no-busy" id="cc-moveto-go"' + (n ? '' : ' disabled') + '>Move to</button>' +
+        '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" id="cc-pick-none"' + (n ? '' : ' disabled') + '>Clear</button>' +
+        '<span class="small text-muted ms-auto">Sizes and tile order inside a group: <b>✎ Customize layout</b> above the servers.</span></div>';
+    }
+    /** Moves servers to a group (or network, when grouped by network). key = an existing group label, or null to ask for a new name. */
+    function moveTo(ids, key) {
+      ids = ids.filter(function (i) { return i > 0; });
+      if (!ids.length) return;
+      var zoneMode = f.by === 'zone', value;
+      if (key === null) {
+        value = prompt(zoneMode ? 'Name of the new network (for example EST or CST):' : 'Name of the new group (for example Production):', '');
+        if (value === null || !value.trim()) return;
+        value = value.trim();
+      } else value = zoneMode ? keyZone[key] || '' : key;
+      var body = zoneMode ? { ids: ids, zone: value, setZone: true } : { ids: ids, group: value };
+      api('/servers/move', body).then(function (r) {
+        items.forEach(function (s) { if (ids.indexOf(s.id) >= 0) { if (zoneMode) s.zone = value || null; else s.group = value || 'Other'; } });
+        picked = {};
+        M.toast ? M.toast((r.changed || 0) + ' server(s) moved.') : null;
+        render();
+      }).catch(function (e) { alert(e.message); });
     }
 
     /** One line per network zone whose VPN is not connected: its servers are left out of the counts and hidden unless shown. */
@@ -309,6 +379,34 @@
 
     root.addEventListener('click', function (e) {
       if (e.target.closest('[data-vpn-show]')) { f.showVpn = !f.showVpn; render(); return; }
+      if (e.target.closest('#cc-arrange')) { arrange = !arrange; picked = {}; render(); return; }
+      if (arrange) {
+        var pk = e.target.closest('[data-pick]'); if (pk) { e.stopPropagation(); picked[pk.getAttribute('data-pick')] = pk.checked; render(); return; }
+        if (e.target.closest('.srv-tile')) { e.preventDefault(); return; }   // arranging: tiles never navigate
+        var gm = e.target.closest('[data-gmove]');
+        if (gm) {
+          e.preventDefault();
+          var keys = Array.prototype.map.call(root.querySelectorAll('details.cc-group'), function (d) { return d.getAttribute('data-g'); });
+          var k = gm.getAttribute('data-gkey'), i = keys.indexOf(k), j = i + Number(gm.getAttribute('data-gmove'));
+          if (i < 0 || j < 0 || j >= keys.length) return;
+          keys.splice(i, 1); keys.splice(j, 0, k); gOrder[f.by] = keys; saveOrder(); render(); return;
+        }
+        var rn = e.target.closest('[data-grename]');
+        if (rn) {
+          e.preventDefault();
+          var from = rn.getAttribute('data-grename'), to = prompt('New name for the group "' + from + '":', from);
+          if (to === null || !to.trim() || to.trim() === from) return;
+          api('/groups/rename', { from: from, to: to.trim() }).then(function (r) {
+            items.forEach(function (s) { if (s.group === from) s.group = r.group; });
+            gOrder.group = gOrder.group.map(function (x) { return x === from ? r.group : x; }); saveOrder(); render();
+          }).catch(function (er) { alert(er.message); });
+          return;
+        }
+        if (e.target.closest('#cc-moveto-go')) { var v = $('#cc-moveto', root).value; moveTo(pickedIds(), v === '__new' ? null : v); return; }
+        if (e.target.closest('#cc-pick-none')) { picked = {}; render(); return; }
+        if (e.target.closest('[data-drop-new]')) { if (pickedIds().length) moveTo(pickedIds(), null); return; }
+        if (e.target.closest('summary.grp-head')) { e.preventDefault(); return; }   // groups stay open while arranging
+      }
       var g = e.target.closest('[data-group]'); if (g && !fixedGroup) { f.group = g.getAttribute('data-group'); save(); toUrl(true); render(); return; }
       var hr = e.target.closest('[data-hours]'); if (hr) { hours = Number(hr.getAttribute('data-hours')); try { localStorage.setItem('va-group-hours', hours); } catch (err) { /* ignore */ } chartKey = ''; $('#grp-charts', root).dataset.ready = ''; loadGroupCharts(); return; }
       if (e.target.closest('#btn-refresh')) { var b = e.target.closest('#btn-refresh'); b.disabled = true; api('/fleet/refresh', {}).then(function () { setTimeout(function () { b.disabled = false; load(); }, 2500); }); }
@@ -316,6 +414,44 @@
     root.addEventListener('toggle', function (e) { var d = e.target.closest && e.target.closest('details.cc-group'); if (d) { collapsed[d.getAttribute('data-g')] = !d.open; try { localStorage.setItem('va-cc-collapsed', JSON.stringify(collapsed)); } catch (err) { /* ignore */ } } }, true);
     root.addEventListener('input', function (e) { if (e.target.id === 'cc-q') { f.q = e.target.value; toUrl(false); var pos = e.target.selectionStart; renderTilesOnly(); } });
     function renderTilesOnly() { var keep = $('#cc-q', root); var v = keep ? keep.value : ''; var sel = keep ? keep.selectionStart : 0; render(); var q2 = $('#cc-q', root); if (q2) { q2.focus(); q2.setSelectionRange(sel, sel); } }
+    // ---- drag servers between groups (arrange mode). Same group = reorder (saved in the tile layout); another group = move (saved for everyone).
+    function groupOf(el) { var d = el && el.closest && el.closest('[data-drop-g]'); return d ? d.getAttribute('data-drop-g') : null; }
+    function clearHot() { Array.prototype.forEach.call(root.querySelectorAll('.cc-drop-hot'), function (x) { x.classList.remove('cc-drop-hot'); }); }
+    root.addEventListener('dragstart', function (e) {
+      if (!arrange) return;
+      var t = e.target.closest && e.target.closest('[data-arr-id]'); if (!t) return;
+      var id = Number(t.getAttribute('data-arr-id'));
+      drag = { el: t, from: groupOf(t), ids: picked[id] && pickedIds().length > 1 ? pickedIds() : [id] };
+      e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(id)); } catch (err) { /* old browsers */ }
+      setTimeout(function () { t.classList.add('va-dragging'); }, 0);
+    });
+    root.addEventListener('dragover', function (e) {
+      if (!drag) return;
+      var zone = e.target.closest && (e.target.closest('[data-drop-new]') || e.target.closest('[data-drop-g]')); if (!zone) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      clearHot(); zone.classList.add('cc-drop-hot');
+      // inside its own group: reorder live, like Customize layout
+      var over = e.target.closest('[data-arr-id]');
+      if (over && over !== drag.el && drag.ids.length === 1 && over.parentElement === drag.el.parentElement) {
+        var r = over.getBoundingClientRect(), midY = r.top + r.height / 2, band = r.height * 0.25;
+        var after = e.clientY > midY + band || (Math.abs(e.clientY - midY) <= band && e.clientX > r.left + r.width / 2);
+        over.parentElement.insertBefore(drag.el, after ? over.nextSibling : over);
+      }
+    });
+    root.addEventListener('drop', function (e) {
+      if (!drag) return;
+      e.preventDefault();
+      var d = drag; endArrangeDrag();
+      if (e.target.closest('[data-drop-new]')) { moveTo(d.ids, null); return; }
+      var g = groupOf(e.target);
+      if (g === null) return;
+      if (g !== d.from) moveTo(d.ids, g);
+      else if (window.VATiles && VATiles.save) VATiles.save('command-servers');
+    });
+    function endArrangeDrag() { if (drag && drag.el) drag.el.classList.remove('va-dragging'); drag = null; clearHot(); }
+    root.addEventListener('dragend', function () { if (drag) { endArrangeDrag(); render(); } });
+    root.addEventListener('keydown', function (e) { if (arrange && (e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-drop-new]')) { e.preventDefault(); e.target.click(); } });
+
     root.addEventListener('change', function (e) {
       if (e.target.id === 'cc-platform') { f.platform = e.target.value; save(); toUrl(true); render(); }
       else if (e.target.id === 'cc-by') { f.by = e.target.value === 'zone' ? 'zone' : 'group'; f.group = ''; save(); toUrl(true); render(); }

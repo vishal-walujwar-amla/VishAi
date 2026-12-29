@@ -112,6 +112,52 @@ public static class TrafficApi
             return Results.Ok(new { collecting = collector.IsLeader, atUtc = now, total = rows.Sum(r => r.Sessions), running = rows.Sum(r => r.Active), rows = list, truncated = Math.Max(0, rows.Count - list.Count) });
         });
 
+        // Pain points: what to fix first, from the open connections and the last hour (root-cause view at the top of both traffic pages).
+        api.MapGet("/rca", async (string[]? hide, string? scope, TrafficCollector collector, AppDbContext db, MonitorTargets targets, IOptions<TrafficOptions> opt, CancellationToken ct) =>
+        {
+            var hidden = TrafficHide.Parse(hide);
+            var now = DateTime.UtcNow;
+            var webOnly = string.Equals(scope, "webstores", StringComparison.OrdinalIgnoreCase);
+            bool Keep(int tid, string dbName) => !hidden.Hides(tid, dbName) && (!webOnly || Web.WebDomains.IsProductionDatabase(dbName));
+            var live = collector.Accumulator.Live(now, TimeSpan.FromSeconds(Math.Max(10, opt.Value.PollSeconds) * 3 + 15)).Where(r => Keep(r.Key.TargetId, r.Key.Database)).ToList();
+            var hour = (await TrafficRca.LastHourAsync(db, now, ct)).Where(u => Keep(u.TargetId, u.Database)).ToList();
+            var names = (await targets.ListMonitoredAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
+            var items = TrafficRca.Find(live, hour, id => names.GetValueOrDefault(id, "#" + id));
+            return Results.Ok(new { atUtc = now, collecting = collector.IsLeader, liveServers = live.Select(r => r.Key.TargetId).Distinct().Count(),
+                checkedDatabases = live.Select(r => (r.Key.TargetId, r.Key.Database)).Concat(hour.Select(u => (u.TargetId, u.Database))).Distinct().Count(), items });
+        });
+
+        // Trusted addresses: a DBA vouches for an internal machine ("our backup server"), and its security findings leave both traffic pages.
+        api.MapGet("/trusted", async (AppDbContext db, CancellationToken ct) =>
+            Results.Ok((await db.TrafficTrusted.AsNoTracking().OrderBy(t => t.Cidr).ToListAsync(ct))
+                .Select(t => new { t.Id, t.Cidr, t.Note, t.CreatedBy, createdUtc = DateTime.SpecifyKind(t.CreatedUtc, DateTimeKind.Utc) })));
+
+        api.MapPost("/trusted", async (TrustBody body, HttpContext http, AppDbContext db, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var why = TrafficTrust.Check(body.Address, body.Note, out var cidr);
+            if (why is not null) return Results.BadRequest(new { error = why });
+            if (await db.TrafficTrusted.CountAsync(ct) >= TrafficTrust.MaxEntries) return Results.BadRequest(new { error = $"At most {TrafficTrust.MaxEntries} trusted addresses; remove old ones first." });
+            var note = body.Note!.Trim();
+            var row = await db.TrafficTrusted.FirstOrDefaultAsync(t => t.Cidr == cidr, ct);
+            if (row is null) db.TrafficTrusted.Add(row = new TrafficTrusted { Cidr = cidr });
+            row.Note = note; row.CreatedBy = http.User.Identity?.Name; row.CreatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            TrafficTrust.Invalidate(); ReportCache.Clear();
+            await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficAddressTrusted", null, true, 0, cidr + ": " + note);
+            return Results.Ok(new { ok = true, row.Id, cidr });
+        });
+
+        api.MapPost("/trusted/remove", async (TrustRemoveBody body, HttpContext http, AppDbContext db, MonitorAuditor audit, CancellationToken ct) =>
+        {
+            var row = await db.TrafficTrusted.FirstOrDefaultAsync(t => t.Id == body.Id, ct);
+            if (row is null) return Results.NotFound(new { error = "That address is no longer on the trusted list." });
+            db.TrafficTrusted.Remove(row);
+            await db.SaveChangesAsync(ct);
+            TrafficTrust.Invalidate(); ReportCache.Clear();
+            await audit.WriteAsync(http.User.Identity?.Name, null, null, "TrafficAddressUntrusted", null, true, 0, row.Cidr + " (was: " + row.Note + ")");
+            return Results.Ok(new { ok = true });
+        });
+
         // Clears the places an earlier Auto-configure guessed from the browser's time zone (servers drawn at the viewer's home): networks
         // move to where the IP table puts them and stay internal; the guessed default place is removed.
         api.MapPost("/places/fix", async (HttpContext http, AppDbContext db, TrafficGeo geo, MonitorAuditor audit, CancellationToken ct) =>
@@ -533,7 +579,8 @@ public static class TrafficApi
             if (KnownCache.Count > 200) KnownCache.Clear();
             KnownCache[key] = (known, DateTime.UtcNow);
         }
-        return TrafficThreats.Detect(rows, failures, place, known, r.StepMinutes, TrafficReport.CountryName, DateTime.UtcNow);
+        var (threats, summary) = TrafficThreats.Detect(rows, failures, place, known, r.StepMinutes, TrafficReport.CountryName, DateTime.UtcNow);
+        return TrafficTrust.Apply(threats, summary, await TrafficTrust.GetAsync(db, ct));
     }
 
     private static (DateTime From, DateTime To) Window(TrafficRange r)
@@ -569,3 +616,6 @@ public static class TrafficApi
         return ms.ToArray();
     }
 }
+
+public sealed record TrustBody(string? Address, string? Note);
+public sealed record TrustRemoveBody(int Id);

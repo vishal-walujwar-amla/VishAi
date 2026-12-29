@@ -58,6 +58,8 @@ public sealed class SecuritySummaryDto
     public string Verdict { get; set; } = "";
     /// <summary>False when no history exists before the period, so "new source" findings could not be judged.</summary>
     public bool BaselineAvailable { get; set; }
+    /// <summary>Findings left out because their address is on the trusted list.</summary>
+    public int Trusted { get; set; }
 }
 
 /// <summary>
@@ -356,6 +358,12 @@ public static class TrafficThreats
         }
 
         var list = found.Values.OrderByDescending(t => t.Rank).ThenByDescending(t => t.LastUtc).ThenBy(t => t.Id, StringComparer.Ordinal).Take(MaxThreats).ToList();
+        return (list, Summarize(list, failedTotal, baseline));
+    }
+
+    /// <summary>Counts and the one-line verdict of a list of findings (also used after trusted addresses were taken out).</summary>
+    public static SecuritySummaryDto Summarize(List<ThreatDto> list, long failedTotal, bool baseline)
+    {
         var s = new SecuritySummaryDto
         {
             Critical = list.Count(t => t.Rank == (int)Sev.Critical), High = list.Count(t => t.Rank == (int)Sev.High),
@@ -367,7 +375,7 @@ public static class TrafficThreats
             : s.High > 0 ? ("suspicious", "Suspicious activity found: review the high findings today.")
             : s.Medium > 0 ? ("review", "Nothing alarming, a few things worth a look.")
             : ("clear", "No suspicious activity found in this period.");
-        return (list, s);
+        return s;
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;

@@ -97,6 +97,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<AzsAuditEntry> AzsAudit => Set<AzsAuditEntry>();
     public DbSet<TrafficBucket> TrafficBuckets => Set<TrafficBucket>();
     public DbSet<TrafficNetwork> TrafficNetworks => Set<TrafficNetwork>();
+    public DbSet<TrafficTrusted> TrafficTrusted => Set<TrafficTrusted>();
     public DbSet<TrafficSite> TrafficSites => Set<TrafficSite>();
     public DbSet<TrafficGeoDb> TrafficGeoDbs => Set<TrafficGeoDb>();
     public DbSet<TrafficLoginFailure> TrafficLoginFailures => Set<TrafficLoginFailure>();
@@ -421,6 +422,7 @@ public sealed class AppDbContext : DbContext, IDataProtectionKeyContext
         // Database traffic (migration traf-001)
         b.Entity<TrafficBucket>(e => e.ToTable("TrafficBuckets"));
         b.Entity<TrafficNetwork>(e => e.ToTable("TrafficNetworks"));
+        b.Entity<TrafficTrusted>(e => e.ToTable("TrafficTrusted"));
         b.Entity<TrafficSite>(e => { e.ToTable("TrafficSites"); e.HasKey(x => x.TargetId); e.Property(x => x.TargetId).ValueGeneratedNever(); });
         b.Entity<TrafficGeoDb>(e => { e.ToTable("TrafficGeoDb"); e.Property(x => x.Id).ValueGeneratedNever(); });
         b.Entity<TrafficLoginFailure>(e => e.ToTable("TrafficLoginFailures"));

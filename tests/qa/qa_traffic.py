@@ -67,7 +67,7 @@ data = None
 while time.time() < deadline:
     body = api("GET", "/api/monitor/traffic?range=1h&fresh=true").json()
     data = body.get("report", body)
-    if data["totals"]["req"] > 0:
+    if data["totals"]["req"] > 0 and any(c["program"].upper().startswith("SQLCMD") for c in data["topClients"]):
         break
     p.wait_for_timeout(5000)
 qa.check(data and data["totals"]["req"] > 0, f"live traffic is counted ({data['totals']['req'] if data else 0} requests in the last hour)")

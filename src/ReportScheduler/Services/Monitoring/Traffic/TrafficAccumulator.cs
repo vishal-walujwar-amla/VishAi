@@ -5,7 +5,19 @@ namespace ReportScheduler.Services.Monitoring.Traffic;
 /// <summary>One user connection as read from sys.dm_exec_connections + sys.dm_exec_sessions at one poll. Counters are cumulative for the session.</summary>
 public sealed record TrafficConn(
     int SessionId, long LoginKey, int AgeSec, string? ClientAddr, string? Host, string? Program, string? Login, string? Database,
-    long PacketsIn, long PacketsOut, int PacketSize, long CpuMs, long LogicalReads, long Writes, bool Running);
+    long PacketsIn, long PacketsOut, int PacketSize, long CpuMs, long LogicalReads, long Writes, bool Running, int IdleSec = 0, int OpenTran = 0);
+
+/// <summary>
+/// One client's connections at the last poll: how many, how many running a request, how many asleep for 10+ minutes, and how many asleep
+/// while holding an open transaction (their locks stay until the application commits: the classic cause of blocking nobody can see).
+/// </summary>
+public readonly record struct LiveStat(int Sessions, int Active, int Idle10, int IdleTran, int MaxIdleSec, int MaxTranIdleSec)
+{
+    public const int IdleLongSec = 600;
+    public LiveStat Add(TrafficConn c) => new(Sessions + 1, Active + (c.Running ? 1 : 0),
+        Idle10 + (!c.Running && c.IdleSec >= IdleLongSec ? 1 : 0), IdleTran + (!c.Running && c.OpenTran > 0 ? 1 : 0),
+        Math.Max(MaxIdleSec, c.Running ? 0 : c.IdleSec), Math.Max(MaxTranIdleSec, !c.Running && c.OpenTran > 0 ? c.IdleSec : 0));
+}
 
 /// <summary>The grouping of traffic: one client of one server, as far as SQL Server can tell them apart.</summary>
 public readonly record struct TrafficKey(int TargetId, string ClientAddr, string Host, string Program, string Login, string Database)
@@ -41,12 +53,12 @@ public sealed class TrafficAccumulator
         public DateTime BucketUtc;
         public Dictionary<TrafficKey, Agg> Buckets = new();
         /// <summary>The connections open at the last successful poll, per client: what "open now" shows.</summary>
-        public Dictionary<TrafficKey, (int Sessions, int Active)> Live = new();
+        public Dictionary<TrafficKey, LiveStat> Live = new();
         public DateTime? LiveUtc;
     }
 
     /// <summary>One client's connections open at the last poll of its server.</summary>
-    public sealed record LiveRow(TrafficKey Key, int Sessions, int Active, DateTime SeenUtc);
+    public sealed record LiveRow(TrafficKey Key, int Sessions, int Active, DateTime SeenUtc, LiveStat Stat = default);
 
     /// <summary>The connections open right now on every server polled successfully within <paramref name="maxAge"/>.</summary>
     public List<LiveRow> Live(DateTime nowUtc, TimeSpan maxAge)
@@ -56,7 +68,7 @@ public sealed class TrafficAccumulator
             var list = new List<LiveRow>();
             foreach (var st in _targets.Values)
                 if (st.LiveUtc is { } at && nowUtc - at <= maxAge)
-                    foreach (var (k, n) in st.Live) list.Add(new LiveRow(k, n.Sessions, n.Active, at));
+                    foreach (var (k, n) in st.Live) list.Add(new LiveRow(k, n.Sessions, n.Active, at, n));
             return list;
         }
     }
@@ -90,7 +102,7 @@ public sealed class TrafficAccumulator
             var first = st.LastPollUtc is null;
             var since = first ? 0 : Math.Max(0, (nowUtc - st.LastPollUtc!.Value).TotalSeconds);
             var seen = new Dictionary<(int, long), Snap>(conns.Count);
-            var perKey = new Dictionary<TrafficKey, (int Sessions, int Active)>();
+            var perKey = new Dictionary<TrafficKey, LiveStat>();
             foreach (var c in conns)
             {
                 var id = (c.SessionId, c.LoginKey);
@@ -100,8 +112,7 @@ public sealed class TrafficAccumulator
 
                 var key = TrafficKey.Of(targetId, c);
                 if (!st.Buckets.TryGetValue(key, out var a)) st.Buckets[key] = a = new Agg();
-                var pk = perKey.GetValueOrDefault(key);
-                perKey[key] = (pk.Sessions + 1, pk.Active + (c.Running ? 1 : 0));
+                perKey[key] = perKey.GetValueOrDefault(key).Add(c);
 
                 long dIn, dOut, dCpu, dReads, dWrites;
                 if (st.Sessions.TryGetValue(id, out var prev))

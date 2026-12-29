@@ -78,10 +78,11 @@
     </div>
 
     <div id="trf-notices"></div>
+    <section id="trf-rca" aria-label="Pain points"></section>
     <div id="trf-story" class="trf-story mb-2" aria-live="polite"></div>
     <div id="trf-secbar" class="trf-secbar mb-3" hidden></div>
     <div class="trf-kpis mb-3" id="trf-kpis"></div>
-    <div class="card mb-3" id="trf-live-card">
+    <div class="card mb-3" id="trf-live-card" data-no-filter>
         <div class="card-header d-flex flex-wrap align-items-center gap-2">
             <strong>Open connections now</strong>
             <span class="small text-muted" id="trf-live-sub">read from each server's sessions at the last poll</span>
@@ -276,6 +277,10 @@
 </div>
 
 @section Scripts {
+    <script src="~/js/monitor.js" asp-append-version="true"></script>
+    <script src="~/js/charts.js" asp-append-version="true"></script>
+    <script src="~/js/db-cpu.js" asp-append-version="true"></script>
+    <script src="~/js/traffic-rca.js" asp-append-version="true"></script>
     <script src="~/js/traffic.js" asp-append-version="true"></script>
     <script type="module" src="~/js/traffic-globe.js" asp-append-version="true"></script>
 }

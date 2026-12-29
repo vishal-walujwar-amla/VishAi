@@ -27,7 +27,9 @@ public sealed class TrafficCollector : BackgroundService
                DATEDIFF(SECOND, c.connect_time, GETDATE()) AS age_sec,
                c.client_net_address, s.host_name, s.program_name, s.login_name, DB_NAME(s.database_id) AS database_name,
                c.num_reads, c.num_writes, c.net_packet_size, s.cpu_time, s.logical_reads, s.writes,
-               CASE WHEN EXISTS (SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id = s.session_id) THEN 1 ELSE 0 END AS running
+               CASE WHEN EXISTS (SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id = s.session_id) THEN 1 ELSE 0 END AS running,
+               CASE WHEN s.status = N'sleeping' AND s.last_request_end_time IS NOT NULL THEN DATEDIFF(SECOND, s.last_request_end_time, GETDATE()) ELSE 0 END AS idle_sec,
+               s.open_transaction_count
         FROM sys.dm_exec_connections AS c
         JOIN sys.dm_exec_sessions AS s ON s.session_id = c.session_id
         WHERE c.parent_connection_id IS NULL
@@ -269,7 +271,7 @@ public sealed class TrafficCollector : BackgroundService
         static long L(System.Data.Common.DbDataReader r, int i) => r.IsDBNull(i) ? 0 : Convert.ToInt64(r.GetValue(i));
         while (await r.ReadAsync(ct))
             list.Add(new TrafficConn((int)L(r, 0), L(r, 1), (int)Math.Clamp(L(r, 2), 0, int.MaxValue), S(r, 3), S(r, 4), S(r, 5), S(r, 6), S(r, 7),
-                L(r, 8), L(r, 9), (int)L(r, 10), L(r, 11), L(r, 12), L(r, 13), L(r, 14) == 1));
+                L(r, 8), L(r, 9), (int)L(r, 10), L(r, 11), L(r, 12), L(r, 13), L(r, 14) == 1, (int)Math.Clamp(L(r, 15), 0, int.MaxValue), (int)Math.Clamp(L(r, 16), 0, 1000)));
         return list;
     }
 
