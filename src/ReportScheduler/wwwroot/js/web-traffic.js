@@ -344,10 +344,13 @@
         tip: '<div class="h">⚠ ' + esc(f.ip) + '</div><div class="text-muted mb-1">' + esc(f.placeLabel || countryName(f.iso)) + '</div>' + all.slice(0, 4).map(function (x) { return '<div>' + sev(x.severity) + ' ' + esc(x.title) + '</div>'; }).join('') + '<div class="text-muted small mt-1">Click for the findings.</div>' });
       if (f.siteId && LL[f.siteId] && f.rank >= 2) model.routes.push({ id: 't|' + f.ip + '|' + f.siteId, from: ll, to: LL[f.siteId], threat: true, bad: true, w: 0 });
     });
+    var idle = 0;
     d.sites.slice().sort(function (a, b) { return val(b.totals) - val(a.totals); }).forEach(function (s, i) {
       var p = LL[s.id]; if (!p) return;
       var b = badSite[s.id];
       if (threatsOnly && !b) return;
+      // An idle webstore (no request in the period, nothing suspicious) is left off the map: the globe shows traffic only (2026-12-29).
+      if (!s.totals.req && !b) { idle++; return; }
       model.servers.push({ id: s.id, name: s.domain, lon: p[0], lat: p[1], prio: 100 - i, bad: b ? b.severity : null, dim: !s.totals.req, quiet: !s.totals.req && !b, halo: 0,
         sub: s.client + (s.totals.req ? ' · ' + mx.fmt(val(s.totals)) + ' ' + mx.n.toLowerCase() : ' · no traffic'),
         tip: '<div class="h">🛒 ' + esc(s.domain) + '</div><div class="text-muted mb-1">' + esc(s.client) + (s.database ? ' · ' + esc(s.database) : '') + '<br>' + esc((siteWhere(s) || {}).label || '') + '</div>' + (s.totals.req ? tipRows(s.totals) : '<div>No traffic in this period.</div>') +
@@ -359,7 +362,8 @@
     }
     G.globe.setData(model);
     var unplaced = d.sites.filter(function (s) { return S.hide.indexOf(s.id) < 0 && !LL[s.id]; }).length;
-    $('wt-map-sub').textContent = model.servers.length + ' webstore(s) · ' + model.sources.length + ' visitor place(s)' + (model.threats.length ? ' · ' + model.threats.length + ' suspicious address(es)' : '') +
+    $('wt-map-sub').textContent = model.servers.length + ' webstore(s) with traffic · ' + model.sources.length + ' visitor place(s)' + (model.threats.length ? ' · ' + model.threats.length + ' suspicious address(es)' : '') +
+      (idle ? ' · ' + idle + ' idle webstore(s) not drawn' : '') +
       (unplaced ? ' · ' + unplaced + ' webstore(s) with no known hosting place (not drawn' + (D.cfg && !D.cfg.hostsLookedUpUtc ? '; still being looked up' : '') + ')' : '');
     if (!G.fitted) {
       var pts = model.servers.map(function (s) { return [s.lon, s.lat]; }).concat(model.sources.slice(0, 60).map(function (s) { return [s.lon, s.lat]; }));
@@ -370,9 +374,15 @@
   // ------------------------------------------------------------------ side list and timeline
   function renderSide() {
     var d = D.data, mx = metric();
-    var list = d.sites.filter(function (s) { return S.hide.indexOf(s.id) < 0; }).sort(function (a, b) { return val(b.totals) - val(a.totals); });
-    var max = list.length ? Math.max(1, val(list[0].totals)) : 1;
     var byFind = {}; d.findings.forEach(function (f) { if (f.siteId) byFind[f.siteId] = (byFind[f.siteId] || 0) + 1; });
+    var ticked = d.sites.filter(function (s) { return S.hide.indexOf(s.id) < 0; });
+    // Idle webstores (no request, no finding) are counted but listed only on request, so the list shows where traffic is.
+    var isIdle = function (s) { return !s.totals.req && !byFind[s.id]; };
+    var idleN = ticked.filter(isIdle).length;
+    var list = ticked.filter(function (s) { return S.showIdle || !isIdle(s); }).sort(function (a, b) { return val(b.totals) - val(a.totals); });
+    var max = list.length ? Math.max(1, val(list[0].totals)) : 1;
+    var idleRow = idleN ? '<div class="small text-muted p-2 d-flex justify-content-between gap-2"><span>' + idleN + ' idle webstore(s): no request in ' + esc(S.range || 'this period') + '</span>' +
+      '<button type="button" class="btn btn-link btn-sm p-0" data-wt-idle>' + (S.showIdle ? 'Hide them' : 'Show them') + '</button></div>' : '';
     $('wt-side').innerHTML = list.length ? list.map(function (s) {
       var v = val(s.totals), w = Math.round(100 * v / max);
       var srcs = Object.keys(s.lastHit || {}).map(function (k) { return k; });
@@ -381,7 +391,7 @@
         '<span class="wt-bar"><i style="width:' + w + '%"></i></span>' +
         '<span class="small text-muted d-flex justify-content-between gap-2"><span class="text-truncate">' + esc(s.client) + (srcs.length ? ' · ' + esc(srcs.map(function (k) { return (SOURCES.filter(function (x) { return x.k === k; })[0] || { n: k }).n; }).join(', ')) : ' · no source yet') + '</span>' +
         (byFind[s.id] ? '<span class="text-danger-emphasis text-nowrap">⚠ ' + byFind[s.id] + '</span>' : '') + '</span></button>';
-    }).join('') : '<div class="text-muted small p-2">No webstore ticked.</div>';
+    }).join('') + idleRow : (idleN ? '<div class="text-muted small p-2">No ticked webstore had traffic in this period.</div>' + idleRow : '<div class="text-muted small p-2">No webstore ticked.</div>');
   }
 
   function renderTimeline() {
@@ -633,6 +643,7 @@
     if ((b = t.closest('[data-tab]'))) { openTab(b.getAttribute('data-tab')); return; }
     if ((b = t.closest('[data-fsev]'))) { D.findSev = b.getAttribute('data-fsev'); renderFindings(); return; }
     if ((b = t.closest('.wt-ip'))) { openVisitor(b.getAttribute('data-ip')); return; }
+    if (t.closest('[data-wt-idle]')) { S.showIdle = !S.showIdle; renderSide(); return; }
     if ((b = t.closest('.wt-site'))) { var id = +b.getAttribute('data-site'); setHide(D.cfg.sites.filter(function (s) { return s.id !== id; }).map(function (s) { return s.id; })); return; }
     if ((b = t.closest('[data-csv]'))) { b.setAttribute('href', '/api/monitor/web/' + b.getAttribute('data-csv') + '.csv?' + query()); return; }
     if ((b = t.closest('[data-open="manage"]')) || t.closest('#wt-manage-btn')) { e.preventDefault(); M.form = null; M.msg = ''; renderManage(); bootstrap.Modal.getOrCreateInstance($('wt-manage')).show(); return; }

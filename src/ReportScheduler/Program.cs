@@ -114,7 +114,9 @@ builder.Services.AddHostedService<ReportScheduler.Services.Site24x7.Site24x7Coll
 
 // ---- Monitoring: fleet health polling, DBA panels, guarded query console, AI performance tuning ----
 builder.Services.AddHttpClient("claude", c => c.Timeout = TimeSpan.FromSeconds(180));
-builder.Services.AddSingleton<IClaudeClient, ClaudeClient>();
+builder.Services.AddSingleton<ClaudeClient>();
+builder.Services.AddSingleton<OtherAiClient>();
+builder.Services.AddSingleton<IClaudeClient, AiRouter>();   // Claude, Gemini or ChatGPT, by the model of the chosen service
 builder.Services.AddSingleton<NetworkZones>();
 builder.Services.AddSingleton<MonitorTargets>();
 builder.Services.AddSingleton<MonitorService>();

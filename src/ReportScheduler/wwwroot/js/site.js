@@ -141,3 +141,32 @@ window.VAGuard = {
     return t;
   }
 };
+
+// Drop-down panels built on <details class="trf-pick"> (or data-dropdown): close on a press outside, on Escape, and when another one opens.
+// Listens to pointerdown in the capture phase because the traffic globe (MapLibre) and the SVG map swallow click events,
+// which is why the Website traffic webstore list stayed open (2026-12-29).
+(function () {
+  var SEL = 'details.trf-pick[open], details[data-dropdown][open]';
+  function closeAll(except) {
+    document.querySelectorAll(SEL).forEach(function (d) { if (d !== except && !d.contains(except)) d.open = false; });
+  }
+  document.addEventListener('pointerdown', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    var inside = t && t.closest('details.trf-pick, details[data-dropdown]');
+    closeAll(inside);
+  }, true);
+  document.addEventListener('focusin', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    closeAll(t.closest('details.trf-pick, details[data-dropdown]'));   // Tab out of the panel closes it too
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var open = document.querySelectorAll(SEL); if (!open.length) return;
+    open.forEach(function (d) {
+      var had = d.contains(document.activeElement);
+      d.open = false;
+      if (had) { var s = d.querySelector('summary'); if (s) s.focus(); }
+    });
+  });
+})();

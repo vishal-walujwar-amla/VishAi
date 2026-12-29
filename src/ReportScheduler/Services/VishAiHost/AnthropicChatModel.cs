@@ -6,7 +6,7 @@ using VishAi.Brain;
 
 namespace ReportScheduler.Services.VishAiHost;
 
-/// <summary>VishAI's language model: Claude through the organisation's own Anthropic key (the one on Monitor &amp; AI settings), multi-turn, with optional web search.</summary>
+/// <summary>VishAI's language model: the service chosen on Monitor &amp; AI settings (Claude with optional web search, Gemini or ChatGPT), multi-turn, with the organisation's own key.</summary>
 public sealed class AnthropicChatModel : IVishAiModel
 {
     private readonly IHttpClientFactory _http;
@@ -22,7 +22,17 @@ public sealed class AnthropicChatModel : IVishAiModel
     {
         AiConfig.Resolved cfg;
         using (var scope = _scopes.CreateScope()) cfg = await scope.ServiceProvider.GetRequiredService<AiConfig>().GetAsync(ct);
-        if (string.IsNullOrWhiteSpace(cfg.ApiKey)) throw new ClaudeApiException("VishAI needs the Anthropic API key. An administrator can add it under Monitor & AI settings.");
+        if (string.IsNullOrWhiteSpace(cfg.ApiKey)) throw new ClaudeApiException($"VishAI needs the {AiProviders.Short(cfg.Provider)} API key. An administrator can add it under Monitor & AI settings.");
+        if (cfg.Provider != AiProviders.Anthropic)
+        {
+            // Gemini and ChatGPT: same conversation, no web search (it is wired to Claude's server tool only).
+            IReadOnlyList<AiProviders.Turn> turns = request.Messages.Select(m => new AiProviders.Turn(m.Role, m.Content)).ToList();
+            OtherAiClient other;
+            using (var scope = _scopes.CreateScope()) other = scope.ServiceProvider.GetRequiredService<OtherAiClient>();
+            var text = await other.SendAsync(cfg.Provider, cfg.ApiKey!, cfg.Model, request.System, turns, request.MaxTokens, ct);
+            if (request.WebSearch) text += "\n\n_(Web search is only available with Claude; this answer is from " + AiProviders.Label(cfg.Provider) + " without it.)_";
+            return new ModelReply(text, new List<WebSource>());
+        }
 
         var payload = new Dictionary<string, object?>
         {

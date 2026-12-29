@@ -1,60 +1,142 @@
 @page
 @model ReportScheduler.Pages.Monitor.SettingsModel
+@using ReportScheduler.Services.Monitoring.Ai
 @{ ViewData["Title"] = "Monitoring settings"; }
 
 <div data-mon-page="settings">
     <div class="mb-3">
         <div class="small"><a asp-page="/Monitor/Index">← Monitoring</a></div>
         <h3 class="mb-0">Monitoring settings</h3>
-        <div class="text-muted small">Alert thresholds and notifications for the <a asp-page="/Monitor/Index">command center</a>, and the key for <a asp-page="/Monitor/Tuning">AI performance tuning</a>.</div>
+        <div class="text-muted small">Alert thresholds and notifications for the <a asp-page="/Monitor/Index">command center</a>, and the AI service (Claude, Gemini or ChatGPT) used by VishAI and <a asp-page="/Monitor/Tuning">AI tuning</a>.</div>
     </div>
 
     <div class="card p-4 mb-4"><h5 class="mb-0">Alerts</h5><div class="text-muted small">When a number crosses a threshold for a few polls, the bell, a popup and (optionally) an e-mail tell you.</div><div id="al-form"><div class="text-muted pt-2">Loading…</div></div></div>
 
-    <h5>AI tuning</h5>
-    <div class="row"><div class="col-lg-8">
-        <div class="card p-4">
+    <h5>AI service</h5>
+    <div class="row"><div class="col-lg-9">
+        <div class="card p-4" id="ai-card">
             <form method="post">
                 <div class="mb-3">
-                    <label class="form-label">Anthropic API key</label>
-                    @if (Model.HasKey)
+                    <label class="form-label d-block">Which AI answers in VishAi</label>
+                    <div class="text-muted small mb-2">Used by VishAI chat, the AI Query Assistant, AI tuning and the Webstore brief. Each service needs its own <b>API key</b>: being signed in to the Claude, Gemini or ChatGPT app or website cannot be used by another program.</div>
+                    @if (Model.ProviderFromConfig is { } fixedP)
                     {
-                        <div class="alert alert-info py-2 small mb-2">A key is set (<b>@Model.KeySource</b>). It is stored encrypted and never shown again. Leave the field blank to keep it.</div>
+                        <div class="alert alert-warning py-2 small">The <code>Ai__Provider</code> setting of this server chooses <b>@AiProviders.Label(fixedP)</b>; the choice below is saved but not used while that setting exists.</div>
                     }
-                    <input asp-for="Input.ApiKey" type="password" class="form-control" autocomplete="off" placeholder="sk-ant-..." />
-                    <span asp-validation-for="Input.ApiKey" class="text-danger small"></span>
-                    <div class="form-text">Create one in the Anthropic Console. You can also set it outside the database with the <code>Ai__ApiKey</code> environment variable / app setting (it then takes precedence).</div>
-                    @if (Model.HasKey)
-                    {
-                        <div class="form-check mt-2"><input asp-for="Input.ClearKey" class="form-check-input" /><label asp-for="Input.ClearKey" class="form-check-label small">Remove the saved key</label></div>
-                    }
+                    <div class="d-flex flex-wrap gap-2" role="radiogroup" aria-label="AI service">
+                        @foreach (var p in AiProviders.All)
+                        {
+                            var k = Model.Keys.TryGetValue(p, out var kv) ? kv : (false, "not set");
+                            <label class="ai-prov btn btn-outline-primary text-start">
+                                <input type="radio" class="form-check-input me-1" name="Input.Provider" value="@p" checked="@(Model.Input.Provider == p)" />
+                                <b>@AiProviders.Label(p)</b>
+                                <span class="d-block small @(k.Item1 ? "text-success" : "text-muted")">@(k.Item1 ? "✓ key set" : "no key yet")</span>
+                            </label>
+                        }
+                    </div>
                 </div>
 
-                <div class="mb-3">
-                    <label class="form-label">Model</label>
-                    <input asp-for="Input.Model" class="form-control" list="models" />
-                    <datalist id="models"><option>claude-sonnet-5-5</option><option>claude-opus-5-5</option><option>claude-fable-5-1</option><option>claude-haiku-5-5</option></datalist>
-                    <div class="form-text">Sonnet is a good default for tuning. Use Opus for the hardest workloads.</div>
-                </div>
+                <fieldset class="ai-sec border rounded p-3 mb-3" data-ai-prov="anthropic">
+                    <legend class="float-none w-auto px-2 fs-6 mb-0">Claude (Anthropic)</legend>
+                    <div class="mb-3">
+                        <label class="form-label" for="Input_ApiKey">API key</label>
+                        @if (Model.Keys.TryGetValue("anthropic", out var ka) && ka.Has)
+                        {
+                            <div class="alert alert-info py-2 small mb-2">A key is set (<b>@ka.Source</b>). It is stored encrypted and never shown again. Leave the field blank to keep it.</div>
+                        }
+                        <input asp-for="Input.ApiKey" type="password" class="form-control" autocomplete="off" placeholder="sk-ant-..." />
+                        <span asp-validation-for="Input.ApiKey" class="text-danger small"></span>
+                        <div class="form-text">Create one at console.anthropic.com → API keys (a Console account, separate from a claude.ai subscription). Or set <code>Ai__ApiKey</code> on the server, which then wins.</div>
+                        @if (Model.Keys.TryGetValue("anthropic", out var ka2) && ka2.Has)
+                        {
+                            <div class="form-check mt-2"><input asp-for="Input.ClearKey" class="form-check-input" /><label asp-for="Input.ClearKey" class="form-check-label small">Remove the saved key</label></div>
+                        }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="Input_Model">Model</label>
+                        <input asp-for="Input.Model" class="form-control" list="models-anthropic" />
+                        <span asp-validation-for="Input.Model" class="text-danger small"></span>
+                        <datalist id="models-anthropic"><option>claude-sonnet-5-5</option><option>claude-opus-5-5</option><option>claude-haiku-5-5</option><option>claude-fable-5-2</option></datalist>
+                        <div class="form-text">Sonnet is a good default. Opus for the hardest workloads. Only Claude offers web search in VishAI chat.</div>
+                    </div>
+                    <div>
+                        <label class="form-label" for="Input_WorkspaceId">Workspace ID <span class="text-muted small">(only if Anthropic asks for it)</span></label>
+                        <input asp-for="Input.WorkspaceId" class="form-control" placeholder="wrkspc_..." autocomplete="off" />
+                        <span asp-validation-for="Input.WorkspaceId" class="text-danger small"></span>
+                        <div class="form-text">If <b>Test connection</b> says the key "is not scoped to a workspace", paste the workspace id here (Console → Settings → Workspaces). Leave empty otherwise.</div>
+                    </div>
+                </fieldset>
 
-                <div class="mb-3">
-                    <label class="form-label">Workspace ID <span class="text-muted small">(only if Anthropic asks for it)</span></label>
-                    <input asp-for="Input.WorkspaceId" class="form-control" placeholder="wrkspc_..." autocomplete="off" />
-                    <span asp-validation-for="Input.WorkspaceId" class="text-danger small"></span>
-                    <div class="form-text">If <b>Test connection</b> says <i>"This API key is not scoped to a workspace… must include the anthropic-workspace-id header"</i>, paste the workspace id here: Anthropic console → Settings → Workspaces → open the workspace → copy its id (<code>wrkspc_…</code>). Leave empty when your key is scoped to a workspace. The same setting is used by VishAI and the Query Assistant.</div>
-                </div>
+                <fieldset class="ai-sec border rounded p-3 mb-3" data-ai-prov="gemini">
+                    <legend class="float-none w-auto px-2 fs-6 mb-0">Gemini (Google)</legend>
+                    <div class="alert alert-warning py-2 small">Turn on <b>billing</b> for the key's Google Cloud project. On Google's free tier, Google may use what VishAi sends (server and database names, query shapes, findings) to improve its products, and people may read it. On the paid tier it does not.</div>
+                    <div class="mb-3">
+                        <label class="form-label" for="Input_GeminiKey">API key</label>
+                        @if (Model.Keys.TryGetValue("gemini", out var kg) && kg.Has)
+                        {
+                            <div class="alert alert-info py-2 small mb-2">A key is set (<b>@kg.Source</b>). Stored encrypted, never shown again. Leave blank to keep it.</div>
+                        }
+                        <input asp-for="Input.GeminiKey" type="password" class="form-control" autocomplete="off" placeholder="AIza..." />
+                        <span asp-validation-for="Input.GeminiKey" class="text-danger small"></span>
+                        <div class="form-text">aistudio.google.com → Get API key. Or set <code>Ai__GeminiApiKey</code> on the server.</div>
+                        @if (Model.Keys.TryGetValue("gemini", out var kg2) && kg2.Has)
+                        {
+                            <div class="form-check mt-2"><input asp-for="Input.ClearGeminiKey" class="form-check-input" /><label asp-for="Input.ClearGeminiKey" class="form-check-label small">Remove the saved key</label></div>
+                        }
+                    </div>
+                    <div>
+                        <label class="form-label" for="Input_GeminiModel">Model</label>
+                        <div class="input-group">
+                            <input asp-for="Input.GeminiModel" class="form-control" list="models-gemini" />
+                            <button class="btn btn-outline-secondary no-busy" type="button" data-ai-models="gemini">Load models</button>
+                        </div>
+                        <span asp-validation-for="Input.GeminiModel" class="text-danger small"></span>
+                        <datalist id="models-gemini"><option>gemini-3.8-flash</option><option>gemini-3.1-pro-preview</option><option>gemini-3.6-flash</option></datalist>
+                        <div class="form-text small" data-ai-models-out="gemini">Flash is fast and cheap; Pro for harder questions. <b>Load models</b> lists what your key may use.</div>
+                    </div>
+                </fieldset>
+
+                <fieldset class="ai-sec border rounded p-3 mb-3" data-ai-prov="openai">
+                    <legend class="float-none w-auto px-2 fs-6 mb-0">ChatGPT (OpenAI)</legend>
+                    <div class="text-muted small mb-2">OpenAI does not use API data to train its models by default, and VishAi asks it not to store the conversation.</div>
+                    <div class="mb-3">
+                        <label class="form-label" for="Input_OpenAiKey">API key</label>
+                        @if (Model.Keys.TryGetValue("openai", out var ko) && ko.Has)
+                        {
+                            <div class="alert alert-info py-2 small mb-2">A key is set (<b>@ko.Source</b>). Stored encrypted, never shown again. Leave blank to keep it.</div>
+                        }
+                        <input asp-for="Input.OpenAiKey" type="password" class="form-control" autocomplete="off" placeholder="sk-..." />
+                        <span asp-validation-for="Input.OpenAiKey" class="text-danger small"></span>
+                        <div class="form-text">platform.openai.com → API keys (separate from a ChatGPT Plus subscription; needs API credit). Or set <code>Ai__OpenAiApiKey</code> on the server.</div>
+                        @if (Model.Keys.TryGetValue("openai", out var ko2) && ko2.Has)
+                        {
+                            <div class="form-check mt-2"><input asp-for="Input.ClearOpenAiKey" class="form-check-input" /><label asp-for="Input.ClearOpenAiKey" class="form-check-label small">Remove the saved key</label></div>
+                        }
+                    </div>
+                    <div>
+                        <label class="form-label" for="Input_OpenAiModel">Model</label>
+                        <div class="input-group">
+                            <input asp-for="Input.OpenAiModel" class="form-control" list="models-openai" />
+                            <button class="btn btn-outline-secondary no-busy" type="button" data-ai-models="openai">Load models</button>
+                        </div>
+                        <span asp-validation-for="Input.OpenAiModel" class="text-danger small"></span>
+                        <datalist id="models-openai"><option>gpt-6.2-sol</option><option>gpt-6.3-astra</option><option>gpt-6-luna</option></datalist>
+                        <div class="form-text small" data-ai-models-out="openai">gpt-6.2-sol is balanced; astra is the strongest, luna the cheapest.</div>
+                    </div>
+                </fieldset>
 
                 <div class="form-check mb-3">
                     <input type="checkbox" class="form-check-input" checked disabled id="redact-always" />
-                    <label for="redact-always" class="form-check-label">String and number literals in query text are always replaced with <code>?</code>, and secrets removed, before anything is sent (guardrails; cannot be switched off)</label>
-                    <div class="form-text">Query text can contain customer values. With this on, only the shape of each query leaves your network. Table and column names are still sent, because tuning needs them.</div>
+                    <label for="redact-always" class="form-check-label">String and number literals in query text are always replaced with <code>?</code>, and secrets removed, before anything is sent, whichever service answers (guardrails; cannot be switched off)</label>
+                    <div class="form-text">Only the shape of each query leaves your network. Table and column names are still sent. Table data is never sent.</div>
                 </div>
 
-                <div class="d-flex gap-2 align-items-center">
+                <div class="d-flex gap-2 align-items-center flex-wrap">
                     <button class="btn btn-primary" type="submit">Save</button>
                     <button class="btn btn-outline-secondary no-busy" type="button" id="ai-test">Test connection</button>
                     <span id="ai-test-out" class="small"></span>
                 </div>
+                <div class="form-text">Test connection tries the service ticked above with its saved key. Save a new key first.</div>
             </form>
         </div>
     </div></div>

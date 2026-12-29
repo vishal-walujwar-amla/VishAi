@@ -467,7 +467,7 @@
       drawRecent();
       try {
         var st = await iapi('/status');
-        if (!st.aiConfigured) $('#as-banner', root).innerHTML = M.alertBox('warning', '<b>The Anthropic API key is not set.</b> You can still use the <b>🌐 Ask Claude in browser</b> button, which uses your Claude website or browser extension. Add it under <a href="/Monitor/Settings">Monitor &amp; AI settings</a> to generate queries. You can still browse the schema.');
+        if (!st.aiConfigured) $('#as-banner', root).innerHTML = M.alertBox('warning', '<b>No AI service key is set.</b> You can still use the <b>🌐 Ask Claude in browser</b> button, which uses your Claude website or browser extension. Add it under <a href="/Monitor/Settings">Monitor &amp; AI settings</a> to generate queries. You can still browse the schema.');
         P = await picker(root, function () { last = null; show($('#as-result', root), false); loadSchema(); });
         if (!P) { msg.innerHTML = M.alertBox('info', 'Add a database first on the <a href="/Databases">Databases</a> page.'); return; }
         loadSchema();

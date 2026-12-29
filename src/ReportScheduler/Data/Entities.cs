@@ -367,6 +367,14 @@ public class AiSettings
     /// <summary>Replace string and numeric literals in query text with placeholders before anything leaves this server.</summary>
     public bool RedactLiterals { get; set; } = true;
     public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Which service answers: anthropic | gemini | openai (null = anthropic, as before 2026-12-29).</summary>
+    public string? Provider { get; set; }
+    /// <summary>Google Gemini API key (AI Studio), encrypted with Data Protection.</summary>
+    public string? GeminiKeyProtected { get; set; }
+    public string? GeminiModel { get; set; }
+    /// <summary>OpenAI API key, encrypted with Data Protection.</summary>
+    public string? OpenAiKeyProtected { get; set; }
+    public string? OpenAiModel { get; set; }
 }
 
 /// <summary>Site24x7 connection (singleton row). The client secret and refresh token are stored encrypted.</summary>

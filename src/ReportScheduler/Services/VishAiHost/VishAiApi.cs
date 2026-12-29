@@ -41,7 +41,8 @@ public static class VishAiApi
         api.MapGet("/status", async (HttpContext http, VishAiService svc, AiConfig ai, AppDbContext db, Microsoft.Extensions.Caching.Memory.IMemoryCache cache, CancellationToken ct) =>
         {
             var s = await svc.GetSettingsAsync(ct);
-            var key = (await ai.GetAsync(ct)).ApiKey;
+            var aiCfg = await ai.GetAsync(ct);
+            var key = aiCfg.ApiKey;
             // every page asks for this (the assistant widget): the three counts are kept a minute instead of counting the tables each time
             var counts = await Microsoft.Extensions.Caching.Memory.CacheExtensions.GetOrCreateAsync(cache, "vishai:status-counts", async e =>
             {
@@ -51,6 +52,7 @@ public static class VishAiApi
             return Results.Ok(new
             {
                 s.Enabled, s.Name, s.Organisation, s.WebSearch, configured = !string.IsNullOrWhiteSpace(key), canTeach = CanTeach(http),
+                ai = aiCfg.ProviderLabel + " · " + aiCfg.Model, provider = aiCfg.Provider,
                 documents = counts.Docs, memories = counts.Mems, chunks = counts.Chunks
             });
         });

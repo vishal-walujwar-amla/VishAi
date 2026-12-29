@@ -183,6 +183,12 @@ public static class DbBootstrapper
         "IF OBJECT_ID('rpt.MonitorAlerts') IS NOT NULL AND COL_LENGTH('rpt.MonitorAlerts','ClearedBy') IS NULL ALTER TABLE rpt.MonitorAlerts ADD ClearedBy NVARCHAR(100) NULL;",
         "IF OBJECT_ID('rpt.MonitorAlerts') IS NOT NULL AND COL_LENGTH('rpt.MonitorAlerts','EvidenceJson') IS NULL ALTER TABLE rpt.MonitorAlerts ADD EvidenceJson NVARCHAR(MAX) NULL;",
         "IF OBJECT_ID('rpt.AiSettings') IS NOT NULL AND COL_LENGTH('rpt.AiSettings','WorkspaceId') IS NULL ALTER TABLE rpt.AiSettings ADD WorkspaceId NVARCHAR(100) NULL;",
+        // Gemini and ChatGPT next to Claude (2026-12-29): the chosen service and each one's own encrypted key and model.
+        "IF OBJECT_ID('rpt.AiSettings') IS NOT NULL AND COL_LENGTH('rpt.AiSettings','Provider') IS NULL ALTER TABLE rpt.AiSettings ADD Provider NVARCHAR(20) NULL;",
+        "IF OBJECT_ID('rpt.AiSettings') IS NOT NULL AND COL_LENGTH('rpt.AiSettings','GeminiKeyProtected') IS NULL ALTER TABLE rpt.AiSettings ADD GeminiKeyProtected NVARCHAR(MAX) NULL;",
+        "IF OBJECT_ID('rpt.AiSettings') IS NOT NULL AND COL_LENGTH('rpt.AiSettings','GeminiModel') IS NULL ALTER TABLE rpt.AiSettings ADD GeminiModel NVARCHAR(100) NULL;",
+        "IF OBJECT_ID('rpt.AiSettings') IS NOT NULL AND COL_LENGTH('rpt.AiSettings','OpenAiKeyProtected') IS NULL ALTER TABLE rpt.AiSettings ADD OpenAiKeyProtected NVARCHAR(MAX) NULL;",
+        "IF OBJECT_ID('rpt.AiSettings') IS NOT NULL AND COL_LENGTH('rpt.AiSettings','OpenAiModel') IS NULL ALTER TABLE rpt.AiSettings ADD OpenAiModel NVARCHAR(100) NULL;",
         "IF COL_LENGTH('rpt.TargetDatabases','LastCheckUtc') IS NULL ALTER TABLE rpt.TargetDatabases ADD LastCheckUtc DATETIME2 NULL;",
         "IF COL_LENGTH('rpt.TargetDatabases','LastCheckOk') IS NULL ALTER TABLE rpt.TargetDatabases ADD LastCheckOk BIT NULL;",
         "IF COL_LENGTH('rpt.TargetDatabases','LastCheckMs') IS NULL ALTER TABLE rpt.TargetDatabases ADD LastCheckMs INT NULL;",

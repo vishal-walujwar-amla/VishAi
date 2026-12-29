@@ -199,7 +199,6 @@
     var a = b.getAttribute('data-mpick');
     setMeasures(a === 'all' ? METRICS.map(function (m) { return m.k; }) : [a], a === 'all' ? S.metric : a);
   });
-  document.addEventListener('click', function (e) { var d = $('trf-mpick'); if (d.open && !d.contains(e.target)) d.open = false; });
   $('trf-live-find').addEventListener('input', function (e) { LIVE.find = e.target.value; renderLive(); });
 
   // ------------------------------------------------------------------ audit report: one self-contained HTML file of what the page shows
@@ -298,7 +297,6 @@
     });
     setHide(list, false);
   }
-  document.addEventListener('click', function (e) { var d = $('trf-pick'); if (d.open && !d.contains(e.target)) d.open = false; });
   function setHide(list, later) {
     S.hide = list.slice(0, 500); S.autoFit = true; save(); renderPick();
     clearTimeout(S.pickTimer);

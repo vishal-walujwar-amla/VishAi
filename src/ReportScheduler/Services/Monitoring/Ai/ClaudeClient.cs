@@ -95,23 +95,43 @@ public sealed class AiConfig
         _db = db; _protector = protector; _config = config;
     }
 
-    public sealed record Resolved(string? ApiKey, string Model, bool RedactLiterals, string KeySource, string? WorkspaceId = null);
+    /// <summary>The chosen service's key and model. <see cref="Provider"/> is anthropic | gemini | openai.</summary>
+    public sealed record Resolved(string? ApiKey, string Model, bool RedactLiterals, string KeySource, string? WorkspaceId = null, string Provider = AiProviders.Anthropic)
+    {
+        public string ProviderLabel => AiProviders.Label(Provider);
+    }
 
     public async Task<Resolved> GetAsync(CancellationToken ct)
     {
         var row = await _db.AiSettings.AsNoTracking().FirstOrDefaultAsync(ct);
-        var model = string.IsNullOrWhiteSpace(row?.Model) ? "claude-sonnet-5-5" : row!.Model;
+        // Configuration wins (Ai:Provider), then the saved choice; nothing chosen = Claude, as before.
+        var provider = AiProviders.Normalize(!string.IsNullOrWhiteSpace(_config["Ai:Provider"]) ? _config["Ai:Provider"]!.Trim().ToLowerInvariant() : row?.Provider);
+        return await ForAsync(provider, row, ct);
+    }
+
+    /// <summary>The key and model of one service, whichever is chosen (the settings page tests and lists each one).</summary>
+    public async Task<Resolved> ForAsync(string provider, CancellationToken ct) => await ForAsync(AiProviders.Normalize(provider), await _db.AiSettings.AsNoTracking().FirstOrDefaultAsync(ct), ct);
+
+    private Task<Resolved> ForAsync(string provider, AiSettings? row, CancellationToken ct)
+    {
         // Guardrails: literals are always redacted before query text goes to the AI service; the old setting can no longer turn it off.
         const bool redact = true;
-
-        var ws = !string.IsNullOrWhiteSpace(_config["Ai:WorkspaceId"]) ? _config["Ai:WorkspaceId"]!.Trim() : string.IsNullOrWhiteSpace(row?.WorkspaceId) ? null : row!.WorkspaceId!.Trim();
-        var fromConfig = _config["Ai:ApiKey"];
-        if (!string.IsNullOrWhiteSpace(fromConfig)) return new Resolved(fromConfig.Trim(), model, redact, "configuration (Ai:ApiKey)", ws);
-        if (!string.IsNullOrWhiteSpace(row?.ApiKeyProtected))
+        var (savedModel, protectedKey, configKey) = provider switch
         {
-            try { return new Resolved(_protector.Unprotect(row.ApiKeyProtected), model, redact, "saved in the scheduler database", ws); }
-            catch { return new Resolved(null, model, redact, "saved key could not be decrypted: enter it again", ws); }
+            AiProviders.Gemini => (row?.GeminiModel, row?.GeminiKeyProtected, "Ai:GeminiApiKey"),
+            AiProviders.OpenAi => (row?.OpenAiModel, row?.OpenAiKeyProtected, "Ai:OpenAiApiKey"),
+            _ => (row?.Model, row?.ApiKeyProtected, "Ai:ApiKey"),
+        };
+        var model = string.IsNullOrWhiteSpace(savedModel) || AiProviders.OfModel(savedModel) != provider ? AiProviders.DefaultModel(provider) : savedModel!.Trim();
+        var ws = provider != AiProviders.Anthropic ? null
+            : !string.IsNullOrWhiteSpace(_config["Ai:WorkspaceId"]) ? _config["Ai:WorkspaceId"]!.Trim() : string.IsNullOrWhiteSpace(row?.WorkspaceId) ? null : row!.WorkspaceId!.Trim();
+        var fromConfig = _config[configKey];
+        if (!string.IsNullOrWhiteSpace(fromConfig)) return Task.FromResult(new Resolved(fromConfig.Trim(), model, redact, $"configuration ({configKey})", ws, provider));
+        if (!string.IsNullOrWhiteSpace(protectedKey))
+        {
+            try { return Task.FromResult(new Resolved(_protector.Unprotect(protectedKey), model, redact, "saved in the scheduler database", ws, provider)); }
+            catch { return Task.FromResult(new Resolved(null, model, redact, "saved key could not be decrypted: enter it again", ws, provider)); }
         }
-        return new Resolved(null, model, redact, "not set", ws);
+        return Task.FromResult(new Resolved(null, model, redact, "not set", ws, provider));
     }
 }

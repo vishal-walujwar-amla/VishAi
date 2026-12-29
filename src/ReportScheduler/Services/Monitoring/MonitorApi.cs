@@ -150,20 +150,35 @@ public static class MonitorApi
         api.MapGet("/ai/status", async (AiConfig ai, CancellationToken ct) =>
         {
             var c = await ai.GetAsync(ct);
-            return Results.Ok(new { configured = !string.IsNullOrWhiteSpace(c.ApiKey), model = c.Model, redactLiterals = c.RedactLiterals, keySource = c.KeySource });
+            return Results.Ok(new { configured = !string.IsNullOrWhiteSpace(c.ApiKey), provider = c.Provider, providerLabel = c.ProviderLabel, model = c.Model, redactLiterals = c.RedactLiterals, keySource = c.KeySource });
         });
 
-        api.MapPost("/ai/test", async (AiConfig ai, IClaudeClient claude, CancellationToken ct) =>
+        // Tests the service ticked on the page (saved key), or the chosen one when none is given.
+        api.MapPost("/ai/test", async (AiTestBody? body, AiConfig ai, IClaudeClient claude, CancellationToken ct) =>
         {
-            var c = await ai.GetAsync(ct);
-            if (string.IsNullOrWhiteSpace(c.ApiKey)) return Results.Ok(new { ok = false, message = "No API key is set." });
+            var c = string.IsNullOrWhiteSpace(body?.Provider) ? await ai.GetAsync(ct) : await ai.ForAsync(AiProviders.Normalize(body!.Provider!.Trim().ToLowerInvariant()), ct);
+            if (string.IsNullOrWhiteSpace(c.ApiKey)) return Results.Ok(new { ok = false, message = $"No {AiProviders.Short(c.Provider)} API key is saved yet. Paste it and press Save first." });
             try
             {
                 var reply = await claude.CompleteAsync(c.ApiKey!, c.Model, "Reply with the single word OK.", "ping", 16, ct);
-                return Results.Ok(new { ok = true, message = $"Connected. Model {c.Model} replied: {reply.Trim()}" });
+                return Results.Ok(new { ok = true, message = $"Connected to {c.ProviderLabel}. Model {c.Model} replied: {Clip(reply.Trim(), 80)}" });
             }
             catch (ClaudeApiException ex) { return Results.Ok(new { ok = false, message = ex.Message }); }
-            catch (HttpRequestException ex) { return Results.Ok(new { ok = false, message = "Could not reach the Anthropic API: " + ex.Message }); }
+            catch (InvalidOperationException ex) { return Results.Ok(new { ok = false, message = ex.Message }); }
+            catch (HttpRequestException ex) { return Results.Ok(new { ok = false, message = $"Could not reach {AiProviders.Short(c.Provider)}: " + ex.Message }); }
+        });
+
+        // The model ids the saved Gemini / OpenAI key may use (fills the page's model list).
+        api.MapGet("/ai/models", async (string? provider, AiConfig ai, OtherAiClient other, CancellationToken ct) =>
+        {
+            var p = AiProviders.Normalize(provider?.Trim().ToLowerInvariant());
+            if (p == AiProviders.Anthropic) return Results.Ok(new { ok = true, models = new[] { "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2" } });
+            var c = await ai.ForAsync(p, ct);
+            if (string.IsNullOrWhiteSpace(c.ApiKey)) return Results.Ok(new { ok = false, message = $"Save the {AiProviders.Short(p)} API key first." });
+            try { return Results.Ok(new { ok = true, models = (await other.ModelsAsync(p, c.ApiKey!, ct)).ToArray() }); }
+            catch (ClaudeApiException ex) { return Results.Ok(new { ok = false, message = ex.Message }); }
+            catch (InvalidOperationException ex) { return Results.Ok(new { ok = false, message = ex.Message }); }
+            catch (HttpRequestException ex) { return Results.Ok(new { ok = false, message = $"Could not reach {AiProviders.Short(p)}: " + ex.Message }); }
         });
 
         api.MapGet("/tuning/runs", async (int? targetId, int? take, AppDbContext db, CancellationToken ct) =>
@@ -183,7 +198,7 @@ public static class MonitorApi
         {
             var cfg = await ai.GetAsync(ct);
             if (string.IsNullOrWhiteSpace(cfg.ApiKey))
-                return Results.BadRequest(new { error = "Set your Anthropic API key first (Monitoring → AI settings)." });
+                return Results.BadRequest(new { error = "Set the API key of your AI service first (Monitoring → Monitor & AI settings)." });
 
             var user = http.User.Identity?.Name;
             var queued = new List<object>();
@@ -337,4 +352,8 @@ public static class MonitorApi
             return Results.Ok(new { ok, message });
         });
     }
+
+    private static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 }
+
+public sealed record AiTestBody(string? Provider);

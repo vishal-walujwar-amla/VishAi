@@ -473,7 +473,7 @@
         var st = await api('/ai/status');
         $('#t-ai', root).innerHTML = st.configured
           ? '<span class="badge bg-success">AI ready</span> <span class="small text-muted">model ' + esc(st.model) + ' · query literals ' + (st.redactLiterals ? 'redacted before sending' : '<b class="text-danger">NOT redacted</b>') + ' · <a href="/Monitor/Settings">settings</a></span>'
-          : '<span class="badge bg-warning text-dark">API key needed</span> <a class="small" href="/Monitor/Settings">Add your Anthropic API key</a>';
+          : '<span class="badge bg-warning text-dark">API key needed</span> <a class="small" href="/Monitor/Settings">Add the key of your AI service (Claude, Gemini or ChatGPT)</a>';
         var d = await api('/fleet'); (d.items || []).forEach(function (s) { targets[s.id] = s; });
         var opts = (d.items || []).map(function (s) { return '<option value="' + s.id + '"' + (s.id === preTarget ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('');
         sel.innerHTML = opts;
@@ -498,9 +498,41 @@
   // ---------------------------------------------------------------- settings page (AI key test)
   function settingsPage(root) {
     var b = $('#ai-test', root); if (!b) return;
+    var card = $('#ai-card', root);
+    function chosen() { var r = card && card.querySelector('input[name="Input.Provider"]:checked'); return r ? r.value : 'anthropic'; }
+    // Show only the ticked service's block; the others keep their values and are still saved.
+    function show() {
+      if (!card) return;
+      var p = chosen();
+      card.querySelectorAll('.ai-sec').forEach(function (f) { f.hidden = f.getAttribute('data-ai-prov') !== p; });
+      card.querySelectorAll('.ai-prov').forEach(function (l) { l.classList.toggle('active', !!l.querySelector('input:checked')); });
+      $('#ai-test-out', root).innerHTML = '';
+    }
+    if (card) {
+      card.querySelectorAll('input[name="Input.Provider"]').forEach(function (r) { r.addEventListener('change', show); });
+      // A field with a validation error is opened even when another service is ticked.
+      var bad = card.querySelector('.ai-sec .field-validation-error, .ai-sec .input-validation-error');
+      show();
+      if (bad) { var f = bad.closest('.ai-sec'); if (f) f.hidden = false; }
+      card.querySelectorAll('[data-ai-models]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          var p = btn.getAttribute('data-ai-models'), out = card.querySelector('[data-ai-models-out="' + p + '"]'), dl = $('#models-' + p, root);
+          btn.disabled = true; out.textContent = 'Asking ' + (p === 'gemini' ? 'Google' : 'OpenAI') + ' which models the saved key may use…';
+          try {
+            var r = await api('/ai/models?provider=' + encodeURIComponent(p));
+            if (!r.ok) { out.innerHTML = '<span class="text-danger">' + esc(r.message) + '</span>'; }
+            else {
+              dl.innerHTML = r.models.map(function (m) { return '<option>' + esc(m) + '</option>'; }).join('');
+              out.textContent = r.models.length + ' models available to this key. Click the Model box to pick one.';
+            }
+          } catch (e) { out.innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; }
+          btn.disabled = false;
+        });
+      });
+    }
     b.addEventListener('click', async function () {
       b.disabled = true; $('#ai-test-out', root).innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
-      try { var r = await api('/ai/test', {}); $('#ai-test-out', root).innerHTML = alertBox(r.ok ? 'success' : 'danger', esc(r.message)); }
+      try { var r = await api('/ai/test', { provider: chosen() }); $('#ai-test-out', root).innerHTML = alertBox(r.ok ? 'success' : 'danger', esc(r.message)); }
       catch (e) { $('#ai-test-out', root).innerHTML = alertBox('danger', esc(e.message)); }
       b.disabled = false;
     });

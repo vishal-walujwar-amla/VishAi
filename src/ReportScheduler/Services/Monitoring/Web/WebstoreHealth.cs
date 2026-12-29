@@ -283,7 +283,7 @@ public static class WebstoreBrief
     {
         var cfg = await ai.GetAsync(ct);
         if (string.IsNullOrWhiteSpace(cfg.ApiKey))
-            return (RuleBased(r), false, null, "The Anthropic API key is not set (Monitoring › Monitor & AI settings), so this is VishAi's rule-based summary.");
+            return (RuleBased(r), false, null, "No AI service key is set (Monitoring › Monitor & AI settings), so this is VishAi's rule-based summary.");
         try
         {
             var text = await claude.CompleteAsync(cfg.ApiKey!, cfg.Model, SystemPrompt, Facts(r), 1500, ct);

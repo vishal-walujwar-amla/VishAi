@@ -3,19 +3,10 @@
 Session handoff file 3 of 3. Work top to bottom. Before changing anything: read the files named in a task and check they still match this description (do not rebuild what exists, do not overwrite unrelated changes). No secrets here.
 
 
-## Pain points + trusted addresses (2026-12-29) — deploy, verify, commit
-- Deploy a fresh image; open Database traffic: the 🩺 Pain points card should list wbst_klrt_pr's 304 open / 1 running as an idle pile-up ("worth a look"), and any machine at 100 connections or a sleeping open transaction as critical.
-- Trust a known internal machine from its finding (✓ Trust, reason required); the finding disappears from both traffic pages and Admin audit shows TrafficAddressTrusted.
-- Server page › Performance › Missing indexes › Create index opens the prefilled action (needs Allow changes on that server).
-- Rerun: `QA_SQL_SERVER='(localdb)\MSSQLLocalDB' QA_SQL_DB=VishAiTrafficQa QA_PASSWORD=<qa password> py tests/qa/qa_traffic_rca.py` with the app on the scratch database and `Traffic__PollSeconds=10`.
-
-## Webstore health (2026-12-28) — verify on Docker, then commit
-- Open Website traffic: the Webstore health card lists every wbst_*_pr database. Check a known-busy store shows a usual level after the collector has a few days of history; press 🤖 Ask VishAI (needs the Anthropic key, else the rule-based summary).
-- Commit with the arrange work: `WebstoreHealth.cs`, `WebApi.cs`, `AbuseLimits.cs`, `webstore-health.js`, `web-traffic.js`, `traffic-globe.js`, `web-traffic.css`, `WebTraffic.cshtml`, `WebstoreHealthTests.cs`, `qa_webstore_health.py`.
-
-## Arrange servers (2026-12-28) — verify on Docker, then commit
-- Open the Command center as an administrator, ⇄ Arrange servers, drag a dev server into the production group, reload: it stays. Then commit (`ServerGroupsApi.cs`, `command.js`, `tile-layout.js`, `site.css`, `Permissions.cs`, `Monitor/Index.cshtml`, tests, `qa_arrange.py`).
-- Rerun: `QA_SQL_SERVER='(localdb)\MSSQLLocalDB' QA_SQL_DB=VishAiTrafficQa QA_PASSWORD=<qa password> py tests/qa/qa_arrange.py` with the app on the scratch database.
+## AI services Gemini / ChatGPT (2026-12-29) — deploy, verify with a real key, commit
+- Deploy a fresh image. Monitor & AI settings: tick Gemini, paste a key from aistudio.google.com (billing on for its Cloud project), Save, Test connection = "Connected to Gemini (Google)". Same for ChatGPT with a platform.openai.com key. Ask VishAI something: the answer footer names the service.
+- Rerun: `QA_SQL_SERVER='(localdb)\MSSQLLocalDB' QA_SQL_DB=VishAiTrafficQa QA_PASSWORD=<qa password> py tests/qa/qa_ai_providers.py` with the app on the scratch database and `Ai__GeminiBaseUrl`/`Ai__OpenAiBaseUrl` = http://127.0.0.1:5198.
+- Optional: CHECKDB on many databases without Allow changes (add `checkdb` to `DbaActions.NoDataChangeKeys`), awaiting the owner's yes.
 
 ## Network zones: follow-ups (2026-12-28)
 - Check on the live app that EST/CST servers got their zone (Servers › edit shows "last reported"); set any never-reached server's Network by hand.

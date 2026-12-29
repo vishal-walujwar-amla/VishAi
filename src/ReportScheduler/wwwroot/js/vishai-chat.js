@@ -62,7 +62,8 @@
     function assistantHtml(m) {
       var tools = m.id ? '<div class="vh-tools"><button type="button" data-copy title="Copy">⧉</button><button type="button" data-rate="1" title="Helpful">👍</button><button type="button" data-rate="-1" title="Not helpful">👎</button>' +
         (st.status && st.status.canTeach && m.kind !== 'remembered' && m.kind !== 'denied' ? '<button type="button" data-teach title="Teach VishAI this answer">🎓 Learn this</button>' : '') + '</div>' : '';
-      return '<div class="vh-body">' + md(m.content) + '</div>' + sourcesHtml(m.sources) + (m.usedWeb ? '<div class="vh-web">answer used a web search</div>' : '') + tools;
+      return '<div class="vh-body">' + md(m.content) + '</div>' + sourcesHtml(m.sources) + (m.usedWeb ? '<div class="vh-web">answer used a web search</div>' : '') +
+        (m.id && m.kind !== 'remembered' && st.status && st.status.ai ? '<div class="vh-web">answered by ' + esc(st.status.ai) + '</div>' : '') + tools;
     }
 
     function addAssistant(m) { var el = bubble('assistant', assistantHtml(m)); el.setAttribute('data-id', m.id || ''); el.__text = m.content; return el; }
@@ -116,7 +117,7 @@
     (async function init() {
       try { st.status = await call('GET', '/status'); } catch (e) { if (opt.onUnavailable) opt.onUnavailable(e); return; }
       if (!st.status.enabled) { bubble('assistant', '<div class="vh-body">' + esc(st.status.name) + ' is switched off by an administrator.</div>'); form.style.display = 'none'; return; }
-      if (!st.status.configured) bubble('assistant', '<div class="vh-body text-warning">The Anthropic API key is not set yet, so I cannot answer. An administrator can add it under <a href="/Monitor/Settings">Monitor &amp; AI settings</a>.</div>');
+      if (!st.status.configured) bubble('assistant', '<div class="vh-body text-warning">No AI service key (Claude, Gemini or ChatGPT) is set yet, so I cannot answer. An administrator can add it under <a href="/Monitor/Settings">Monitor &amp; AI settings</a>.</div>');
       if (opt.conversationId) await open(opt.conversationId); else welcome();
       if (opt.onReady) opt.onReady(st.status);
     })();

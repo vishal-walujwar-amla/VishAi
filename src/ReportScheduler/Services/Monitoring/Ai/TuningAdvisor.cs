@@ -113,7 +113,7 @@ public sealed class TuningAdvisor
             await _db.SaveChangesAsync(ct);
 
             var cfg = await _ai.GetAsync(ct);
-            if (string.IsNullOrWhiteSpace(cfg.ApiKey)) throw new InvalidOperationException("The Anthropic API key is not set. Add it on Monitoring → AI settings.");
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey)) throw new InvalidOperationException($"The {AiProviders.Short(cfg.Provider)} API key is not set. Add it on Monitoring → Monitor & AI settings.");
             var target = await _targets.GetAsync(run.TargetId, ct) ?? throw new InvalidOperationException("The server no longer exists.");
 
             var evidence = await BuildEvidenceAsync(target, run.DatabaseName, cfg.RedactLiterals, ct);

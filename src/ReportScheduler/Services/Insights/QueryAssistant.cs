@@ -77,7 +77,7 @@ public sealed class QueryAssistant
         if ((request?.Length ?? 0) > 4000 || (currentSql?.Length ?? 0) > 50_000) throw new InvalidOperationException("The request or the query is too long.");
 
         var cfg = await _ai.GetAsync(ct);
-        if (string.IsNullOrWhiteSpace(cfg.ApiKey)) throw new InvalidOperationException("The Anthropic API key is not set. Add it on Monitoring → AI settings.");
+        if (string.IsNullOrWhiteSpace(cfg.ApiKey)) throw new InvalidOperationException($"The {AiProviders.Short(cfg.Provider)} API key is not set. Add it on Monitoring → Monitor & AI settings.");
         var target = await _targets.GetAsync(targetId, ct) ?? throw new InvalidOperationException("Server not found.");
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
