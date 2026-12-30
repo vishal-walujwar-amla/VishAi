@@ -38,6 +38,8 @@ public sealed class AlertThresholds
     /// in between are what keep the restore point current (weekly full, differential every few hours, log every few minutes is a complete strategy).
     /// </summary>
     public int FullBackupDays { get; set; } = 7;
+    /// <summary>master / model / msdb: a backup older than this many days is a warning on the database list (never an alert); no backup at all is not reported.</summary>
+    public int SystemBackupDays { get; set; } = 30;
     /// <summary>...and the alert is critical when the oldest one is this many days without.</summary>
     public int BackupCritDays { get; set; } = 7;
     /// <summary>A log smaller than this is only reported when it is about to run out of room (a nearly full 2 MB msdb log is normal and grows by itself).</summary>
@@ -84,7 +86,7 @@ public sealed class AlertThresholds
         PleWarn = Math.Max(0, PleWarn); BlockedWarn = Math.Max(1, BlockedWarn); BlockedCrit = Math.Max(BlockedWarn, BlockedCrit);
         LongRunningWarnSec = Math.Max(10, LongRunningWarnSec); LongRunningCritSec = Math.Max(LongRunningWarnSec, LongRunningCritSec);
         OpenTranWarnSec = Math.Max(10, OpenTranWarnSec); DeadlocksWarn = Math.Max(1, DeadlocksWarn);
-        BackupMaxHours = Math.Clamp(BackupMaxHours, 1, 24 * 365); BackupCritDays = Math.Clamp(BackupCritDays, 1, 3650); FullBackupDays = Math.Clamp(FullBackupDays, 1, 366); LogMinSizeMb = Math.Clamp(LogMinSizeMb, 0, 1_000_000); LogMinHeadroomMb = Math.Clamp(LogMinHeadroomMb, 0, 1_000_000);
+        BackupMaxHours = Math.Clamp(BackupMaxHours, 1, 24 * 365); BackupCritDays = Math.Clamp(BackupCritDays, 1, 3650); FullBackupDays = Math.Clamp(FullBackupDays, 1, 366); SystemBackupDays = Math.Clamp(SystemBackupDays, 1, 3650); LogMinSizeMb = Math.Clamp(LogMinSizeMb, 0, 1_000_000); LogMinHeadroomMb = Math.Clamp(LogMinHeadroomMb, 0, 1_000_000);
         SustainPolls = Math.Clamp(SustainPolls, 1, 20); CpuSustainPolls = Math.Clamp(CpuSustainPolls, 1, 20);
         ResolvePolls = Math.Clamp(ResolvePolls, 1, 20); OfflinePolls = Math.Clamp(OfflinePolls, 1, 20);
         if (Emails is { Length: > 1000 }) Emails = Emails[..1000];

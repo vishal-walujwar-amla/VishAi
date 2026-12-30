@@ -55,6 +55,39 @@ public sealed class BackupCadenceTests
         var daily = HealthCheckService.Prepare(sql, t);
         Assert.Contains("DATEADD(HOUR, -48, GETDATE())", daily); Assert.Contains("DATEADD(HOUR, -12, GETDATE())", daily);
     }
+    // ------------------------------------------------------------------ system databases (owner's rule, 2026-12-30)
+    [Theory]
+    [InlineData("master")] [InlineData("MODEL")] [InlineData("msdb")] [InlineData("tempdb")]
+    public void System_databases_are_recognised(string name) => Assert.True(BackupCadence.IsSystemDatabase(name));
+
+    [Fact]
+    public void A_user_database_is_not_a_system_database() => Assert.False(BackupCadence.IsSystemDatabase("Sales"));
+
+    [Fact]
+    public void A_system_database_without_any_backup_is_not_reported() => Assert.Empty(BackupCadence.JudgeSystem(null, null, Now, 30));
+
+    [Fact]
+    public void A_system_database_backed_up_within_the_month_is_fine() => Assert.Empty(BackupCadence.JudgeSystem(Now.AddDays(-29), null, Now, 30));
+
+    [Fact]
+    public void A_system_database_backed_up_more_than_a_month_ago_is_a_warning_never_critical()
+    {
+        var f = Assert.Single(BackupCadence.JudgeSystem(Now.AddDays(-45), null, Now, 30));
+        Assert.Equal(1, f.Severity);
+        Assert.Contains("45 days", f.Text);
+    }
+
+    [Fact]
+    public void The_database_list_uses_the_system_rule_for_master()
+    {
+        var i = new DbHealthItem { Name = "master", State = "ONLINE", Recovery = "SIMPLE", BackupKnown = true, LastCheckDb = Now };
+        DatabaseHealthService.Assess(i, SqlPlatform.OnPrem, new AlertThresholds(), Now);
+        Assert.Equal("ok", i.Health);   // never backed up: not a warning
+        i.LastFull = Now.AddDays(-40);
+        DatabaseHealthService.Assess(i, SqlPlatform.OnPrem, new AlertThresholds(), Now);
+        Assert.Equal("warn", i.Health);
+        Assert.Contains(i.Findings, x => x.StartsWith("System database"));
+    }
 }
 
 /// <summary>Runs the Health check's backup query against real backups on LocalDB, then ages the history to see each case.</summary>
@@ -110,4 +143,5 @@ public sealed class BackupCadenceLocalDbTests
             foreach (var f in files) try { File.Delete(f); } catch { /* LocalDB may still hold it */ }
         }
     }
+
 }

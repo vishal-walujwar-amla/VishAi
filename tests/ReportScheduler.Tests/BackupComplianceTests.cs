@@ -306,8 +306,16 @@ public class BackupComplianceTests
     public void System_databases_are_expected_to_have_full_backups_only()
     {
         var db = Db("Sales", "SIMPLE") with { IsSystem = true };
-        var r = Run(Healthy().Where(o => o.Type == "D").ToList(), db: db);
+        var r = Run(Healthy().Where(o => o.Type == "D").ToList(), db: db, policy: new BackupPolicy { GapLookbackDays = 1, IncludeSystemDatabases = true });
         Assert.DoesNotContain(r.Occurrences, o => o.Kind != "Full");
+        Assert.Empty(r.Issues);
+    }
+
+    [Fact]
+    public void System_databases_are_left_out_by_default()
+    {
+        Assert.False(new BackupPolicy().IncludeSystemDatabases);
+        var r = Run(new List<DbaBackupObservation>(), db: Db("msdb", "SIMPLE") with { IsSystem = true });   // no backup at all
         Assert.Empty(r.Issues);
     }
 

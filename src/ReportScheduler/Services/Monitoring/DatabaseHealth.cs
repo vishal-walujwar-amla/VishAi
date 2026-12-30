@@ -294,7 +294,10 @@ public sealed class DatabaseHealthService
         var isModel = i.Name.Equals("model", StringComparison.OrdinalIgnoreCase);
 
         // Backups: SQL Server only (Azure SQL backs itself up), never for tempdb/model, and only when the history could be read.
-        if (platform == SqlPlatform.OnPrem && online && !isTemp && !isModel && i.BackupKnown)
+        // System databases (master, model, msdb): only a backup older than a month is a warning, and none at all is not reported.
+        if (platform == SqlPlatform.OnPrem && online && !isTemp && i.BackupKnown && BackupCadence.IsSystemDatabase(i.Name))
+            foreach (var (sev, text) in BackupCadence.JudgeSystem(i.LastFull, i.LastDiff, now, t.SystemBackupDays)) Flag(sev, text);
+        else if (platform == SqlPlatform.OnPrem && online && !isTemp && !isModel && i.BackupKnown)
         {
             // judged against the full backup interval (weekly by default) and the differentials in between, never against a day
             foreach (var (sev, text) in BackupCadence.Judge(i.LastFull, i.LastDiff, i.LastLog, now, t.FullBackupDays, t.BackupMaxHours)) Flag(sev, text);

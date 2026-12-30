@@ -301,7 +301,7 @@ public static class MonitorQueries
         Add("fleetExtras", onprem: """
             SELECT
               (SELECT COUNT(*) FROM sys.databases d
-                 WHERE d.database_id <> 2 AND d.state_desc = N'ONLINE' AND d.source_database_id IS NULL AND d.is_read_only = 0
+                 WHERE d.database_id > 4 AND d.state_desc = N'ONLINE' AND d.source_database_id IS NULL AND d.is_read_only = 0
                    AND NOT EXISTS (SELECT 1 FROM msdb.dbo.backupset b WHERE b.database_name = d.name AND b.type IN ('D','I')
                                    AND b.backup_finish_date > DATEADD(HOUR, -@fullHours, GETDATE()))
                    AND NOT EXISTS (SELECT 1 FROM __IGNORE__ WHERE d.name LIKE ig.p)) AS dbs_missing_backup,
@@ -339,7 +339,8 @@ public static class MonitorQueries
                    CAST((SELECT SUM(CAST(f.size AS bigint)) FROM sys.master_files f WHERE f.database_id = d.database_id AND f.type = 0) * 8 / 1048576.0 AS decimal(18,2)) AS data_gb
             FROM sys.databases d
             LEFT JOIN b ON b.database_name COLLATE DATABASE_DEFAULT = d.name COLLATE DATABASE_DEFAULT
-            WHERE d.database_id <> 2 AND d.state_desc = N'ONLINE' AND d.source_database_id IS NULL AND d.is_read_only = 0
+            -- master, model, msdb and tempdb never raise a backup alert (owner's rule, 2026-12-30); the database list warns about them after a month
+            WHERE d.database_id > 4 AND d.state_desc = N'ONLINE' AND d.source_database_id IS NULL AND d.is_read_only = 0
               AND d.create_date < DATEADD(HOUR, -@graceHours, GETDATE())
               AND ISNULL(sys.fn_hadr_backup_is_preferred_replica(d.name), 1) = 1
               AND (b.last_any IS NULL OR b.last_any <= DATEADD(HOUR, -@fullHours, GETDATE()))

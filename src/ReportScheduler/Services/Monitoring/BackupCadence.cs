@@ -41,5 +41,24 @@ public static class BackupCadence
         return list;
     }
 
+    /// <summary>master, model, msdb, tempdb: they never raise a backup alert (owner's rule, 2026-12-30).</summary>
+    public static bool IsSystemDatabase(string? name) => name is not null && (name.Equals("master", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("model", StringComparison.OrdinalIgnoreCase) || name.Equals("msdb", StringComparison.OrdinalIgnoreCase) || name.Equals("tempdb", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The backup judgement for a system database: only a backup older than <paramref name="days"/> (a month by default) is a warning, never critical,
+    /// and a system database without any backup history is left alone (many shops do not back them up, and they were listed as "no backup" noise).
+    /// No log or differential rules: system databases are backed up as fulls.
+    /// </summary>
+    public static List<(int Severity, string Text)> JudgeSystem(DateTime? lastFull, DateTime? lastDiff, DateTime now, int days)
+    {
+        var list = new List<(int, string)>();
+        var last = lastDiff is { } d && (lastFull is null || d > lastFull.Value) ? d : lastFull;
+        if (last is null) return list;
+        var age = now - last.Value;
+        if (age > TimeSpan.FromDays(Math.Max(1, days))) list.Add((1, $"System database: last backup {Days(age)} ago (more than {days} days)"));
+        return list;
+    }
+
     private static string Days(TimeSpan t) => t.TotalDays >= 2 ? $"{t.TotalDays:0} days" : $"{t.TotalHours:0} h";
 }

@@ -50,7 +50,8 @@ public sealed class BackupPolicy
     public int GapLookbackDays { get; set; } = 14;
     /// <summary>SQL Agent jobs whose outcome counts as evidence (patterns with *).</summary>
     public string JobNamePatterns { get; set; } = "*backup*";
-    public bool IncludeSystemDatabases { get; set; } = true;
+    /// <summary>Off by default (owner's rule, 2026-12-30): master / model / msdb never raise backup findings or incidents; a policy can switch it on.</summary>
+    public bool IncludeSystemDatabases { get; set; }
 }
 
 /// <summary>Disk rules. The 70% Warning rule is a stated requirement; the other numbers are tunable operational defaults, not Microsoft recommendations.</summary>

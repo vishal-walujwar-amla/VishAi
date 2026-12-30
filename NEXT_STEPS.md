@@ -3,7 +3,11 @@
 Session handoff file 3 of 3. Work top to bottom. Before changing anything: read the files named in a task and check they still match this description (do not rebuild what exists, do not overwrite unrelated changes). No secrets here.
 
 
-## Command center / Back (2026-12-30) — deploy, verify, commit
+## System database backups (2026-12-30) — deploy, verify, commit
+- Deploy (fresh Docker build), then on the live Databases page: master/msdb show no backup warning unless their last backup is older than 30 days; Command center tiles no longer count them. Commit + push to feature/znode-upgrade and main.
+- Re-run `dotnet test tests/ReportScheduler.Tests --filter "FullyQualifiedName~DbaPerfLocalDbTests"` on a quiet machine (it hung 10+ min on 2026-12-30).
+
+## Command center / Back (2026-12-30) — deployed (a8df046)
 - Deploy a fresh image (see memory docker-deployment), then on the live app: Command center views Cards/Compact/List, a warning chip opens the drawer for that server, a database warning opens its fix, Back after opening a server returns to the same spot, Back closes a dialog.
 - Run `python tests/qa/qa_command_center.py` against a scratch application database (QA_SQL_SERVER / QA_SQL_DB / QA_PASSWORD) after any change to `va-nav.js`, `command.js`, `databases.js` or `alert-center.js`.
 - Open question for the owner: CHECKDB on many databases without Allow changes (add `checkdb` to `DbaActions.NoDataChangeKeys`)?

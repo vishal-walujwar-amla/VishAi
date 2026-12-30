@@ -203,7 +203,9 @@ public sealed class MaintenanceScanner
             DateTime? D(int i) => r.IsDBNull(i) ? null : r.GetDateTime(i);
             var rm = r.GetString(1);
             var full = D(2); var diff = D(3); var log = D(4); var now = r.GetDateTime(5);
-            var j = BackupCadence.Judge(full, diff, rm == "SIMPLE" ? null : log, now, th.FullBackupDays, th.BackupMaxHours);
+            var j = BackupCadence.IsSystemDatabase(r.GetString(0))
+                ? BackupCadence.JudgeSystem(full, diff, now, th.SystemBackupDays)          // master / model / msdb: only older than a month, never "no backup"
+                : BackupCadence.Judge(full, diff, rm == "SIMPLE" ? null : log, now, th.FullBackupDays, th.BackupMaxHours);
             var worst = j.Count == 0 ? 0 : j.Max(x => x.Severity);
             map[r.GetString(0)] = new BackupInfo(ToUtc(full, now), ToUtc(diff, now), ToUtc(log, now), rm, worst, j.Count == 0 ? "On schedule" : string.Join("; ", j.Select(x => x.Text)));
         }
