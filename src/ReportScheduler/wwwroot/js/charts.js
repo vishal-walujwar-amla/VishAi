@@ -75,9 +75,27 @@
   function line(el, series, o) {
     o = o || {};
     var H = o.height || 170, padL = 40, padR = 12, padT = 8, padB = 22;
+    // A click on a legend entry hides or shows that line (kept across refreshes of the same chart); the scale follows the lines shown.
+    var hidden = el._vacHidden = el._vacHidden || {};
+    var allSeries = series;
+    function legendHtml() {
+      return o.legend === false ? '' : '<div class="vac-legend">' + allSeries.map(function (s, i) {
+        return '<button type="button" class="vac-leg no-busy' + (hidden[s.name] ? ' off' : '') + '" data-vac-s="' + i + '" aria-pressed="' + !hidden[s.name] + '" title="' + (hidden[s.name] ? 'Show' : 'Hide') + ' ' + esc(s.name) + '"><i style="background:' + (s.color || COLORS.blue) + '"></i>' + esc(s.name) + '</button>'; }).join('') + '</div>';
+    }
+    if (!el._vacLegend) {
+      el._vacLegend = true;
+      el.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('[data-vac-s]'); if (!b || !el._vacRender) return;
+        var sr = el._vacSeries[Number(b.getAttribute('data-vac-s'))]; if (!sr) return;
+        el._vacHidden[sr.name] = !el._vacHidden[sr.name]; el._vacRender();
+      });
+    }
+    el._vacSeries = allSeries;
     function render() {
+      series = allSeries.filter(function (s) { return !hidden[s.name]; });
       var W = Math.max(240, el.clientWidth || 480);
       var all = [], tmin = Infinity, tmax = -Infinity, vmax = 0;
+      if (!series.length && allSeries.length) { el.classList.add('vac-chart'); el.innerHTML = legendHtml() + '<div class="vac-empty">Every line is hidden: click a name above to show it again.</div>'; return; }
       series.forEach(function (s) { s.data.forEach(function (p) { if (p[0] < tmin) tmin = p[0]; if (p[0] > tmax) tmax = p[0]; if (p[1] !== null && p[1] !== undefined) { all.push(p[1]); if (p[1] > vmax) vmax = p[1]; } }); });
       if (!isFinite(tmin) || all.length === 0) { el.innerHTML = '<div class="vac-empty">No data yet. Samples appear here after the next few polls.</div>'; return; }
       if (tmax === tmin) tmax = tmin + 60000;
@@ -121,7 +139,7 @@
       svg += '<line class="vac-cursor" x1="0" x2="0" y1="' + padT + '" y2="' + (padT + ih) + '" stroke="currentColor" stroke-width="1" opacity="0" />';
       svg += '<rect class="vac-hit" x="' + padL + '" y="' + padT + '" width="' + iw + '" height="' + ih + '" fill="transparent"/></svg>';
 
-      var legend = o.legend === false ? '' : '<div class="vac-legend">' + series.map(function (s) { return '<span><i style="background:' + (s.color || COLORS.blue) + '"></i>' + esc(s.name) + '</span>'; }).join('') + '</div>';
+      var legend = legendHtml();
       el.classList.add('vac-chart'); el.innerHTML = legend + svg + '<div class="vac-tip d-none"></div>';
 
       var hit = el.querySelector('.vac-hit'), cursor = el.querySelector('.vac-cursor'), tip = el.querySelector('.vac-tip');

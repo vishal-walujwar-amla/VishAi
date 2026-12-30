@@ -26,35 +26,104 @@
     onPop: function (fn) { popHandlers.push(fn); }
   };
   window.VAState = VAState;
-  window.addEventListener('popstate', function () {
-    popHandlers.forEach(function (fn) { try { fn(); } catch (e) { /* one page's handler must not break the others */ } });
+  window.addEventListener('popstate', function (e) {
+    if (overlayPop(e)) return;                                              // Back closed a dialog or drawer: the page itself did not change
+    popHandlers.forEach(function (fn) { try { fn(); } catch (err) { /* one page's handler must not break the others */ } });
     restoreScroll(true);
   });
 
   // ------------------------------------------------------------------ 2. scroll
   try { history.scrollRestoration = 'manual'; } catch (e) { /* ignore */ }
   var scrollKey = function () { return 'va-sy:' + location.pathname + location.search; };
-  var saveTimer = null;
-  function saveScroll() { try { sessionStorage.setItem(scrollKey(), String(Math.round(window.scrollY))); } catch (e) { /* ignore */ } }
+  var saveTimer = null, restoring = null;
+  function saveScroll() { if (restoring) return; try { sessionStorage.setItem(scrollKey(), String(Math.round(window.scrollY))); } catch (e) { /* ignore */ } }
   window.addEventListener('scroll', function () { clearTimeout(saveTimer); saveTimer = setTimeout(saveScroll, 120); }, { passive: true });
-  window.addEventListener('pagehide', saveScroll);
+  window.addEventListener('pagehide', function () { if (restoring) restoring(); saveScroll(); });
+  /** Pages draw their data after load, and panels above the saved spot often arrive later still (the Command center's maintenance panel, alerts,
+   *  charts). One scrollTo at the first moment the page is tall enough left people far below where they were (900 px came back as 2352 px), so
+   *  the position is held: re-applied whenever the page grows, with the browser's scroll anchoring off, until the height has been steady for
+   *  1.5 s, 15 s have passed, or the person scrolls, clicks or types themselves. */
   function restoreScroll(force) {
     var y = 0;
     try { y = Number(sessionStorage.getItem(scrollKey())) || 0; } catch (e) { /* ignore */ }
+    if (restoring) restoring();
     if (!y) return;
     var nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
     if (!force && nav.type !== 'back_forward' && nav.type !== 'reload') return;
-    var tries = 0, t = setInterval(function () {                          // pages draw their data after load: wait until it is tall enough
-      tries++;
-      if (document.documentElement.scrollHeight >= y + window.innerHeight - 40 || tries > 40) { window.scrollTo(0, y); clearInterval(t); }
+    var root = document.documentElement, anchor = root.style.overflowAnchor, start = Date.now(), lastH = -1, steady = start, done = false;
+    var stops = ['wheel', 'touchstart', 'keydown', 'mousedown'];
+    function end() {
+      if (done) return; done = true; clearInterval(t); restoring = null; root.style.overflowAnchor = anchor;
+      stops.forEach(function (n) { window.removeEventListener(n, end, true); });
+    }
+    root.style.overflowAnchor = 'none';
+    stops.forEach(function (n) { window.addEventListener(n, end, { capture: true, passive: true }); });
+    restoring = end;
+    var t = setInterval(function () {
+      var h = root.scrollHeight, tall = h >= y + window.innerHeight - 40, late = Date.now() - start > 15000;
+      if (h !== lastH) { lastH = h; steady = Date.now(); }
+      if ((tall || late) && Math.abs(window.scrollY - y) > 2) window.scrollTo({ top: y, left: 0, behavior: 'instant' });   // never the theme's smooth scroll: it fights the re-apply
+      if (late || (tall && Date.now() - steady > 1500)) end();
     }, 100);
   }
+
+  // ------------------------------------------------------------------ 2b. Back closes a dialog or drawer instead of leaving the page
+  // Opening a Bootstrap modal or offcanvas adds one history entry (same address); Back then closes it, as people expect from a phone or a
+  // modern web app. Closing it any other way (✕, Escape, a button) removes that entry again, so Back afterwards still leaves the page.
+  // An overlay that should not do this carries data-va-no-history.
+  var overlays = [], skipPops = 0, pushWhenPopped = false, leaving = false;
+  if (window.navigation && navigation.addEventListener) {
+    navigation.addEventListener('navigate', function (e) { if (e.destination && e.destination.sameDocument === false) leaving = true; });
+  }
+  window.addEventListener('pagehide', function () { leaving = true; });
+  window.addEventListener('pageshow', function () { leaving = false; overlays = []; skipPops = 0; pushWhenPopped = false; });
+  function overlayEntry() {
+    if (history.state && history.state.vaOverlay) return;
+    try { history.pushState(Object.assign({}, history.state || {}, { va: 1, vaOverlay: 1 }), '', location.href); } catch (e) { /* sandboxed */ }
+  }
+  function overlayShown(e) {
+    var el = e.target;
+    if (!el || !el.classList || el.hasAttribute('data-va-no-history') || overlays.indexOf(el) >= 0) return;
+    if (!el.classList.contains('modal') && !el.classList.contains('offcanvas')) return;
+    overlays.push(el);
+    if (overlays.length === 1) { if (skipPops > 0) pushWhenPopped = true; else overlayEntry(); }
+  }
+  function overlayHidden(e) {
+    var el = e.target, i = overlays.indexOf(el);
+    if (i < 0) return;
+    overlays.splice(i, 1);
+    if (el.__vaPopped) { el.__vaPopped = false; return; }                 // closed by Back: its entry is already gone
+    if (overlays.length) return;
+    // a short wait: one dialog often closes as the next opens (Fix -> action dialog); that one keeps the entry
+    setTimeout(function () {
+      if (overlays.length || leaving || !(history.state && history.state.vaOverlay)) return;
+      skipPops++; history.back();
+    }, 400);
+  }
+  function overlayPop(e) {
+    if (skipPops > 0) {                                                     // our own back() after a dialog was closed
+      skipPops--;
+      if (pushWhenPopped) { pushWhenPopped = false; if (overlays.length) overlayEntry(); }
+      return true;
+    }
+    if (overlays.length) {
+      overlays.slice().forEach(function (el) {
+        el.__vaPopped = true;
+        var B = window.bootstrap, inst = B && (el.classList.contains('modal') ? B.Modal.getInstance(el) : B.Offcanvas.getInstance(el));
+        if (inst) inst.hide(); else el.__vaPopped = false;
+      });
+      return true;
+    }
+    return !!(e && e.state && e.state.vaOverlay);                         // Forward onto an entry of a dialog that is closed: nothing to do
+  }
+  ['shown.bs.modal', 'shown.bs.offcanvas'].forEach(function (n) { document.addEventListener(n, overlayShown); });
+  ['hidden.bs.modal', 'hidden.bs.offcanvas'].forEach(function (n) { document.addEventListener(n, overlayHidden); });
   window.addEventListener('load', function () { restoreScroll(false); });
 
   // ------------------------------------------------------------------ 3. bootstrap tabs in the address
   document.addEventListener('shown.bs.tab', function (e) {
     var t = e.target && e.target.getAttribute && e.target.getAttribute('data-bs-target');
-    if (!t || t.charAt(0) !== '#' || e.target.closest('#group-tabs')) return;
+    if (!t || t.charAt(0) !== '#' || e.target.closest('#group-tabs, .modal, .offcanvas')) return;   // a tab inside a dialog is not a page state
     if (location.hash !== t) { try { history.pushState({ va: 1 }, '', location.pathname + location.search + t); } catch (err) { /* ignore */ } }
   });
   var initialTabs = [];

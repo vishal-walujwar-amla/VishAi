@@ -457,3 +457,42 @@ main .table-responsive, main .va-scroll { max-width: 100%; overflow-x: auto; }
 
 /* Claude Desktop connector page (theme variables only) */
 .cd .cd-config { background: var(--bs-tertiary-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); border-radius: .375rem; padding: .75rem; white-space: pre-wrap; word-break: break-all; max-height: 22rem; overflow: auto; }
+
+/* Command center: warnings you can click, compact and list views, the folding overview (2026-12-30) */
+.srv-chip-btn { border: 0; cursor: pointer; position: relative; z-index: 2; font-family: inherit; line-height: 1.5; }
+.srv-chip-btn:hover, .srv-chip-btn:focus-visible { filter: brightness(.95); text-decoration: underline; outline: 2px solid transparent; }
+.srv-chip-btn:focus-visible { box-shadow: 0 0 0 2px var(--bs-primary); }
+.cc-above { position: relative; z-index: 2; }
+button.badge { cursor: pointer; }
+.cc-meter { display: grid; grid-template-columns: auto minmax(40px, 1fr) 2.6rem; align-items: center; gap: .4rem; font-size: .72rem; }
+.cc-meter-l { color: var(--bs-secondary-color); min-width: 3.4rem; }
+.cc-meter-bar { height: 7px; border-radius: 999px; background: var(--bs-tertiary-bg); overflow: hidden; border: 1px solid var(--bs-border-color); }
+.cc-meter-bar i { display: block; height: 100%; border-radius: 999px; background: #22c55e; }
+.cc-meter-bar i.warn { background: #f59e0b; }
+.cc-meter-bar i.crit { background: #ef4444; }
+.cc-meter b { text-align: right; font-variant-numeric: tabular-nums; color: var(--bs-body-color); }
+.cc-meter[data-load] { cursor: pointer; }
+.cc-meter[data-load]:hover .cc-meter-bar { border-color: var(--bs-primary); }
+.cc-meters { display: grid; gap: 3px; }
+.cc-compact { border-left-width: 4px !important; }
+.cc-compact:hover { transform: none; }
+.cc-nums { display: flex; flex-wrap: wrap; gap: .15rem .7rem; font-size: .7rem; }
+.cc-nums b { color: var(--bs-body-color); font-variant-numeric: tabular-nums; }
+.cc-nums [data-load] { cursor: pointer; text-decoration: underline dotted; }
+.cc-legend { display: block; border: 0; background: none; padding: 1px 6px; margin: 0 0 1px -6px; border-radius: 6px; font-size: .875rem; color: var(--bs-body-color); text-align: left; }
+.cc-legend:hover { background: var(--bs-tertiary-bg); }
+.cc-legend.on { background: var(--bs-primary-bg-subtle); outline: 1px solid var(--bs-primary); }
+.cc-ov > summary { list-style: none; }
+.cc-ov > summary::-webkit-details-marker { display: none; }
+.cc-ov-head { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; cursor: pointer; padding: .45rem .75rem; border: 1px solid var(--bs-border-color); border-radius: .5rem; background: var(--bs-body-bg); }
+.cc-ov[open] > .cc-ov-head { margin-bottom: .75rem; }
+.cc-list .cc-col-bar { width: 13%; min-width: 110px; }
+.cc-list td .cc-meter { grid-template-columns: minmax(40px, 1fr) 2.6rem; }
+.cc-list tr.state-crit td:first-child, .cc-list tr.state-offline td:first-child { box-shadow: inset 4px 0 0 #ef4444; }
+.cc-list tr.state-warn td:first-child { box-shadow: inset 4px 0 0 #f59e0b; }
+.cc-list tr.state-ok td:first-child { box-shadow: inset 4px 0 0 #22c55e; }
+.cc-tools > summary { cursor: pointer; list-style: none; }
+.cc-tools > summary::-webkit-details-marker { display: none; }
+.vac-leg { border: 0; background: none; padding: 0 4px; margin: 0 -4px; border-radius: 4px; color: inherit; font: inherit; cursor: pointer; }
+.vac-leg:hover { background: var(--bs-tertiary-bg); }
+.vac-leg.off { opacity: .45; text-decoration: line-through; }

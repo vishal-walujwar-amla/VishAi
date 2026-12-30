@@ -5,7 +5,14 @@ No secrets in this file.
 
 
 
-## 2026-12-29 Claude Desktop connector (MCP) (not deployed, not committed)
+## 2026-12-30 Command center for DBAs, fixes from the panels, Back keeps your place (not deployed, not committed)
+- Command center (`command.js`, `Pages/Monitor/Index.cshtml`): every warning chip and the 🔔 badge on a server tile opens the alert drawer filtered to that server (`VAAlertCenter.open(null, { targetId, name, kind })`, the matching alert unfolded with ⚡ Fix / Acknowledge / Clear); views Cards / Compact (thin bars, about a third of the height) / List (one row per server); Group by Monitor group, Network, Platform, Health or none (Arrange only for group/network); the health legend filters by state; Fleet overview and Monitoring tools fold away (remembered); view/by/state in the address. Backups line on a tile opens `/Monitor/Databases?targetId=X&dbh=problems`.
+- Database health (`databases.js`): each warning is a one-click fix through the action dialog (full/differential/log backup with a file in the last folder used, CHECKDB, AUTO_SHRINK/AUTO_CLOSE off, PAGE_VERIFY CHECKSUM, bring online, Azure size limit); load warnings open the CPU drill-down. "Needs attention" filter; filter, search, view and server in the address (`dbh`, `dbq`, `dbm`, `targetId`). `data-can-act` on the Databases and server pages = `NavCatalog.CanCall(POST /api/monitor/actions/run)`; `dba.js` is loaded on /Monitor/Databases for it.
+- Maintenance panel folds to one line of counts (`va-mt-fold`). Chart legends hide/show lines (`charts.js`, kept across refreshes).
+- Back (`va-nav.js`): the scroll position is held while panels load above it (was 900 -> 2352 px); Back closes an open Bootstrap modal/offcanvas instead of leaving the page (one history entry per open overlay, removed when closed another way; `data-va-no-history` opts out); tabs inside dialogs no longer add history.
+- Tests: `tests/qa/qa_command_center.py` 37/37; qa_alert_drawer 32/32, qa_arrange 19/19, qa_backup_action 9/9, qa_alerts 26/26, qa_dock 20/20, qa_cpu_vpn 24/24 (on a clean run: a rerun right after its own cleanup reuses stale fleet ids), qa_themes 10/10 on the changed pages and views, qa_responsive 5/5 on them; navigation unit tests 88/88.
+
+## 2026-12-29 Claude Desktop connector (MCP) (deployed, commit 286de5d)
 - VishAi is a connector for Claude Desktop: `/mcp` (MCP over HTTPS), personal access tokens (`rpt.McpTokens`, migration mcp-001), 13 read-only tools that reuse VishAi's endpoints with the token owner's rights, audit `ClaudeDesktopTool`, page `/Monitor/ClaudeDesktop` (create/revoke tokens, download the bridge, copy the Claude Desktop settings), bridge `vishai-claude-bridge.cjs` (Node, `--use-system-ca`).
 - Tests: `McpConnectorTests` + navigation/permission tests 158/158 (NAVIGATION-MAP.md regenerated). Browser `qa_claude_desktop` 38/38 (real bridge over stdio), `qa_themes` 10/10, `qa_responsive` 5/5.
 - Not verified inside the real Claude Desktop app (the protocol was exercised through the bridge exactly as Claude Desktop starts it).
@@ -423,19 +430,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-29 22:33 build: Build succeeded. | 0 Error(s)
-- 2026-12-29 22:33 tests (FullyQualifiedName~McpConnectorTests): Passed!  - Failed:     0, Passed:    17, Skipped:     0, Total:    17, Duration: 62 ms - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-30 09:07 build: Build succeeded. | 0 Error(s)
+- 2026-12-30 09:07 tests (FullyQualifiedName~Navigation): Passed!  - Failed:     0, Passed:    25, Skipped:     0, Total:    25, Duration: 74 ms - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
-  - tests\qa\qa_claude_desktop.py (2026-12-29 22:27)
-  - src\ReportScheduler\Services\Mcp\McpConnector.cs (2026-12-29 22:26)
-  - docs\NAVIGATION-MAP.md (2026-12-29 22:24)
-  - tests\ReportScheduler.Tests\McpConnectorTests.cs (2026-12-29 22:23)
-  - src\ReportScheduler\Pages\Monitor\Settings.cshtml (2026-12-29 22:22)
-  - src\ReportScheduler\wwwroot\css\site.css (2026-12-29 22:22)
-  - src\ReportScheduler\wwwroot\js\claude-desktop.js (2026-12-29 22:22)
-  - src\ReportScheduler\Pages\Monitor\ClaudeDesktop.cshtml (2026-12-29 22:22)
-  - src\ReportScheduler\wwwroot\tools\vishai-claude-bridge.cjs (2026-12-29 22:21)
-  - src\ReportScheduler\Program.cs (2026-12-29 22:19)
-  - src\ReportScheduler\Pages\Shared\NavCatalog.cs (2026-12-29 22:17)
-  - src\ReportScheduler\Services\Users\UserService.cs (2026-12-29 22:17)
+  - tests\qa\qa_command_center.py (2026-12-30 08:49)
+  - src\ReportScheduler\wwwroot\js\va-nav.js (2026-12-30 08:49)
+  - src\ReportScheduler\wwwroot\js\maintenance.js (2026-12-30 08:46)
+  - src\ReportScheduler\wwwroot\css\site.css (2026-12-30 08:45)
+  - src\ReportScheduler\wwwroot\js\charts.js (2026-12-30 08:45)
+  - src\ReportScheduler\wwwroot\js\databases.js (2026-12-30 08:45)
+  - src\ReportScheduler\Pages\Monitor\Instance.cshtml (2026-12-30 08:45)
+  - src\ReportScheduler\Pages\Monitor\Databases.cshtml (2026-12-30 08:45)
+  - src\ReportScheduler\wwwroot\js\dba.js (2026-12-30 08:45)
+  - src\ReportScheduler\Pages\Monitor\Index.cshtml (2026-12-30 08:43)
+  - src\ReportScheduler\wwwroot\js\site.js (2026-12-30 08:43)
+  - src\ReportScheduler\wwwroot\js\command.js (2026-12-30 08:42)
 <!-- HANDOFF:VERIFY:END -->

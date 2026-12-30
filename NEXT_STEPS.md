@@ -3,6 +3,11 @@
 Session handoff file 3 of 3. Work top to bottom. Before changing anything: read the files named in a task and check they still match this description (do not rebuild what exists, do not overwrite unrelated changes). No secrets here.
 
 
+## Command center / Back (2026-12-30) — deploy, verify, commit
+- Deploy a fresh image (see memory docker-deployment), then on the live app: Command center views Cards/Compact/List, a warning chip opens the drawer for that server, a database warning opens its fix, Back after opening a server returns to the same spot, Back closes a dialog.
+- Run `python tests/qa/qa_command_center.py` against a scratch application database (QA_SQL_SERVER / QA_SQL_DB / QA_PASSWORD) after any change to `va-nav.js`, `command.js`, `databases.js` or `alert-center.js`.
+- Open question for the owner: CHECKDB on many databases without Allow changes (add `checkdb` to `DbaActions.NoDataChangeKeys`)?
+
 ## Claude Desktop connector (2026-12-29) — connect the real Claude Desktop
 - VishAi › Settings › Claude Desktop connector: create a token, download `vishai-claude-bridge.cjs` to `%USERPROFILE%\.vishai\`, set the path on the page, copy the settings into Claude Desktop (Settings › Developer › Edit Config), restart Claude Desktop, ask "Which servers need attention?". The audit log shows `ClaudeDesktopTool` rows.
 - If Claude Desktop reports the server failed: run the bridge by hand (`node --use-system-ca <file>` with the two variables) and read its stderr; `--use-system-ca` needs Node 22.15+.

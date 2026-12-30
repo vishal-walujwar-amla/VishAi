@@ -123,6 +123,8 @@
         var r = await api('/actions/run', { targetId: cx.id, key: key, values: v, database: v.database || cx.db() || null, confirm: true, confirmName: ($('#am-typed', modalEl) || {}).value || null });
         if (r.error || r.blocked) { running = false; $('#am-run', modalEl).classList.remove('is-busy'); updateRun(); $('#am-status', modalEl).innerHTML = '<span class="text-danger">' + esc(r.error || r.blocked) + '</span>'; return; }
         $('#am-form', modalEl).classList.add('d-none'); gate.innerHTML = '';
+        // the folder of a backup is remembered in this browser: the next one-click backup (database warnings) offers a file there
+        if (key === 'backup' && v.target) { var fold = String(v.target).replace(/[\\/][^\\/]*$/, ''); if (fold && fold !== v.target) { try { localStorage.setItem('va-backup-folder', fold); } catch (x) { /* ignore */ } } }
         await follow(r.runId);
       } catch (e) { $('#am-status', modalEl).innerHTML = '<span class="text-danger">' + esc(e.message) + '</span>'; }
       running = false; $('#am-run', modalEl).classList.remove('is-busy'); $('#am-run', modalEl).classList.add('d-none');

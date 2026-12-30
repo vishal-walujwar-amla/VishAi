@@ -23,11 +23,14 @@
     <div id="cc-top"></div>
     @if (NavCatalog.CanCall(User, "GET", "/api/monitor/actions/maint/latest")) { <div id="cc-maint"></div> }
 
-    @await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).Where(g => g.Key == NavCatalog.Monitor || g.Key == NavCatalog.Intelligence), new ViewDataDictionary(ViewData) { { "compact", true } })
+    <details class="cc-tools mb-2" data-remember="cc-tools">
+        <summary class="cc-ov-head"><b>🧰 Monitoring tools</b><span class="small text-muted">Alerts, databases, query console, tuning, traffic and the other monitoring pages</span><span class="small text-muted ms-auto">Show or hide</span></summary>
+        <div class="pt-2">@await Html.PartialAsync("_ToolTiles", NavCatalog.GroupedFor(User).Where(g => g.Key == NavCatalog.Monitor || g.Key == NavCatalog.Intelligence), new ViewDataDictionary(ViewData) { { "compact", true } })</div>
+    </details>
 
     <div id="cc-filters"></div>
     <div data-layout-host="command-servers"></div>
-    <div id="cc-tiles"><div class="text-muted p-3">Loading…</div></div>
+    <div id="cc-tiles" data-no-filter><div class="text-muted p-3">Loading…</div></div>
 
     <div class="text-muted small mt-3">
         Polls every few seconds with light read-only DMV queries. Add a server with a group name (for example <b>Production</b>) and it gets its own tile and joins that group's page.

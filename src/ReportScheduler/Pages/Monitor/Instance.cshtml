@@ -1,7 +1,7 @@
 @page
 @{ ViewData["Title"] = "Server"; }
 
-<div data-mon-page="instance" data-id="@Request.Query["id"]">
+<div data-mon-page="instance" data-id="@Request.Query["id"]" data-can-act="@(NavCatalog.CanCall(User, "POST", "/api/monitor/actions/run") ? "1" : "0")">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div>
             <div class="small"><a asp-page="/Monitor/Index">← Command center</a></div>

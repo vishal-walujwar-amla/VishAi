@@ -19,6 +19,7 @@
 
   var KEY = 'vishai-maint';
   var S = { tab: 'backups', find: '', all: false, sel: {}, data: null, timer: null };
+  var fold = false; try { fold = localStorage.getItem('va-mt-fold') === '1'; } catch (e) { /* ignore */ }   // folded panel: one line of counts
   try { var saved = JSON.parse(localStorage.getItem(KEY) || '{}'); if (saved.tab) S.tab = saved.tab; S.all = !!saved.all; } catch (e) { /* ignore */ }
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ tab: S.tab, all: S.all })); } catch (e) { /* ignore */ } }
 
@@ -119,9 +120,16 @@
     var head = '<div class="d-flex flex-wrap align-items-center gap-2"><h5 class="mb-0 me-2">🛠 Maintenance</h5><span class="small text-muted" id="mt-status">' +
       (running ? '<span class="spinner-border spinner-border-sm me-1"></span>Scanning… ' + num(sc.done) + (sc.total ? ' of ' + num(sc.total) : '') + ' database(s)' :
         d.resultOf ? 'Last scan ' + esc(ago(d.resultOf.finishedUtc)) + (sc && sc.error ? ' · ' + esc(sc.error) : '') : 'Not scanned yet') + '</span>' +
-      '<button class="btn btn-sm btn-outline-primary ms-auto no-busy" id="mt-scan"' + (running ? ' disabled' : '') + '>🔎 Scan all servers</button></div>' +
+      '<button class="btn btn-sm btn-outline-primary ms-auto no-busy" id="mt-scan"' + (running ? ' disabled' : '') + '>🔎 Scan all servers</button>' +
+      (d.result ? '<button class="btn btn-sm btn-link no-busy" id="mt-fold" aria-expanded="' + !fold + '">' + (fold ? 'Show ▾' : 'Hide ▴') + '</button>' : '') + '</div>' +
       '<div class="small text-muted mt-1">Backups, fragmented indexes, missing indexes and stale statistics in every database of the monitored servers. Read-only; fixes run as DBA actions (previewed, checked by the guardrails and audited), on many databases at once.</div>';
     if (!d.result) { root.innerHTML = '<div class="card mb-3"><div class="card-body">' + head + '</div></div>'; return; }
+    if (fold) {   // folded: one line of counts, each one opens its tab
+      root.innerHTML = '<div class="card mb-3"><div class="card-body py-2">' + head.replace(/<div class="small text-muted mt-1">[\s\S]*$/, '') + '<div class="d-flex flex-wrap gap-2 mt-1 small">' +
+        [['backups', '💾 Backups', c.backups], ['frag', '🧩 Fragmentation', c.frag], ['missing', '📇 Missing indexes', c.missing], ['stats', '📊 Statistics', c.stats]].map(function (t) {
+          return '<button type="button" class="btn btn-sm ' + (t[2] ? 'btn-outline-warning' : 'btn-outline-secondary') + ' py-0 no-busy" data-mopen="' + t[0] + '">' + t[1] + ' <b>' + num(t[2]) + '</b></button>'; }).join('') + '</div></div></div>';
+      return;
+    }
     var tabs = [['backups', '💾 Backups', c.backups], ['frag', '🧩 Fragmentation', c.frag], ['missing', '📇 Missing indexes', c.missing], ['stats', '📊 Statistics', c.stats], ['errors', '⚠ Not read', c.errors]];
     root.innerHTML = '<div class="card mb-3"><div class="card-body">' + head +
       '<ul class="nav nav-tabs mt-2 mb-2" role="tablist">' + tabs.map(function (t) {
@@ -140,6 +148,8 @@
   function bracketList(s) { return (s || '').trim(); }
 
   root.addEventListener('click', function (e) {
+    var fo = e.target.closest('#mt-fold, [data-mopen]');
+    if (fo) { fold = fo.id === 'mt-fold' ? !fold : false; if (fo.hasAttribute('data-mopen')) S.tab = fo.getAttribute('data-mopen'); try { localStorage.setItem('va-mt-fold', fold ? '1' : '0'); } catch (x) { /* ignore */ } draw(); return; }
     var t = e.target.closest('[data-mtab]'); if (t) { S.tab = t.getAttribute('data-mtab'); save(); draw(); return; }
     if (e.target.closest('#mt-scan')) {
       var b = e.target.closest('#mt-scan'); b.disabled = true;

@@ -8,6 +8,7 @@
   var can = { view: bell.getAttribute('data-can-view') === '1', ack: bell.getAttribute('data-can-ack') === '1', fix: bell.getAttribute('data-can-fix') === '1' };
   var HDR = { 'X-VishAi-Request': '1' };
   var el = null, oc = null, state = 'active', rows = [], open = {}, focusId = null, timer = null, loading = false, lastFocus = null;
+  var only = null;   // { targetId, name, kind }: the drawer opened from one server's tile shows that server's alerts only
 
   function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function when(iso) {
@@ -56,6 +57,7 @@
       '<button type="button" class="btn btn-outline-secondary no-busy" data-ac-state="acked" aria-pressed="false">Acknowledged</button>' +
       '<button type="button" class="btn btn-outline-secondary no-busy" data-ac-state="open" aria-pressed="false">All open</button></div>' +
       '<button type="button" class="btn btn-sm btn-link no-busy ms-auto" data-ac-reload title="Refresh now">↻ Refresh</button></div>' +
+      '<div class="va-ac-only px-3 pb-2 d-none" id="va-ac-only"></div>' +
       '<div class="offcanvas-body va-ac-body" id="va-ac-list"></div>' +
       '<div class="va-ac-foot"><a class="btn btn-sm btn-outline-primary" href="/Monitor/Alerts">Open the full Alerts page</a>' +
       (can.ack ? '<button type="button" class="btn btn-sm btn-outline-secondary no-busy" data-ac-ackall>Acknowledge all</button>' : '') + '</div>';
@@ -97,6 +99,9 @@
     if (!can.view) { list.innerHTML = '<div class="va-ac-empty">Your account cannot see monitoring alerts. Ask an administrator for the Monitoring permission.</div>'; return; }
     if (err) { list.innerHTML = '<div class="alert alert-danger small m-2" role="alert">' + esc(err) + ' <button type="button" class="btn btn-sm btn-link p-0 no-busy" data-ac-reload>Try again</button></div>'; return; }
     var crit = rows.filter(function (a) { return a.severity === 'crit'; }).length;
+    var ob = el.querySelector('#va-ac-only');
+    ob.classList.toggle('d-none', !only);
+    ob.innerHTML = only ? '<span class="badge rounded-pill text-bg-secondary">Server: ' + esc(only.name || ('#' + only.targetId)) + '</span> <button type="button" class="btn btn-sm btn-link p-0 no-busy" data-ac-all>Show every server</button>' : '';
     el.querySelector('#va-ac-sum').textContent = rows.length === 0 ? 'Nothing open here' : rows.length + ' alert(s)' + (crit ? ', ' + crit + ' critical' : '');
     list.innerHTML = rows.length ? rows.map(item).join('') :
       '<div class="va-ac-empty">' + (state === 'active' ? 'No alert needs attention. 🎉' : state === 'acked' ? 'No acknowledged alerts are open.' : 'No open alerts.') + '</div>';
@@ -109,8 +114,13 @@
     if (!quiet) el.querySelector('#va-ac-list').innerHTML = '<div class="va-ac-empty"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading alerts…</div>';
     try {
       if (can.view) {
-        var got = await call('/alerts?state=' + state + '&take=100');
+        var got = await call('/alerts?state=' + state + '&take=100' + (only ? '&targetId=' + encodeURIComponent(only.targetId) : ''));
         rows = got.filter(function (a) { return !a.closedUtc; });
+        if (only && only.kind && !quiet) {                                   // opened from a warning on a tile: unfold that warning's alert
+          var k = rows.filter(function (a) { return a.kind === only.kind; })[0] || (rows.length === 1 ? rows[0] : null);
+          if (k) { open[k.id] = true; focusId = k.id; }
+          only.kind = null;
+        }
         if (rows.some(function (a) { return open[a.id] && a.evidenceJson; })) { try { await helpers(false); } catch (e) { /* plain detail is shown */ } }
       }
       // Re-render only when nothing inside is being typed into or a dialog from it is open.
@@ -124,6 +134,7 @@
     var t;
     if ((t = e.target.closest('[data-ac-state]'))) { state = t.getAttribute('data-ac-state'); focusId = null; load(); return; }
     if (e.target.closest('[data-ac-reload]')) { load(); return; }
+    if (e.target.closest('[data-ac-all]')) { only = null; focusId = null; load(); return; }
     if ((t = e.target.closest('[data-ac-toggle]'))) {
       var id = Number(t.getAttribute('data-ac-toggle')); open[id] = !open[id]; focusId = id;
       var a = rows.filter(function (r) { return r.id === id; })[0];
@@ -155,8 +166,11 @@
     setTimeout(function () { s.classList.remove('text-danger'); }, 4000);
   }
 
-  function show(id) {
+  /** opts.targetId (+ name, kind): only that server's alerts, the first one of that kind unfolded. Without opts: every server. */
+  function show(id, opts) {
     build();
+    only = opts && opts.targetId !== undefined && opts.targetId !== null ? { targetId: Number(opts.targetId), name: opts.name || '', kind: opts.kind || null } : null;
+    if (only) { state = 'open'; focusId = null; }
     if (id) { focusId = Number(id); open[focusId] = true; if (state === 'acked') state = 'open'; }
     if (!el.classList.contains('show')) { lastFocus = document.activeElement; oc.show(); }
     load();
@@ -166,7 +180,7 @@
   bell.addEventListener('click', function (e) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1 || !window.bootstrap) return;   // open the full page in a new tab as usual
     e.preventDefault();
-    if (el && el.classList.contains('show')) oc.hide(); else show();
+    if (el && el.classList.contains('show') && !only) oc.hide(); else show();
   });
   bell.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); bell.click(); } });
   window.addEventListener('va-alerts-changed', function () { if (el && el.classList.contains('show') && !loading) load(true); });

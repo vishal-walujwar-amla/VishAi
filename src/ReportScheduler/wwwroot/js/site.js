@@ -170,3 +170,19 @@ window.VAGuard = {
     });
   });
 })();
+
+// <details data-remember="key">: open or closed as the person left it (this browser).
+(function () {
+  'use strict';
+  function key(d) { return 'va-det:' + d.getAttribute('data-remember'); }
+  document.addEventListener('DOMContentLoaded', function () {
+    Array.prototype.forEach.call(document.querySelectorAll('details[data-remember]'), function (d) {
+      var v = null; try { v = localStorage.getItem(key(d)); } catch (e) { /* ignore */ }
+      if (v === '1') d.open = true; else if (v === '0') d.open = false;
+    });
+  });
+  document.addEventListener('toggle', function (e) {
+    var d = e.target; if (!d || !d.matches || !d.matches('details[data-remember]')) return;
+    try { localStorage.setItem(key(d), d.open ? '1' : '0'); } catch (x) { /* ignore */ }
+  }, true);
+})();
