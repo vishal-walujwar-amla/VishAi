@@ -5,7 +5,13 @@ No secrets in this file.
 
 
 
-## 2026-12-30 System databases left out of backup alerts (not deployed, not committed)
+## 2026-12-30 Security investigation: VishAi's own deep scans no longer reported as SQL injection (not deployed, not committed)
+- Then made general: `OwnStatementLog` fingerprints every statement VishAi sends (SqlClient diagnostic events; `rpt.OwnStatements`, migration `own-001`) and the investigation skips any statement VishAi sent (monitoring, scans, console, toolkit, DBA actions), whichever source shows it. Tests `OwnStatementsTests` (+ LocalDB: real statements read back from Query Store, an application statement sent by sqlcmd still reported, survives a restart), browser `qa_investigate.py` 39/39 (now unticks "E-mail me"), unit suite 2020/2021 (the DbaPipelineScenarios concurrency test passed twice alone).
+- Known (not changed): a background investigation (E-mail me / list) refuses server #0, the VishAi scheduler database, although the page offers it ("Server #0 was not found").
+- Query Store stores a statement without the comment in front of it (checked on LocalDB), so the `/* VishAi payload scan */` marker was gone and the scan of wbst_klrt_pr showed as critical incident SQLI-8CC7F569. `SuspicionRules.IsPayloadScan` now also accepts the marker-less text when it fits the exact grammar. The summary note says "N queries sent by VishAi itself skipped", and time-based sender notes say VishAi's connections and queries are never listed.
+- Tests: SecurityInvestigation unit + LocalDB 35/35.
+
+## 2026-12-30 System databases left out of backup alerts (deployed, commit cf76dbb)
 - master/model/msdb/tempdb never raise a backup alert or count as "without a recent full" on tiles (fleet queries `database_id > 4`).
 - Database list and maintenance scan: `BackupCadence.JudgeSystem` = warning only when the last backup is older than `SystemBackupDays` (30, Monitor & AI settings); never backed up is not reported. DBA Intelligence `IncludeSystemDatabases` default false.
 - Tests: 196/197 of backup/alert/health/compliance/monitoring filters passed; `DbaPerfLocalDbTests.Index_advice_finds_duplicate_and_missing_indexes...` ran 10+ min on LocalDB and failed/hung (index advice, unrelated to backups; check on a quiet machine).
@@ -435,19 +441,19 @@ Backend written and compiling; pure parts and CSV security covered by tests (202
 
 ## Last verification
 <!-- HANDOFF:VERIFY:BEGIN -->
-- 2026-12-30 11:48 build: Build succeeded. | 0 Error(s)
-- 2026-12-30 11:48 tests (FullyQualifiedName~BackupCadenceTests): Passed!  - Failed:     0, Passed:    17, Skipped:     0, Total:    17, Duration: 41 ms - ReportScheduler.Tests.dll (net10.0)
+- 2026-12-30 13:05 build: Build succeeded. | 0 Error(s)
+- 2026-12-30 13:05 tests (FullyQualifiedName~OwnStatementsTests): Passed!  - Failed:     0, Passed:     5, Skipped:     0, Total:     5, Duration: 790 ms - ReportScheduler.Tests.dll (net10.0)
 - Most recently changed files:
+  - tests\qa\qa-investigate-incident.png (2026-12-30 12:57)
+  - tests\qa\qa_investigate.py (2026-12-30 12:56)
+  - tests\ReportScheduler.Tests\OwnStatementsTests.cs (2026-12-30 12:40)
+  - src\ReportScheduler\Services\Monitoring\Audit\SecurityInvestigator.cs (2026-12-30 12:36)
+  - src\ReportScheduler\Program.cs (2026-12-30 12:36)
+  - src\ReportScheduler\Data\DbaMigrations.cs (2026-12-30 12:36)
+  - src\ReportScheduler\Services\Monitoring\Audit\OwnStatements.cs (2026-12-30 12:36)
+  - tests\ReportScheduler.Tests\SecurityInvestigationDeepTests.cs (2026-12-30 12:12)
+  - src\ReportScheduler\Services\Monitoring\Audit\SuspicionRules.cs (2026-12-30 12:10)
   - tests\ReportScheduler.Tests\BackupCadenceTests.cs (2026-12-30 11:23)
   - tests\ReportScheduler.Tests\BackupComplianceTests.cs (2026-12-30 11:22)
   - src\ReportScheduler\Services\Dba\DbaPolicies.cs (2026-12-30 11:22)
-  - src\ReportScheduler\Services\Monitoring\MonitorQueries.cs (2026-12-30 11:22)
-  - src\ReportScheduler\Services\Monitoring\Maintenance\MaintenanceScan.cs (2026-12-30 11:22)
-  - src\ReportScheduler\Services\Monitoring\DatabaseHealth.cs (2026-12-30 11:22)
-  - src\ReportScheduler\wwwroot\js\alerts-page.js (2026-12-30 11:22)
-  - src\ReportScheduler\Services\Monitoring\Alerts\AlertRules.cs (2026-12-30 11:22)
-  - src\ReportScheduler\Services\Monitoring\BackupCadence.cs (2026-12-30 11:22)
-  - tests\qa\qa_command_center.py (2026-12-30 08:49)
-  - src\ReportScheduler\wwwroot\js\va-nav.js (2026-12-30 08:49)
-  - src\ReportScheduler\wwwroot\js\maintenance.js (2026-12-30 08:46)
 <!-- HANDOFF:VERIFY:END -->

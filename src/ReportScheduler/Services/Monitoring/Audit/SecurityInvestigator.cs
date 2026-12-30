@@ -86,12 +86,13 @@ public sealed class SecurityInvestigator
     private readonly MonitorService _monitor;
     private readonly MonitorOptions _opt;
     private readonly IServiceScopeFactory? _scopes;
+    private readonly OwnStatementLog? _ownLog;
     private readonly ReportScheduler.Services.Monitoring.Traffic.TrafficGeo? _geo;
 
     /// <param name="scopes">Reads the Database traffic history (who was connected when a statement ran); without it that part says so.</param>
     /// <param name="geo">Names the place of a client address (named networks, offline IP table).</param>
-    public SecurityInvestigator(MonitorTargets targets, MonitorService monitor, IOptions<MonitorOptions> opt, IServiceScopeFactory? scopes = null, ReportScheduler.Services.Monitoring.Traffic.TrafficGeo? geo = null)
-    { _targets = targets; _monitor = monitor; _opt = opt.Value; _scopes = scopes; _geo = geo; }
+    public SecurityInvestigator(MonitorTargets targets, MonitorService monitor, IOptions<MonitorOptions> opt, IServiceScopeFactory? scopes = null, ReportScheduler.Services.Monitoring.Traffic.TrafficGeo? geo = null, OwnStatementLog? ownLog = null)
+    { _targets = targets; _monitor = monitor; _opt = opt.Value; _scopes = scopes; _geo = geo; _ownLog = ownLog; }
 
     public static void Validate(DateTime from, DateTime to, IReadOnlyList<string> keywords)
     {
@@ -109,8 +110,10 @@ public sealed class SecurityInvestigator
         public SqlConnection Conn = null!; public SqlPlatform Platform; public DateTime From, To; public List<string> Keywords = new(); public SecReport Report = null!;
         public int Timeout; public List<TraceRow>? Trace; public string? TraceProblem; public int SampleRows = DefaultSampleRows;
         public MonitorTarget Target = null!; public int UtcOffsetMinutes; public string? Login;
+        /// <summary>"VishAi sent this text" from <see cref="OwnStatementLog"/>; null when the log could not be read.</summary>
+        public Func<string, bool>? SentByVishAi;
         /// <summary>The same investigation on another connection: checks run in parallel, each on its own session.</summary>
-        public Ctx With(SqlConnection c) => new() { Conn = c, Platform = Platform, From = From, To = To, Keywords = Keywords, Report = Report, Timeout = Timeout, Trace = Trace, TraceProblem = TraceProblem, SampleRows = SampleRows, Target = Target, UtcOffsetMinutes = UtcOffsetMinutes, Login = Login };
+        public Ctx With(SqlConnection c) => new() { Conn = c, Platform = Platform, From = From, To = To, Keywords = Keywords, Report = Report, Timeout = Timeout, Trace = Trace, TraceProblem = TraceProblem, SampleRows = SampleRows, Target = Target, UtcOffsetMinutes = UtcOffsetMinutes, Login = Login, SentByVishAi = SentByVishAi };
     }
     private sealed record TraceRow(DateTime Time, string Event, string? Login, string? Host, string? App, string? Database, string? Object, string? ObjectType, string? TargetLogin, string? TargetUser, string? Role, string? Text);
 
@@ -127,6 +130,7 @@ public sealed class SecurityInvestigator
         var platform = await _monitor.DetectPlatformAsync(t, ct);
         var report = new SecReport { Server = t.Server, Database = database, Platform = platform.Label(), From = from, To = to, Keywords = keywords.ToArray() };
         var x = new Ctx { Platform = platform, From = from, To = to, Keywords = keywords.ToList(), Report = report, Timeout = Math.Clamp(_opt.AuditTimeoutMinutes * 60, 60, 300) };
+        if (_ownLog is not null) x.SentByVishAi = await _ownLog.MatcherAsync(ct);
         await using (var conn = await _targets.OpenAsync(t, database, ct))
         {
             report.Database = conn.Database;
@@ -259,6 +263,7 @@ public sealed class SecurityInvestigator
         catch (RegexMatchTimeoutException) { return text; }
     }
     internal static void RememberOwn(string sql) { if (Own.Count < 500) Own.TryAdd(NormaliseStatement(sql), 0); }
+    private static bool IsOwn(Ctx x, string text) => IsOwn(text) || (x.SentByVishAi?.Invoke(text) ?? false);
     internal static bool IsOwn(string text) => SuspicionRules.IsPayloadScan(text) || (text.Length < 20_000 && Own.ContainsKey(NormaliseStatement(text)));
 
     private static string Rank(Sev s) => s.ToString();
@@ -494,7 +499,7 @@ public sealed class SecurityInvestigator
         void Consider(string text, string src, string? db, string? proc, SqliExecution e)
         {
             if (!seen.Add(text.Length > 400 ? text[..400] + text.Length : text)) return;
-            if (IsOwn(text)) { skippedOwn++; return; }
+            if (IsOwn(x, text)) { skippedOwn++; return; }
             var hits = SuspicionRules.ScanStatement(text); hits.AddRange(SuspicionRules.ScanKeywords(text, x.Keywords));
             if (hits.Count == 0) return;
             var sev = SuspicionRules.Max(hits);
@@ -602,7 +607,8 @@ public sealed class SecurityInvestigator
         if (sources.Count == 0) { strong.Checked = false; strong.Message = "Not checked. " + string.Join(" ", problems); return new() { strong }; }
         Order(strong); Order(weak);
         await EnrichAsync(x, strong.Rows, ct);
-        var note = "Read " + string.Join(", ", sources) + (problems.Count > 0 ? "; " + string.Join("; ", problems) : "") + (skippedOwn > 0 ? $"; {skippedOwn} of this investigation's own queries skipped" : "") + ". The server does not record which client sent an ad hoc statement: each incident names the exact session when it is still connected, otherwise the clients that were talking to the database at that time (Monitoring › Database traffic). Query Store skips cheap one-off statements by default and the plan cache forgets on restart, so a missing statement is not proof it never ran.";
+        var note = "Read " + string.Join(", ", sources) + (problems.Count > 0 ? "; " + string.Join("; ", problems) : "") + (skippedOwn > 0 ? $"; {skippedOwn} queries sent by VishAi itself skipped (monitoring, scans, console and toolkit queries, recognised by their exact text)" : "")
+            + (x.SentByVishAi is null ? "; VishAi's record of its own queries could not be read, so only this investigation's own queries and its deep data scans were left out" : "") + ". The server does not record which client sent an ad hoc statement: each incident names the exact session when it is still connected, otherwise the clients that were talking to the database at that time (Monitoring › Database traffic). Query Store skips cheap one-off statements by default and the plan cache forgets on restart, so a missing statement is not proof it never ran.";
         strong.Message = (strong.Count == 0 ? "No statement matched an injection or abuse pattern. " : "") + note;
         if (strong.Count == 0) strong.Severity = "Info";
         if (weak.Count == 0) { weak.Severity = "Info"; weak.Message = "Nothing."; }
@@ -765,7 +771,7 @@ public sealed class SecurityInvestigator
                     i.Sources.Add(new SqliSource { Match = "time", Address = g.ClientAddr, Host = g.HostName, Program = g.ProgramName, Login = g.LoginName, Requests = g.Req, Sessions = g.Ses, Seen = g.Last.AddMinutes(x.UtcOffsetMinutes) });
                 i.SourceNote = list.Count == 0
                     ? "No client of this database was recorded in those minutes (a connection shorter than the sampling interval can be missed)."
-                    : $"Clients connected to {dbName} within minutes of the statement, busiest first. SQL Server does not record which of them sent it; the application server among them did so on behalf of a user, and its web / API logs at that time hold the attacker's address.";
+                    : $"Clients connected to {dbName} within minutes of the statement, busiest first. SQL Server does not record which of them sent it; the application server among them did so on behalf of a user, and its web / API logs at that time hold the attacker's address. VishAi's own connections are never in this list, and this statement is not one of VishAi's queries: those (its reads and its deep data scans) are recognised by their exact text and left out of this report.";
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { foreach (var i in need) i.SourceNote ??= "Connection history could not be read: " + MonitorService.FriendlyError(ex); }
@@ -779,7 +785,7 @@ public sealed class SecurityInvestigator
         var read = await Stream(x, SessionsSql, r =>
         {
             var text = r.IsDBNull(7) ? "" : r.GetString(7);
-            if (text.Length == 0 || IsOwn(text)) return;
+            if (text.Length == 0 || IsOwn(x, text)) return;
             string Str(int i) => r.IsDBNull(i) ? "" : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture) ?? "";
             var login = Str(1); var host = Str(2); var addr = Str(3); var prog = Str(4);
             var hits = SuspicionRules.ScanStatement(text); hits.AddRange(SuspicionRules.ScanKeywords(string.Join("\n", text, login, host, addr), x.Keywords));

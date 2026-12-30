@@ -913,6 +913,16 @@ public static class DbaMigrations
             """,
             "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_McpTokens_User' AND object_id = OBJECT_ID('rpt.McpTokens')) CREATE INDEX IX_McpTokens_User ON rpt.McpTokens (UserId);",
         }),
+        new("own-001-own-statements", "Fingerprints (SHA-256, no text) of every statement VishAi sends to a monitored server, so the security investigation never reports VishAi's own queries", new[]
+        {
+            """
+            IF OBJECT_ID('rpt.OwnStatements') IS NULL
+            CREATE TABLE rpt.OwnStatements (
+                KeyHash BINARY(16) NOT NULL CONSTRAINT PK_OwnStatements PRIMARY KEY,
+                FirstUtc DATETIME2 NOT NULL,
+                LastUtc DATETIME2 NOT NULL);
+            """,
+        }),
     };
 
     /// <summary>

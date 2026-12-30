@@ -29,6 +29,7 @@ q.check("Data changes" in p.inner_text("#tab-data-btn") and p.locator("#a-run").
 p.click("#tab-sec-btn"); p.wait_for_selector("#iv-run", state="visible"); [p.wait_for_timeout(250) for _ in range(120) if not (p.input_value("#iv-db") and p.input_value("#iv-from"))]
 p.select_option("#iv-target", "0"); p.wait_for_timeout(2500)
 p.click("[data-iv-range='1']"); p.fill("#iv-kw", "qa_evil_proc, 203.0.113.99"); p.uncheck("#iv-data")
+if p.is_checked("#iv-mailme"): p.uncheck("#iv-mailme")   # e-mail = background run; this check reads the report on the page
 q.check(p.locator("#iv-deep").is_checked(), "the deep scan of table data is on by default")
 p.click("#iv-run"); p.wait_for_selector(".iv-verdict", timeout=240000); p.wait_for_timeout(500)
 out = p.inner_text("#iv-out")
@@ -96,7 +97,7 @@ q.check(csv.startswith('"Time"') and TABLE in csv, "the timeline downloads as CS
 p.click("#iv-run"); p.wait_for_selector(".iv-verdict", timeout=240000); p.wait_for_timeout(500)
 st2 = p.locator(".iv-finding", has_text="look like SQL injection").first
 q.check("always-true condition" in st2.text_content(), "running the investigation again still reports the injection statement")
-q.check("own queries skipped" in st2.text_content() and "PWDCOMPARE" not in st2.text_content(), "the second run leaves out the first run's own catalog queries")
+q.check("sent by VishAi itself skipped" in st2.text_content() and "PWDCOMPARE" not in st2.text_content(), "the second run leaves out the first run's own catalog queries")
 q.check(sorted(p.locator(".iv-finding summary b").all_inner_texts()) == first_titles, "the second run has the same findings as the first")
 p.uncheck("#iv-deep"); p.click("#iv-run"); p.wait_for_selector(".iv-verdict", timeout=240000)
 q.check(p.locator(".iv-finding", has_text="Attack text stored in table data").count() == 0, "with the deep scan off no table data is read")

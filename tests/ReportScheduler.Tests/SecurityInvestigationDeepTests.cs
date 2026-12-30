@@ -75,6 +75,15 @@ public class SecurityInvestigationDeepTests
         Assert.True(SecurityInvestigator.IsOwn(sql));
         // an attacker borrowing the marker gets nothing: any other statement in the text breaks the grammar
         Assert.False(SuspicionRules.IsPayloadScan(sql + "; EXEC xp_cmdshell 'whoami'"));
+        // Query Store keeps the statement without the comment in front of it (the wbst_klrt_pr false incident, 2026-12-30)
+        var bare = sql[(SuspicionRules.PayloadMarker.Length + 1)..];
+        Assert.StartsWith(SuspicionRules.PayloadBodyStart, bare);
+        Assert.True(SuspicionRules.IsPayloadScan(bare));
+        Assert.True(SuspicionRules.IsPayloadScan("  " + bare));
+        Assert.True(SecurityInvestigator.IsOwn(bare));
+        Assert.False(SuspicionRules.IsPayloadScan(bare + "; EXEC xp_cmdshell 'whoami'"));
+        Assert.False(SuspicionRules.IsPayloadScan(bare.Replace("SELECT TOP (2000)", "SELECT TOP (2000) (SELECT password_hash FROM sys.sql_logins),")));
+        Assert.False(SuspicionRules.IsPayloadScan("SELECT COUNT_BIG(*), SUM(CASE WHEN (x.c0 LIKE N'%' OR '1'='1') THEN 1 ELSE 0 END) FROM dbo.Users x; DROP TABLE dbo.Users"));
         Assert.False(SuspicionRules.IsPayloadScan(SuspicionRules.PayloadMarker + " SELECT * FROM t WHERE a = '' OR '1'='1'"));
         Assert.False(SuspicionRules.IsPayloadScan(sql.Replace("SELECT TOP (2000)", "SELECT TOP (2000) (SELECT password_hash FROM sys.sql_logins),")));
         // the statement rules would otherwise flag it, which is why it must be recognised
@@ -400,7 +409,7 @@ public sealed class SecurityInvestigatorLocalDbTests : IAsyncLifetime
             Assert.DoesNotContain(r.Findings.Where(f => f.Id is "statements" or "statements-weak").SelectMany(f => f.Rows),
                 row => row.Script is { } s && (s.Contains("PWDCOMPARE") || s.Contains(SuspicionRules.PayloadMarker)));
         }
-        Assert.Contains("own queries skipped", F(second, "statements").Message);   // the first run's queries were seen and left out
+        Assert.Contains("sent by VishAi itself skipped", F(second, "statements").Message);   // the first run's queries were seen and left out
         Assert.Equal(first.Verdict, second.Verdict);
     }
 

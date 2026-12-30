@@ -189,9 +189,23 @@ public static class SuspicionRules
     /// <summary>Shortest text a statement source may have cut: shorter texts are complete and must match the full grammar.</summary>
     public const int TruncatedTextMin = 4000;
 
+    /// <summary>How a scan statement starts once the comment in front of it is gone.</summary>
+    public const string PayloadBodyStart = "SELECT COUNT_BIG(*), SUM(CASE WHEN (x.c";
+
+    /// <summary>
+    /// True when the text is one of this app's deep data scans. Query Store keeps a statement without the comment in front of it, so a scan read from
+    /// Query Store has lost the marker (2026-12-30: a scan on wbst_klrt_pr was reported as a critical SQL injection incident). The grammar alone is the
+    /// proof: a text that fits it completely only counts rows, whoever sent it, so recognising the marker-less form hides nothing harmful.
+    /// </summary>
     public static bool IsPayloadScan(string? text)
     {
-        if (string.IsNullOrEmpty(text) || !text.StartsWith(PayloadMarker, StringComparison.Ordinal)) return false;
+        if (string.IsNullOrEmpty(text)) return false;
+        text = text.TrimStart();
+        if (!text.StartsWith(PayloadMarker, StringComparison.Ordinal))
+        {
+            if (!text.StartsWith(PayloadBodyStart, StringComparison.Ordinal)) return false;
+            text = PayloadMarker + " " + text;
+        }
         try { return PayloadGrammar.IsMatch(text) || (text.Length >= TruncatedTextMin && TruncatedPayloadGrammar.IsMatch(text)); }
         catch (RegexMatchTimeoutException) { return false; }
     }

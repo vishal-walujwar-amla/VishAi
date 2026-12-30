@@ -3,7 +3,11 @@
 Session handoff file 3 of 3. Work top to bottom. Before changing anything: read the files named in a task and check they still match this description (do not rebuild what exists, do not overwrite unrelated changes). No secrets here.
 
 
-## System database backups (2026-12-30) — deploy, verify, commit
+## Investigation leaves out VishAi's own queries (2026-12-30) — deploy, verify, commit
+- Deploy; after a few minutes `SELECT COUNT(*) FROM rpt.OwnStatements` grows. Run the investigation on wbst_klrt_pr: SQLI-8CC7F569 (the deep scan) is gone and the note says "N queries sent by VishAi itself skipped".
+- Decide whether background investigations should accept server #0 (they refuse it today).
+
+## System database backups (2026-12-30) — deployed (cf76dbb)
 - Deploy (fresh Docker build), then on the live Databases page: master/msdb show no backup warning unless their last backup is older than 30 days; Command center tiles no longer count them. Commit + push to feature/znode-upgrade and main.
 - Re-run `dotnet test tests/ReportScheduler.Tests --filter "FullyQualifiedName~DbaPerfLocalDbTests"` on a quiet machine (it hung 10+ min on 2026-12-30).
 

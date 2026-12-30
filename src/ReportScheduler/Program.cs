@@ -110,6 +110,9 @@ builder.Services.AddSingleton<VishAi.Brain.IVishAiModel, ReportScheduler.Service
 builder.Services.AddSingleton<ReportScheduler.Services.VishAiHost.VishAiService>();
 builder.Services.AddHttpClient("site24x7", c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton<ReportScheduler.Services.Site24x7.Site24x7Service>();
+// registered first: it listens to SqlClient, so it must exist before the pollers send their first statements
+builder.Services.AddSingleton<ReportScheduler.Services.Monitoring.Audit.OwnStatementLog>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportScheduler.Services.Monitoring.Audit.OwnStatementLog>());
 builder.Services.AddHostedService<ReportScheduler.Services.Site24x7.Site24x7Collector>();
 
 // ---- Monitoring: fleet health polling, DBA panels, guarded query console, AI performance tuning ----
